@@ -1,0 +1,31 @@
+{
+  "name": "under-wraps",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": "20.x"
+  },
+  "scripts": {
+    "dev": "vite",
+    "dev:api": "tsx watch --env-file=.env server/dev.ts",
+    "build": "vite build",
+    "test": "env-cmd -f .env.test tsx scripts/setup-test-db.ts && env-cmd -f .env.test vitest run",
+    "test:e2e": "env-cmd -f .env.test tsx scripts/setup-test-db.ts && env-cmd -f .env.test playwright test",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p api/tsconfig.json"
+  },
+  "dependencies": {
+    "@hono/node-server": "^2.1.6",
+    "hono": "^4.13.16",
+    "postgres": "^4.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.64.1",
+    "@types/node": "^20.19.43",
+    "env-cmd": "^11.0.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^4.1.12"
+  }
+}
