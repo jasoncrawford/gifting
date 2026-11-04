@@ -50,7 +50,11 @@ export async function requireViewer(c: Context): Promise<Person> {
   if (error || !user || signedInWithSupabasePassword(token)) throw unauthorized()
 
   const linked = await Person.findByAuthUser(user.id)
-  if (linked) return linked
+  if (linked) {
+    // The login and the person must still name the same address.
+    if (!user.email || user.email.toLowerCase() !== linked.email?.toLowerCase()) throw unauthorized()
+    return linked
+  }
 
   if (!user.email || !user.email_confirmed_at) throw unauthorized()
   const existing = await Person.findByEmail(user.email)
@@ -113,10 +117,12 @@ export type Session = { access_token: string; refresh_token: string }
 // Supabase mints a one-time hash for the person's address, and a separate anon
 // client trades it for a session. The amr method is not "password".
 export async function issueSession(person: Person): Promise<Session> {
-  await ensureAuthUser(person)
+  const authId = await ensureAuthUser(person)
   const link = await service.auth.admin.generateLink({ type: 'magiclink', email: person.email! })
   const hashed = link.data?.properties?.hashed_token
   if (!hashed) throw new Error(`generateLink failed: ${link.error?.message}`)
+  // The address is looked up by email; it must land on the user this person is linked to.
+  if (link.data.user?.id !== authId) throw new Error(`Auth user for person ${person.id} does not match its email`)
   const { data, error } = await anonClient().auth.verifyOtp({ token_hash: hashed, type: 'email' })
   if (error || !data.session) throw new Error(`verifyOtp failed: ${error?.message}`)
   return { access_token: data.session.access_token, refresh_token: data.session.refresh_token }

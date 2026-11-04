@@ -103,6 +103,15 @@ export class Person {
     await tx`update people set ${tx(set as Record<string, never>)} where id = ${this.id}`
   }
 
+  // True when a Supabase auth user other than `exceptAuthUserId` holds the address, even with no
+  // person row behind it. Checked first because Supabase answers such a clash with a raw 500.
+  static async authEmailTaken(email: string, exceptAuthUserId: string | null, tx: Db = sql): Promise<boolean> {
+    const rows = await tx`
+      select 1 from auth.users
+      where lower(email) = lower(${email}) and id is distinct from ${exceptAuthUserId}::uuid`
+    return rows.length > 0
+  }
+
   // The address changes together with its bounce state, which belonged to the old one.
   async changeEmail(email: string, at: Date, tx: Db = sql): Promise<void> {
     await tx`update people set email = ${email}, email_status = 'ok', updated_at = ${at} where id = ${this.id}`

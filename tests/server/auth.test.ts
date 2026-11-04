@@ -7,6 +7,7 @@ import { sql } from '../../server/db.js'
 import { env } from '../../server/env.js'
 import { clearTestMail, readTestMail, setMailerForTest, type SentMail } from '../../server/email/mailer.js'
 import { linkFor } from '../../server/auth/links.js'
+import { hashPassword, verifyPassword } from '../../server/auth/password.js'
 import { ensureAuthUser, issueSession, profileOf } from '../../server/auth/session.js'
 import { LoginToken } from '../../server/models/login-token.js'
 import { Person } from '../../server/models/person.js'
@@ -621,19 +622,19 @@ describe('password', () => {
     expect((await call('GET', '/account', undefined, bearer(await tokenFor(p)))).status).toBe(200)
   })
 
-  it('refuses any verified session whose amr includes "password"', async () => {
+  it('refuses a validly signed session whose amr includes "password" (real GoTrue)', async () => {
     const p = await newPerson()
-    const real = await tokenFor(p)
-    const [h, , sig] = real.split('.')
-    const claims = JSON.parse(Buffer.from(real.split('.')[1], 'base64url').toString())
-    const withAmr = (amr: unknown) =>
-      [h, Buffer.from(JSON.stringify({ ...claims, amr })).toString('base64url'), sig].join('.')
-    // The server verifies the genuine token whatever claims the presented one carries.
-    const verify = service.auth.getUser.bind(service.auth)
-    vi.spyOn(service.auth, 'getUser').mockImplementation(() => verify(real))
-    expect((await call('GET', '/account', undefined, bearer(withAmr([{ method: 'otp' }])))).status).toBe(200)
-    expect((await call('GET', '/account', undefined, bearer(withAmr([{ method: 'password' }])))).status).toBe(401)
-    expect((await call('GET', '/account', undefined, bearer(withAmr([{ method: 'otp' }, { method: 'password' }])))).status).toBe(401)
+    const ex = await call('POST', '/auth/exchange', { token: new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()! })
+    const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString())
+    expect(claims(ex.json.access_token).amr.map((a: { method: string }) => a.method)).not.toContain('password')
+    expect((await call('GET', '/account', undefined, bearer(ex.json.access_token))).status).toBe(200)
+    // Make the session look like a password sign-in, then refresh so GoTrue signs a new token from it.
+    await sql`update auth.mfa_amr_claims set authentication_method = 'password'
+              where session_id = ${claims(ex.json.access_token).session_id}`
+    const refreshed = await anonClient().auth.refreshSession({ refresh_token: ex.json.refresh_token })
+    const token = refreshed.data.session!.access_token
+    expect(claims(token).amr.map((a: { method: string }) => a.method)).toContain('password')
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
   })
 
   it('rejects a short password and does not burn the token', async () => {
@@ -743,7 +744,7 @@ describe('account details', () => {
     const up = await call('POST', '/account/photo', { contentType: 'image/png' }, bearer(access))
     expect(up.status).toBe(200)
     expect(up.json.uploadUrl).toContain('/storage/v1/object/upload/sign/avatars/')
-    expect(up.json.path).toMatch(/^[0-9a-f-]{36}\.png$/)
+    expect(up.json.path).toMatch(new RegExp(`^${p.id}/[0-9a-f-]{36}\\.png$`))
     // Not uploaded yet.
     expect((await call('PATCH', '/account', { photoPath: up.json.path }, bearer(access))).status).toBe(400)
     const put = await service.storage.from('avatars').uploadToSignedUrl(up.json.path, up.json.token, new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }))
@@ -871,5 +872,84 @@ describe('photo upload limits', () => {
     for (let i = 0; i < 22; i++) statuses.push((await call('POST', '/account/photo', {}, bearer(access))).status)
     expect(statuses.slice(0, 20).every((x) => x === 200)).toBe(true)
     expect(statuses.slice(20)).toEqual([429, 429])
+  })
+})
+
+describe('account hardening', () => {
+  it('gives 409, not 500, when an auth user holds the address with no person row (real admin API)', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const held = addr('authonly')
+    await service.auth.admin.createUser({ email: held, email_confirm: true })
+    // At request time...
+    const early = await call('POST', '/account/email', { sensitiveToken: await sensitiveToken(p.id), email: held.toUpperCase() }, bearer(access))
+    expect(early.status).toBe(409)
+    // ...and at confirm, when it was free at request time but taken since.
+    const next = addr('later')
+    await call('POST', '/account/email', { sensitiveToken: await sensitiveToken(p.id), email: next }, bearer(access))
+    const token = /confirmEmail=([\w-]+)/.exec(mailTo(await readTestMail(), next)[0].text)![1]
+    await service.auth.admin.createUser({ email: next, email_confirm: true })
+    const res = await call('POST', '/account/email/confirm', { token }, bearer(access))
+    expect(res.status).toBe(409)
+    expect((await personRow(p.id)).email).toBe(p.email)
+  })
+
+  it("accepts only an avatar path under the person's own id, and leaves another person's avatar alone on delete", async () => {
+    const a = await newPerson('A')
+    const b = await newPerson('B')
+    const accessA = await sessionFor(a.id)
+    const accessB = await sessionFor(b.id)
+    const up = await call('POST', '/account/photo', { contentType: 'image/png' }, bearer(accessA))
+    await service.storage.from('avatars').uploadToSignedUrl(up.json.path, up.json.token, new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }))
+    // B can't claim A's uploaded file, nor an unprefixed path.
+    expect((await call('PATCH', '/account', { photoPath: up.json.path }, bearer(accessB))).status).toBe(400)
+    expect((await call('PATCH', '/account', { photoPath: up.json.path.split('/')[1] }, bearer(accessB))).status).toBe(400)
+    expect((await personRow(b.id)).photo_path).toBeNull()
+    expect((await call('PATCH', '/account', { photoPath: up.json.path }, bearer(accessA))).status).toBe(200)
+    // Even if a stray row pointed B at A's file, deleting B leaves it alone.
+    await sql`update people set photo_path = ${up.json.path} where id = ${b.id}`
+    await call('DELETE', '/account', { sensitiveToken: await sensitiveToken(b.id) }, bearer(accessB))
+    expect((await service.storage.from('avatars').exists(up.json.path)).data).toBe(true)
+  })
+
+  it('refuses a session when the login and the person name different addresses', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    expect((await call('GET', '/account', undefined, bearer(access))).status).toBe(200)
+    await sql`update people set email = ${addr('drift')} where id = ${p.id}`
+    expect((await call('GET', '/account', undefined, bearer(access))).status).toBe(401)
+  })
+
+  it('does not issue a session when the address belongs to a different auth user than the one linked', async () => {
+    const p = await newPerson()
+    await sessionFor(p.id)
+    const other = await service.auth.admin.createUser({ email: addr('other'), email_confirm: true })
+    await sql`update people set auth_user_id = ${other.data.user!.id} where id = ${p.id}`
+    await expect(issueSession((await Person.get(p.id))!)).rejects.toThrow(/does not match/)
+  })
+
+  it('treats a malformed stored hash as a wrong password', async () => {
+    const good = await hashPassword('correct-horse')
+    expect(await verifyPassword(good, 'correct-horse')).toBe(true)
+    expect(good).toMatch(/^scrypt\$N=32768,r=8,p=1\$/)
+    const [scheme, spec, salt, key] = good.split('$')
+    for (const bad of [
+      'scrypt$x$y', 'garbage', '', `${scheme}$${spec}$${salt}$`, `${scheme}$${spec}$${salt}$AAAA`,
+      `${scheme}$N=3,r=8,p=1$${salt}$${key}`, `${scheme}$N=1073741824,r=8,p=1$${salt}$${key}`,
+      `${scheme}$${spec}$AA$${key}`, `${good}$extra`,
+    ]) {
+      expect(await verifyPassword(bad, 'correct-horse'), bad).toBe(false)
+    }
+    expect(await verifyPassword(null, 'correct-horse')).toBe(false)
+  })
+
+  it('rejects control characters in an email with 400 before any lookup', async () => {
+    const p = await newPerson()
+    for (const email of [`${p.email}\u0000`, `a\u0000${p.email}`, `${p.email}\n`, `\t${p.email}`, `${p.email}\u007f`]) {
+      for (const path of ['/auth/request-link', '/auth/password']) {
+        expect((await call('POST', path, { email, password: 'x' })).status, JSON.stringify(email)).toBe(400)
+      }
+      expect((await call('POST', '/auth/signup', { name: 'N', email })).status).toBe(400)
+    }
   })
 })

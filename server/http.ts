@@ -29,7 +29,7 @@ export function clientIp(c: Context): string {
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 export function parseEmail(value: unknown): string {
-  if (typeof value !== 'string' || value.length > 254 || !EMAIL.test(value.trim())) {
+  if (typeof value !== 'string' || value.length > 254 || /[\u0000-\u001f\u007f-\u009f]/.test(value) || !EMAIL.test(value.trim())) {
     throw new HttpError(400, { error: 'Enter a valid email address.' })
   }
   return value.trim()

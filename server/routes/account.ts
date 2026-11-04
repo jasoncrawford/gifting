@@ -13,7 +13,9 @@ import '../email/templates/sign-in.js'
 
 export const accountRoutes = new Hono()
 
-const AVATAR_PATH = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.(png|jpg|webp|gif)$/
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+// An avatar's object name starts with its owner's id, so one person can't claim (or delete) another's.
+const avatarPath = (personId: string) => new RegExp(`^${personId}/${UUID}\\.(png|jpg|webp|gif)$`)
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -68,7 +70,7 @@ accountRoutes.patch('/', async (c) => {
       // Only a path from POST /api/account/photo whose upload has happened.
       const path = body.photoPath
       const ok =
-        typeof path === 'string' && AVATAR_PATH.test(path) && (await service.storage.from('avatars').exists(path)).data === true
+        typeof path === 'string' && avatarPath(person.id).test(path) && (await service.storage.from('avatars').exists(path)).data === true
       if (!ok) throw new HttpError(400, { error: 'Upload the photo first, then save it.' })
       fields.photoPath = path
     }
@@ -95,7 +97,7 @@ accountRoutes.post('/photo', async (c) => {
   if (!(await RateLimit.hit(`photo:person:${person.id}`, 20, 3600, now()))) {
     throw new HttpError(429, { error: 'Too many uploads. Try again later.' })
   }
-  const path = `${randomUUID()}.${ext}`
+  const path = `${person.id}/${randomUUID()}.${ext}`
   const { data, error } = await service.storage.from('avatars').createSignedUploadUrl(path)
   if (error || !data) throw new Error(`createSignedUploadUrl failed: ${error?.message}`)
   return c.json({ uploadUrl: data.signedUrl, token: data.token, path })
@@ -153,7 +155,9 @@ accountRoutes.post('/email', (c) =>
   sensitive(c, async ({ person, body, ctx }) => {
     const email = parseEmail(body.email)
     const holder = await Person.findByEmail(email, ctx.tx)
-    if (holder && holder.id !== person.id) throw emailTaken()
+    if ((holder && holder.id !== person.id) || (await Person.authEmailTaken(email, person.authUserId, ctx.tx))) {
+      throw emailTaken()
+    }
     await ctx.queueEmail({
       personId: person.id,
       kind: 'email_change',
@@ -181,7 +185,9 @@ accountRoutes.post('/email/confirm', async (c) => {
       const person = await Person.get(claim.personId, tx)
       if (!person?.email) throw badLink()
       const holder = await Person.findByEmail(claim.newEmail, tx)
-      if (holder && holder.id !== person.id) throw emailTaken()
+      if ((holder && holder.id !== person.id) || (await Person.authEmailTaken(claim.newEmail, person.authUserId, tx))) {
+        throw emailTaken()
+      }
 
       // Auth first, then the table; if the table refuses, put the auth email back.
       const old = person.email
@@ -190,10 +196,7 @@ accountRoutes.post('/email/confirm', async (c) => {
           email: claim.newEmail,
           email_confirm: true,
         })
-        if (error) {
-          if (error.code === 'email_exists') throw emailTaken()
-          throw new Error(`Updating the auth email failed: ${error.message}`)
-        }
+        if (error) throw new Error(`Updating the auth email failed: ${error.message}`)
       }
       try {
         await person.changeEmail(claim.newEmail, at, tx)
@@ -222,7 +225,7 @@ accountRoutes.post('/password', (c) =>
       throw new HttpError(400, { error: `Use at least ${MIN_PASSWORD} characters.` })
     }
     await person.update({ passwordHash: await hashPassword(password) }, at, ctx.tx)
-    // Every other session ends, so someone holding an old session or link is out.
+    // Every session ends, so anyone holding an old one is out. Email links are not revoked.
     const out = await service.auth.admin.signOut(jwt, 'global')
     if (out.error) throw new Error(`Ending sessions failed: ${out.error.message}`)
     try {
@@ -250,7 +253,7 @@ accountRoutes.delete('/', (c) =>
       const { error } = await service.auth.admin.deleteUser(person.authUserId)
       if (error) throw new Error(`Deleting the auth user failed: ${error.message}`)
     }
-    if (person.photoPath && !/^https?:\/\//.test(person.photoPath)) {
+    if (person.photoPath?.startsWith(`${person.id}/`)) {
       const removed = await service.storage.from('avatars').remove([person.photoPath])
       if (removed.error) console.error(`Could not remove avatar for person ${person.id}: ${removed.error.message}`)
     }
