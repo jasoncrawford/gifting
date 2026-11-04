@@ -1,24 +1,48 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { sql, type Db } from '../db.js'
+import { env } from '../env.js'
 
 export const EMAIL_LINK_DAYS = 30
 export const SENSITIVE_MINUTES = 15
 
-type Purpose = 'email_link' | 'sensitive'
+type Purpose = 'email_link' | 'sensitive' | 'email_change'
 type Row = {
   id: string
   person_id: string
   purpose: Purpose
   next: string
+  new_email: string | null
   expires_at: Date
   used_at: Date | null
 }
 
 const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 
-// Only open, same-site paths: a link can't send someone to another site.
+const BAD_CHARS = /[\u0000-\u001f\u007f-\u009f\\]/
+const stays = (path: string) => !BAD_CHARS.test(path) && /^\/(?!\/)/.test(path)
+
+// Only same-site paths. Control characters and backslashes (which browsers drop or
+// read as slashes), a double leading slash, and anything that decodes into those
+// all become "/", with no error, so a hostile value reveals nothing either.
 export function safeNext(next: unknown): string {
-  return typeof next === 'string' && /^\/(?![/\\])/.test(next) && next.length <= 500 ? next : '/'
+  if (typeof next !== 'string' || next.length > 500) return '/'
+  let seen = next
+  for (let i = 0; i < 4; i++) {
+    if (!stays(seen)) return '/'
+    let decoded: string
+    try {
+      decoded = decodeURIComponent(seen)
+    } catch {
+      return '/'
+    }
+    if (decoded === seen) break
+    seen = decoded
+  }
+  try {
+    return new URL(next, env.APP_URL).origin === new URL(env.APP_URL).origin ? next : '/'
+  } catch {
+    return '/'
+  }
 }
 
 export class LoginToken {
@@ -27,24 +51,25 @@ export class LoginToken {
     readonly personId: string,
     readonly purpose: Purpose,
     readonly next: string,
+    readonly newEmail: string | null,
     readonly expiresAt: Date,
     readonly usedAt: Date | null,
   ) {}
 
   static fromRow(r: Row): LoginToken {
-    return new LoginToken(r.id, r.person_id, r.purpose, r.next, r.expires_at, r.used_at)
+    return new LoginToken(r.id, r.person_id, r.purpose, r.next, r.new_email, r.expires_at, r.used_at)
   }
 
   // Returns the raw token; only its hash is stored.
   static async create(
-    input: { personId: string; purpose: Purpose; next: string; now: Date },
+    input: { personId: string; purpose: Purpose; next: string; now: Date; newEmail?: string },
     tx: Db = sql,
   ): Promise<string> {
     const token = randomBytes(32).toString('base64url')
-    const ms = input.purpose === 'sensitive' ? SENSITIVE_MINUTES * 60_000 : EMAIL_LINK_DAYS * 24 * 3_600_000
+    const ms = input.purpose === 'email_link' ? EMAIL_LINK_DAYS * 24 * 3_600_000 : SENSITIVE_MINUTES * 60_000
     await tx`
-      insert into login_tokens (person_id, token_hash, purpose, next, expires_at)
-      values (${input.personId}, ${hash(token)}, ${input.purpose}, ${safeNext(input.next)},
+      insert into login_tokens (person_id, token_hash, purpose, next, new_email, expires_at)
+      values (${input.personId}, ${hash(token)}, ${input.purpose}, ${safeNext(input.next)}, ${input.newEmail ?? null},
               ${new Date(input.now.getTime() + ms)})`
     return token
   }
@@ -69,5 +94,27 @@ export class LoginToken {
         and used_at is null and expires_at > ${now}
       returning id`
     return rows.length === 1
+  }
+
+  // Spends an email-change token, once. Whoever holds it read the new address.
+  static async consumeEmailChange(
+    token: string,
+    now: Date,
+    tx: Db,
+  ): Promise<{ personId: string; newEmail: string } | null> {
+    const [row] = await tx`
+      update login_tokens set used_at = ${now}, updated_at = ${now}
+      where token_hash = ${hash(token)} and purpose = 'email_change'
+        and used_at is null and expires_at > ${now}
+      returning person_id, new_email`
+    return row ? { personId: row.person_id, newEmail: row.new_email } : null
+  }
+
+  // Ends every link the person still holds. An email change does this so links
+  // sent to the old address stop working.
+  static async expireOpen(personId: string, now: Date, tx: Db): Promise<void> {
+    await tx`
+      update login_tokens set expires_at = ${now}, updated_at = ${now}
+      where person_id = ${personId} and used_at is null and expires_at > ${now}`
   }
 }

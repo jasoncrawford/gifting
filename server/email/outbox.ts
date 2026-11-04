@@ -117,13 +117,15 @@ async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<
   if (!started) return 'skipped'
 
   const [person] = await sql`select id, name, email from people where id = ${row.person_id}`
-  if (!person?.email || !(await stillVisible(row.kind, row.payload, row.person_id, sql, now))) {
+  // An email-change confirmation goes to the new address, which only the payload knows.
+  const to = row.kind === 'email_change' && typeof row.payload.newEmail === 'string' ? row.payload.newEmail : person?.email
+  if (!person || !to || !(await stillVisible(row.kind, row.payload, row.person_id, sql, now))) {
     await sql`update email_outbox set dropped_at = ${now}, claimed_at = null, updated_at = ${now}
               where id = ${row.id} and claimed_at = ${now}`
     return 'dropped'
   }
-  const email = await render(row.kind, row.payload, { id: person.id, name: person.name, email: person.email }, now)
-  await withTimeout(mailer.send({ ...email, to: person.email, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
+  const email = await render(row.kind, row.payload, { id: person.id, name: person.name, email: to }, now)
+  await withTimeout(mailer.send({ ...email, to, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
   await sql`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
             where id = ${row.id} and claimed_at = ${now}`
   return 'sent'

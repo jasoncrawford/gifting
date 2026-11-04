@@ -17,6 +17,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.6",
     "@supabase/supabase-js": "^2.109.0",
+    "@vercel/functions": "^3.10.6",
     "hono": "^4.13.16",
     "postgres": "^4.0.0",
     "resend": "^6.37.0",

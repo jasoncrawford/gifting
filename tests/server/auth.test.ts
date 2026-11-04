@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
+import { backgroundSettled } from '../../server/background.js'
 import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { env } from '../../server/env.js'
-import { clearTestMail, readTestMail, type SentMail } from '../../server/email/mailer.js'
+import { clearTestMail, readTestMail, setMailerForTest, type SentMail } from '../../server/email/mailer.js'
 import { linkFor } from '../../server/auth/links.js'
-import { ensureAuthUser } from '../../server/auth/session.js'
+import { ensureAuthUser, issueSession, profileOf } from '../../server/auth/session.js'
 import { LoginToken } from '../../server/models/login-token.js'
 import { Person } from '../../server/models/person.js'
 import { RateLimit } from '../../server/models/rate-limit.js'
 import { anonClient, service } from '../../server/supabase.js'
+import { tokenFor } from './helpers/auth.js'
 import { christmasFixture } from './helpers/fixtures.js'
 
 const DAY = 24 * 60 * 60 * 1000
@@ -25,6 +27,8 @@ async function call(method: string, path: string, body?: unknown, headers: Recor
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  // Sign-in mail goes out after the response; wait for it before the test looks.
+  await backgroundSettled()
   let json: any
   try {
     json = JSON.parse(text)
@@ -58,17 +62,23 @@ async function sensitiveToken(personId: string, now = new Date()) {
   return LoginToken.create({ personId, purpose: 'sensitive', next: '/', now })
 }
 
-let errors: ReturnType<typeof vi.spyOn>
 beforeEach(async () => {
-  errors = vi.spyOn(console, 'error').mockImplementation(() => {})
   setClockForTest()
+  setMailerForTest(null)
   await clearTestMail()
 })
 afterEach(() => {
-  errors.mockRestore()
   vi.restoreAllMocks()
   setClockForTest()
+  setMailerForTest(null)
 })
+
+// A session for an existing, confirmed auth user by the one-time-link route, as Google would give.
+async function otpSession(email: string): Promise<string> {
+  const link = await service.auth.admin.generateLink({ type: 'magiclink', email })
+  const { data } = await anonClient().auth.verifyOtp({ token_hash: link.data.properties!.hashed_token, type: 'email' })
+  return data.session!.access_token
+}
 
 describe('email links', () => {
   it('works on day 29 and repeatedly, but exchange returns 410 on day 31', async () => {
@@ -199,11 +209,10 @@ describe('request-link', () => {
 
   it('limits 30 an hour per IP', async () => {
     const sameIp = ip()
-    for (let i = 0; i < 30; i++) {
-      await call('POST', '/auth/request-link', { email: addr('ghost') }, { 'x-forwarded-for': `${sameIp}, 1.1.1.1` })
-    }
+    // 30 earlier requests from this IP (each takes the 400 ms floor, so count them directly).
+    for (let i = 0; i < 30; i++) await RateLimit.hit(`request-link:ip:${sameIp}`, 30, 3600, new Date())
     const p = await newPerson()
-    const res = await call('POST', '/auth/request-link', { email: p.email }, { 'x-forwarded-for': sameIp })
+    const res = await call('POST', '/auth/request-link', { email: p.email }, { 'x-forwarded-for': `${sameIp}, 1.1.1.1` })
     expect(res.status).toBe(200)
     expect(mailTo(await readTestMail(), p.email)).toHaveLength(0)
     // Another IP is unaffected.
@@ -272,47 +281,65 @@ describe('requireViewer', () => {
 
   it('links a verified email to the existing person, ignoring case', async () => {
     const p = await newPerson('Mixed', 'Mixed-' + uniq() + '@Example.test')
-    const { data } = await service.auth.admin.createUser({ email: p.email.toLowerCase(), password: 'pw-123456', email_confirm: true })
-    const anon = anonClient()
-    const { data: s } = await anon.auth.signInWithPassword({ email: p.email.toLowerCase(), password: 'pw-123456' })
-    const res = await call('GET', '/account', undefined, bearer(s.session!.access_token))
+    const { data } = await service.auth.admin.createUser({ email: p.email.toLowerCase(), email_confirm: true })
+    const res = await call('GET', '/account', undefined, bearer(await otpSession(p.email.toLowerCase())))
     expect(res.status).toBe(200)
     expect(res.json.name).toBe('Mixed')
     expect((await personRow(p.id)).auth_user_id).toBe(data.user!.id)
   })
 
-  it('creates a person from verified Google-style metadata on first sign-in', async () => {
+  it('creates a person on first sign-in with a verified email, capping the name and ignoring user-set photos', async () => {
     const email = addr('g')
     await service.auth.admin.createUser({
       email,
-      password: 'pw-123456',
       email_confirm: true,
-      user_metadata: { full_name: 'Gail Google', avatar_url: 'https://lh3.example.test/a.png' },
+      user_metadata: { full_name: 'G'.repeat(300), avatar_url: 'https://tracker.example.test/a.png' },
     })
-    const anon = anonClient()
-    const { data: s } = await anon.auth.signInWithPassword({ email, password: 'pw-123456' })
-    const res = await call('GET', '/account', undefined, bearer(s.session!.access_token))
+    const res = await call('GET', '/account', undefined, bearer(await otpSession(email)))
     expect(res.status).toBe(200)
-    expect(res.json).toMatchObject({ name: 'Gail Google', email, photoUrl: 'https://lh3.example.test/a.png' })
+    expect(res.json.name).toHaveLength(100)
+    expect(res.json.photoUrl).toBeNull()
     expect(await sql`select 1 from people where lower(email) = ${email}`).toHaveLength(1)
+  })
+
+  it('takes the photo only from a Google identity', () => {
+    const user = (identities: unknown) =>
+      ({ email: 'a@example.test', user_metadata: { name: 'Meta', avatar_url: 'https://x.test/meta.png' }, identities }) as never
+    expect(profileOf(user([]))).toEqual({ name: 'Meta', photo: null })
+    expect(
+      profileOf(user([{ provider: 'google', identity_data: { full_name: 'Gail', avatar_url: 'https://lh3.test/g.png' } }])),
+    ).toEqual({ name: 'Gail', photo: 'https://lh3.test/g.png' })
+    expect(profileOf(user([{ provider: 'google', identity_data: { picture: 'http://insecure.test/g.png' } }])).photo).toBeNull()
   })
 
   it('never attaches an unverified email to an existing person', async () => {
     const f = await christmasFixture()
     const victim = f.people.priya
-    const { data } = await service.auth.admin.createUser({ email: addr('attacker'), password: 'pw-123456', email_confirm: true })
-    const anon = anonClient()
-    const { data: s } = await anon.auth.signInWithPassword({ email: data.user!.email!, password: 'pw-123456' })
+    const { data } = await service.auth.admin.createUser({ email: addr('attacker'), email_confirm: true })
+    const token = await otpSession(data.user!.email!)
     // The same user as the server sees it, but claiming the victim's address, unverified.
     const real = service.auth.getUser.bind(service.auth)
     vi.spyOn(service.auth, 'getUser').mockImplementation(async (jwt?: string) => {
       const r = await real(jwt)
       return { ...r, data: { user: { ...r.data.user!, email: victim.email!.toUpperCase(), email_confirmed_at: undefined } } } as any
     })
-    const res = await call('GET', '/account', undefined, bearer(s.session!.access_token))
+    const res = await call('GET', '/account', undefined, bearer(token))
     expect(res.status).toBe(401)
     expect((await personRow(victim.id)).auth_user_id).toBeNull()
-    expect(await sql`select 1 from people where lower(email) = lower(${victim.email})`).toHaveLength(1)
+  })
+
+  it('cannot be taken over by a browser password signup at an invited address (real client)', async () => {
+    const invited = await newPerson('Invited')
+    const password = 'attacker-chosen-pw'
+    const signUp = await anonClient().auth.signUp({ email: invited.email, password })
+    // Signups are off, so there is no session; and whatever came back must not open the account.
+    expect(signUp.data.session).toBeNull()
+    for (const session of [signUp.data.session]) {
+      if (session) expect((await call('GET', '/account', undefined, bearer(session.access_token))).status).toBe(401)
+    }
+    const signIn = await anonClient().auth.signInWithPassword({ email: invited.email, password })
+    expect(signIn.data.session).toBeNull()
+    expect((await personRow(invited.id)).auth_user_id).toBeNull()
   })
 })
 
@@ -377,30 +404,81 @@ describe('sensitive link', () => {
 })
 
 describe('change email', () => {
-  it('updates people and the auth user', async () => {
+  async function requestChange(p: { id: string }, access: string, email: string, token?: string) {
+    return call('POST', '/account/email', { sensitiveToken: token ?? (await sensitiveToken(p.id)), email }, bearer(access))
+  }
+  const confirmToken = (mail: SentMail[], to: string) => /confirmEmail=([\w-]+)/.exec(mailTo(mail, to)[0].text)![1]
+
+  it('changes nothing until the new address confirms, then updates people and the auth user', async () => {
     const p = await newPerson()
     const access = await sessionFor(p.id)
     const next = addr('moved')
-    const res = await call('POST', '/account/email', { sensitiveToken: await sensitiveToken(p.id), email: next }, bearer(access))
+    const res = await requestChange(p, access, next)
     expect(res.status).toBe(200)
+    expect(res.json.pending).toBe(true)
+    expect((await personRow(p.id)).email).toBe(p.email)
+    const mail = await readTestMail()
+    expect(mailTo(mail, p.email).filter((m) => m.text.includes('confirmEmail'))).toHaveLength(0)
+    expect(mailTo(mail, next)[0].text).toContain(`${env.APP_URL}/settings?confirmEmail=`)
+
+    const token = confirmToken(mail, next)
+    const done = await call('POST', '/account/email/confirm', { token })
+    expect(done.status).toBe(200)
     const row = await personRow(p.id)
     expect(row.email).toBe(next)
     const { data } = await service.auth.admin.getUserById(row.auth_user_id)
     expect(data.user?.email).toBe(next)
-    expect(data.user?.email_confirmed_at).toBeTruthy()
+    // Single use.
+    expect((await call('POST', '/account/email/confirm', { token })).status).toBe(403)
   })
 
-  it('returns 409 for a taken address, ignoring case, and keeps the token usable', async () => {
+  it('does not accept other kinds of token at confirm, or a confirm token elsewhere', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const emailLink = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    expect((await call('POST', '/account/email/confirm', { token: emailLink })).status).toBe(403)
+    expect((await call('POST', '/account/email/confirm', { token: await sensitiveToken(p.id) })).status).toBe(403)
+    const next = addr('x')
+    await requestChange(p, access, next)
+    const t = confirmToken(await readTestMail(), next)
+    expect((await call('POST', '/auth/exchange', { token: t })).status).toBe(404)
+    expect((await call('POST', '/account/password', { sensitiveToken: t, password: 'long-enough-pw' }, bearer(access))).status).toBe(403)
+  })
+
+  it('expires the confirmation after 15 minutes', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const next = addr('slow')
+    const t0 = new Date()
+    setClockForTest(() => t0)
+    await requestChange(p, access, next)
+    const token = confirmToken(await readTestMail(), next)
+    setClockForTest(() => new Date(t0.getTime() + 16 * 60_000))
+    expect((await call('POST', '/account/email/confirm', { token })).status).toBe(403)
+    expect((await personRow(p.id)).email).toBe(p.email)
+  })
+
+  it('returns 409 for a taken address at request time, ignoring case, and keeps the token usable', async () => {
     const p = await newPerson()
     const q = await newPerson('Quinn', 'Quinn-' + uniq() + '@Example.test')
     const access = await sessionFor(p.id)
     const token = await sensitiveToken(p.id)
-    const res = await call('POST', '/account/email', { sensitiveToken: token, email: q.email.toLowerCase() }, bearer(access))
+    const res = await requestChange(p, access, q.email.toLowerCase(), token)
     expect(res.status).toBe(409)
     expect(res.json.error).toMatch(/already/i)
+    expect((await requestChange(p, access, addr('free'), token)).status).toBe(200)
+  })
+
+  it('returns 409 at confirm when the address was taken meanwhile', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const next = addr('contested')
+    await requestChange(p, access, next)
+    const token = confirmToken(await readTestMail(), next)
+    await newPerson('Taker', next.toUpperCase())
+    const res = await call('POST', '/account/email/confirm', { token })
+    expect(res.status).toBe(409)
     expect((await personRow(p.id)).email).toBe(p.email)
-    const ok = await call('POST', '/account/email', { sensitiveToken: token, email: addr('free') }, bearer(access))
-    expect(ok.status).toBe(200)
   })
 
   it('restores the auth email when the people update fails', async () => {
@@ -408,6 +486,8 @@ describe('change email', () => {
     const access = await sessionFor(p.id)
     const authId = (await personRow(p.id)).auth_user_id
     const next = addr('race')
+    await requestChange(p, access, next)
+    const token = confirmToken(await readTestMail(), next)
     // Someone takes the address between the auth update and the people update.
     const real = service.auth.admin.updateUserById.bind(service.auth.admin)
     let raced = false
@@ -419,28 +499,124 @@ describe('change email', () => {
       }
       return r
     })
-    const token = await sensitiveToken(p.id)
-    const res = await call('POST', '/account/email', { sensitiveToken: token, email: next }, bearer(access))
+    const res = await call('POST', '/account/email/confirm', { token })
     expect(res.status).toBe(409)
     expect((await personRow(p.id)).email).toBe(p.email)
     const { data } = await service.auth.admin.getUserById(authId)
     expect(data.user?.email).toBe(p.email.toLowerCase())
   })
+
+  it('answers 500, not 409, when Supabase Auth fails for another reason', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const next = addr('outage')
+    await requestChange(p, access, next)
+    const token = confirmToken(await readTestMail(), next)
+    vi.spyOn(service.auth.admin, 'updateUserById').mockResolvedValue({ data: { user: null }, error: { message: 'down', status: 500, code: 'unexpected_failure' } } as never)
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect((await call('POST', '/account/email/confirm', { token })).status).toBe(500)
+    expect(errors).toHaveBeenCalled()
+    expect((await personRow(p.id)).email).toBe(p.email)
+  })
+
+  it('ends old email links and unused sensitive links when the email changes', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const oldLink = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const preChange = await sensitiveToken(p.id)
+    const next = addr('fresh')
+    await requestChange(p, access, next)
+    expect((await call('POST', '/account/email/confirm', { token: confirmToken(await readTestMail(), next) })).status).toBe(200)
+    expect((await call('POST', '/auth/exchange', { token: oldLink })).status).toBe(410)
+    const res = await call('POST', '/account/password', { sensitiveToken: preChange, password: 'long-enough-pw' }, bearer(access))
+    expect(res.status).toBe(403)
+  })
 })
 
 describe('password', () => {
-  it('sets a password the person can sign in with', async () => {
+  it('is stored as a hash in people, and signs in through /auth/password', async () => {
     const p = await newPerson()
     const access = await sessionFor(p.id)
     const res = await call('POST', '/account/password', { sensitiveToken: await sensitiveToken(p.id), password: 'brand-new-pw' }, bearer(access))
     expect(res.status).toBe(200)
-    const anon = anonClient()
-    const { error } = await anon.auth.signInWithPassword({ email: p.email, password: 'brand-new-pw' })
-    expect(error).toBeNull()
-    // Supabase ends sessions on a password change; the route returns a fresh one.
+    const row = await personRow(p.id)
+    expect(row.password_hash).toMatch(/^scrypt\$/)
+    expect(row.password_hash).not.toContain('brand-new-pw')
+    // Supabase never learns the password.
+    const viaSupabase = await anonClient().auth.signInWithPassword({ email: p.email, password: 'brand-new-pw' })
+    expect(viaSupabase.data.session).toBeNull()
+    // The old session ended; the response carries a fresh one.
     expect((await call('GET', '/account', undefined, bearer(access))).status).toBe(401)
-    expect(res.json.access_token).toBeTruthy()
-    expect((await call('GET', '/account', undefined, bearer(res.json.access_token))).json.hasPassword).toBe(true)
+    const fresh = await call('GET', '/account', undefined, bearer(res.json.access_token))
+    expect(fresh.status).toBe(200)
+    expect(fresh.json.hasPassword).toBe(true)
+
+    const login = await call('POST', '/auth/password', { email: p.email.toUpperCase(), password: 'brand-new-pw' })
+    expect(login.status).toBe(200)
+    expect((await call('GET', '/account', undefined, bearer(login.json.access_token))).status).toBe(200)
+  })
+
+  it('gives an identical 401 for a wrong password and an unknown address', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    await call('POST', '/account/password', { sensitiveToken: await sensitiveToken(p.id), password: 'brand-new-pw' }, bearer(access))
+    const wrong = await call('POST', '/auth/password', { email: p.email, password: 'nope-nope-nope' })
+    const unknown = await call('POST', '/auth/password', { email: addr('ghost'), password: 'nope-nope-nope' })
+    const noPassword = await call('POST', '/auth/password', { email: (await newPerson()).email, password: 'nope-nope-nope' })
+    expect(wrong.status).toBe(401)
+    expect(unknown.status).toBe(401)
+    expect(unknown.text).toBe(wrong.text)
+    expect(noPassword.text).toBe(wrong.text)
+  })
+
+  it('limits attempts to 10 per address and 50 per IP per 15 minutes, existing address or not', async () => {
+    const p = await newPerson()
+    for (const email of [p.email, addr('ghost')]) {
+      const statuses: number[] = []
+      for (let i = 0; i < 12; i++) statuses.push((await call('POST', '/auth/password', { email, password: 'wrong-pw-1' })).status)
+      expect(statuses.slice(0, 10).every((x) => x === 401)).toBe(true)
+      expect(statuses.slice(10)).toEqual([429, 429])
+    }
+    const sameIp = ip()
+    const results: number[] = []
+    for (let i = 0; i < 52; i++) {
+      results.push((await call('POST', '/auth/password', { email: addr('g'), password: 'wrong-pw-1' }, { 'x-forwarded-for': sameIp })).status)
+    }
+    expect(results.slice(50)).toEqual([429, 429])
+  })
+
+  it('cannot be used to set a password at Supabase that signs anyone in (real client)', async () => {
+    const p = await newPerson()
+    const token = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    // The attacker exchanges a forwarded link, then sets a password straight at Supabase.
+    const ex = await call('POST', '/auth/exchange', { token })
+    const attacker = anonClient()
+    await attacker.auth.setSession({ access_token: ex.json.access_token, refresh_token: ex.json.refresh_token })
+    await attacker.auth.updateUser({ password: 'attacker-pw-123' })
+    // Email logins are off at Supabase, so that password opens nothing. If it ever did,
+    // the app would refuse the session (next test).
+    const signIn = await anonClient().auth.signInWithPassword({ email: p.email, password: 'attacker-pw-123' })
+    if (signIn.data.session) {
+      expect((await call('GET', '/account', undefined, bearer(signIn.data.session.access_token))).status).toBe(401)
+    }
+    expect(signIn.error).toBeTruthy()
+    expect((await call('POST', '/auth/password', { email: p.email, password: 'attacker-pw-123' })).status).toBe(401)
+    expect((await call('GET', '/account', undefined, bearer(await tokenFor(p)))).status).toBe(200)
+  })
+
+  it('refuses any verified session whose amr includes "password"', async () => {
+    const p = await newPerson()
+    const real = await tokenFor(p)
+    const [h, , sig] = real.split('.')
+    const claims = JSON.parse(Buffer.from(real.split('.')[1], 'base64url').toString())
+    const withAmr = (amr: unknown) =>
+      [h, Buffer.from(JSON.stringify({ ...claims, amr })).toString('base64url'), sig].join('.')
+    // The server verifies the genuine token whatever claims the presented one carries.
+    const verify = service.auth.getUser.bind(service.auth)
+    vi.spyOn(service.auth, 'getUser').mockImplementation(() => verify(real))
+    expect((await call('GET', '/account', undefined, bearer(withAmr([{ method: 'otp' }])))).status).toBe(200)
+    expect((await call('GET', '/account', undefined, bearer(withAmr([{ method: 'password' }])))).status).toBe(401)
+    expect((await call('GET', '/account', undefined, bearer(withAmr([{ method: 'otp' }, { method: 'password' }])))).status).toBe(401)
   })
 
   it('rejects a short password and does not burn the token', async () => {
@@ -450,6 +626,19 @@ describe('password', () => {
     expect((await call('POST', '/account/password', { sensitiveToken: token, password: 'short' }, bearer(access))).status).toBe(400)
     expect((await call('POST', '/account/password', { sensitiveToken: token, password: 'long-enough-pw' }, bearer(access))).status).toBe(200)
   })
+
+  it('tells the client to sign in again if the fresh session cannot be made', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const token = await sensitiveToken(p.id)
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(service.auth.admin, 'generateLink').mockResolvedValue({ data: { properties: null, user: null }, error: { message: 'down' } } as never)
+    const res = await call('POST', '/account/password', { sensitiveToken: token, password: 'long-enough-pw' }, bearer(access))
+    expect(res.status).toBe(200)
+    expect(res.json).toMatchObject({ ok: true, signInAgain: true })
+    expect(errors).toHaveBeenCalled()
+    expect((await personRow(p.id)).password_hash).toBeTruthy()
+  })
 })
 
 describe('delete account', () => {
@@ -458,7 +647,9 @@ describe('delete account', () => {
     const alex = f.people.alex
     const access = await sessionFor(alex.id)
     const authId = (await personRow(alex.id)).auth_user_id
+    await sql`update people set password_hash = 'scrypt$x$y' where id = ${alex.id}`
     await sql`insert into reply_tokens (person_id, idea_id, token) values (${alex.id}, ${f.ideas.scarfForPriya.id}, ${'rt-' + uniq()})`
+    const oldLink = new URL(await linkFor(alex.id, '/', new Date())).pathname.split('/').pop()!
     const [earliest] = await sql`
       select person_id from event_members
       where event_id = ${f.eventId} and person_id <> ${alex.id} and participates and removed_at is null
@@ -470,13 +661,25 @@ describe('delete account', () => {
     expect(res.status).toBe(200)
 
     const row = await personRow(alex.id)
-    expect(row).toMatchObject({ name: 'Former member', email: null, photo_path: null, auth_user_id: null, all_email_off: true })
+    expect(row).toMatchObject({ name: 'Former member', email: null, photo_path: null, auth_user_id: null, password_hash: null, all_email_off: true })
     expect((await sql`select creator_id from events where id = ${f.eventId}`)[0].creator_id).toBe(earliest.person_id)
     expect(await sql`select 1 from event_members where person_id = ${alex.id} and removed_at is null`).toHaveLength(0)
     expect(await sql`select 1 from reply_tokens where person_id = ${alex.id} and revoked_at is null`).toHaveLength(0)
     expect(await sql`select 1 from comments where author_id = ${alex.id}`).toHaveLength(commentsBefore.length)
     expect((await service.auth.admin.getUserById(authId)).data.user).toBeNull()
     expect((await call('GET', '/account', undefined, bearer(access))).status).toBe(401)
+    expect((await call('POST', '/auth/exchange', { token: oldLink })).status).toBe(410)
+  })
+
+  it('removes the person\'s avatar', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const up = await call('POST', '/account/photo', { contentType: 'image/png' }, bearer(access))
+    await service.storage.from('avatars').uploadToSignedUrl(up.json.path, up.json.token, new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }))
+    await call('PATCH', '/account', { photoPath: up.json.path }, bearer(access))
+    expect((await service.storage.from('avatars').exists(up.json.path)).data).toBe(true)
+    await call('DELETE', '/account', { sensitiveToken: await sensitiveToken(p.id) }, bearer(access))
+    expect((await service.storage.from('avatars').exists(up.json.path)).data).toBe(false)
   })
 
   it('needs a sensitive token', async () => {
@@ -544,5 +747,112 @@ describe('ensureAuthUser', () => {
     const authId = await ensureAuthUser(person)
     expect((await personRow(p.id)).auth_user_id).toBe(authId)
     expect(await ensureAuthUser((await Person.get(p.id))!)).toBe(authId)
+  })
+
+  it('replaces an unconfirmed auth user with a password already on it (real admin API)', async () => {
+    const p = await newPerson()
+    const planted = await service.auth.admin.createUser({ email: p.email, password: 'planted-pw-123', email_confirm: false })
+    expect(planted.data.user).toBeTruthy()
+    // The attacker's account at the invited address must not survive the first real sign-in.
+    const session = await tokenFor(p)
+    expect((await call('GET', '/account', undefined, bearer(session))).status).toBe(200)
+    const authId = (await personRow(p.id)).auth_user_id
+    expect(authId).not.toBe(planted.data.user!.id)
+    expect((await service.auth.admin.getUserById(planted.data.user!.id)).data.user).toBeNull()
+    const signIn = await anonClient().auth.signInWithPassword({ email: p.email, password: 'planted-pw-123' })
+    expect(signIn.data.session).toBeNull()
+  })
+
+  it('adopts an existing confirmed auth user', async () => {
+    const p = await newPerson()
+    const existing = await service.auth.admin.createUser({ email: p.email, email_confirm: true })
+    expect(await ensureAuthUser((await Person.get(p.id))!)).toBe(existing.data.user!.id)
+  })
+})
+
+describe('sign-in request timing and content', () => {
+  it('does not wait for the mail send, and takes about the same time for known and unknown addresses', async () => {
+    const p = await newPerson()
+    setMailerForTest(async () => {
+      await new Promise((r) => setTimeout(r, 1500))
+      return { id: 'slow' }
+    })
+    const timed = async (email: string) => {
+      const start = Date.now()
+      const res = await app.request('/api/auth/request-link', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-forwarded-for': ip() },
+        body: JSON.stringify({ email }),
+      })
+      expect(res.status).toBe(200)
+      return Date.now() - start
+    }
+    const known = await timed(p.email)
+    const unknown = await timed(addr('ghost'))
+    expect(known).toBeLessThan(1000)
+    expect(known).toBeGreaterThanOrEqual(390)
+    expect(unknown).toBeGreaterThanOrEqual(390)
+    expect(Math.abs(known - unknown)).toBeLessThan(250)
+    await backgroundSettled()
+  })
+
+  it('does not put a typed name in sign-in or confirmation mail', async () => {
+    const victim = await newPerson('Real Name')
+    await call('POST', '/auth/signup', { name: 'Click http://evil.example.test now', email: victim.email })
+    const fresh = addr('fresh')
+    await call('POST', '/auth/signup', { name: 'Click http://evil.example.test now', email: fresh })
+    const mail = await readTestMail()
+    expect(mail).toHaveLength(2)
+    for (const m of mail) {
+      expect(m.text + m.html).not.toContain('evil.example.test')
+      expect(m.text + m.html).not.toContain('Real Name')
+    }
+    expect((await personRow(victim.id)).name).toBe('Real Name')
+  })
+})
+
+describe('next paths', () => {
+  const hostile = [
+    '//evil.example.test', '/\\evil.example.test', '/\t/evil.example.test', '/\n/evil.example.test',
+    '/\r/evil.example.test', '/a\u0000b', 'https://evil.example.test', '/%2F/evil.example.test',
+    '/%5Cevil.example.test', '/%09/evil.example.test', '/%0A/evil.example.test', '/%00', '/%252F/evil.example.test',
+    '/%', 'javascript:alert(1)', '',
+  ]
+  const fine = ['/', '/events/1', '/events/1?tab=ideas', '/settings#top']
+
+  it('turns anything that could leave the site into "/", and keeps ordinary paths', async () => {
+    const p = await newPerson()
+    for (const next of hostile) {
+      const token = await LoginToken.create({ personId: p.id, purpose: 'email_link', next, now: new Date() })
+      const row = (await sql`select next from login_tokens where person_id = ${p.id} order by created_at desc limit 1`)[0]
+      expect(row.next, JSON.stringify(next)).toBe('/')
+      expect(token).toBeTruthy()
+    }
+    for (const next of fine) {
+      await LoginToken.create({ personId: p.id, purpose: 'email_link', next, now: new Date() })
+      const row = (await sql`select next from login_tokens where person_id = ${p.id} order by created_at desc limit 1`)[0]
+      expect(row.next).toBe(next)
+    }
+  })
+
+  it('gives request-link the same 200 for known and unknown addresses with a NUL in next', async () => {
+    const p = await newPerson()
+    const known = await call('POST', '/auth/request-link', { email: p.email, next: '/a\u0000b' })
+    const unknown = await call('POST', '/auth/request-link', { email: addr('ghost'), next: '/a\u0000b' })
+    expect(known.status).toBe(200)
+    expect(unknown.text).toBe(known.text)
+    expect(mailTo(await readTestMail(), p.email)).toHaveLength(1)
+  })
+})
+
+describe('photo upload limits', () => {
+  it('limits upload URLs to 20 an hour per person and refuses other types', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    expect((await call('POST', '/account/photo', { contentType: 'application/pdf' }, bearer(access))).status).toBe(400)
+    const statuses: number[] = []
+    for (let i = 0; i < 22; i++) statuses.push((await call('POST', '/account/photo', {}, bearer(access))).status)
+    expect(statuses.slice(0, 20).every((x) => x === 200)).toBe(true)
+    expect(statuses.slice(20)).toEqual([429, 429])
   })
 })

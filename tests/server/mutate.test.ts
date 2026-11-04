@@ -257,9 +257,8 @@ describe('signals', () => {
   it('delivers over the real Broadcast REST API to a subscribed user on their private channel', async () => {
     const f = await christmasFixture()
     const email = `rt-${randomUUID().slice(0, 8)}@example.test`
-    const password = randomUUID()
     const admin = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_KEY, { realtime: { transport: ws as never } })
-    const { data: created, error } = await admin.auth.admin.createUser({ email, password, email_confirm: true })
+    const { data: created, error } = await admin.auth.admin.createUser({ email, email_confirm: true })
     expect(error).toBeNull()
     const authId = created.user!.id
     await sql`update people set auth_user_id = ${authId} where id = ${f.people.sam.id}`
@@ -267,7 +266,9 @@ describe('signals', () => {
     setSignalerForTest() // the real sender
     const client = createClient(env.SUPABASE_URL, env.SUPABASE_ANON_KEY, { realtime: { transport: ws as never } })
     try {
-      const { error: signInError } = await client.auth.signInWithPassword({ email, password })
+      // Email-and-password sign-in is off at Supabase; the app signs people in by one-time link.
+      const link = await admin.auth.admin.generateLink({ type: 'magiclink', email })
+      const { error: signInError } = await client.auth.verifyOtp({ token_hash: link.data.properties!.hashed_token, type: 'email' })
       expect(signInError).toBeNull()
       await client.realtime.setAuth()
       const received = new Promise<unknown>((resolve, reject) => {

@@ -11,6 +11,7 @@ type Row = {
   all_email_off: boolean
   photo_prompted_at: Date | null
   event_photo_prompted_at: Date | null
+  password_hash: string | null
   created_at: Date
   updated_at: Date
 }
@@ -26,6 +27,7 @@ export class Person {
     readonly allEmailOff: boolean,
     readonly photoPromptedAt: Date | null,
     readonly eventPhotoPromptedAt: Date | null,
+    readonly passwordHash: string | null,
     readonly createdAt: Date,
     readonly updatedAt: Date,
   ) {}
@@ -41,6 +43,7 @@ export class Person {
       r.all_email_off,
       r.photo_prompted_at,
       r.event_photo_prompted_at,
+      r.password_hash,
       r.created_at,
       r.updated_at,
     )
@@ -72,6 +75,67 @@ export class Person {
     const existing = await Person.findByEmail(input.email, tx)
     if (!existing) throw new Error('Person.ensure: row vanished after a conflict')
     return existing
+  }
+
+  // Changes only the fields given, in one statement.
+  async update(
+    fields: {
+      name?: string
+      photoPath?: string | null
+      allEmailOff?: boolean
+      photoPromptedAt?: Date
+      eventPhotoPromptedAt?: Date
+      passwordHash?: string
+    },
+    at: Date,
+    tx: Db = sql,
+  ): Promise<void> {
+    const columns: Record<string, unknown> = {
+      name: fields.name,
+      photo_path: fields.photoPath,
+      all_email_off: fields.allEmailOff,
+      photo_prompted_at: fields.photoPromptedAt,
+      event_photo_prompted_at: fields.eventPhotoPromptedAt,
+      password_hash: fields.passwordHash,
+    }
+    const set: Record<string, unknown> = { updated_at: at }
+    for (const [k, v] of Object.entries(columns)) if (v !== undefined) set[k] = v
+    await tx`update people set ${tx(set as Record<string, never>)} where id = ${this.id}`
+  }
+
+  // The address changes together with its bounce state, which belonged to the old one.
+  async changeEmail(email: string, at: Date, tx: Db = sql): Promise<void> {
+    await tx`update people set email = ${email}, email_status = 'ok', updated_at = ${at} where id = ${this.id}`
+  }
+
+  // Leaves the row in place so comments keep a "Former member" author, and
+  // detaches everything else. Events they created go to the earliest-added
+  // participant who remains. Returns the events whose people or creator changed.
+  async anonymize(at: Date, tx: Db): Promise<{ left: string[]; handedOver: string[] }> {
+    const left = (
+      await tx`select event_id from event_members where person_id = ${this.id} and removed_at is null`
+    ).map((r) => r.event_id as string)
+    const handedOver: string[] = []
+    for (const { id } of await tx`select id from events where creator_id = ${this.id}`) {
+      const [heir] = await tx`
+        select person_id from event_members
+        where event_id = ${id} and person_id <> ${this.id} and participates and removed_at is null
+        order by created_at, id limit 1`
+      if (!heir) continue
+      await tx`update events set creator_id = ${heir.person_id}, updated_at = ${at} where id = ${id}`
+      handedOver.push(id)
+    }
+    await tx`update event_members set removed_at = ${at}, updated_at = ${at}
+             where person_id = ${this.id} and removed_at is null`
+    await tx`update reply_tokens set revoked_at = ${at}, updated_at = ${at}
+             where person_id = ${this.id} and revoked_at is null`
+    await tx`update login_tokens set expires_at = ${at}, updated_at = ${at}
+             where person_id = ${this.id} and used_at is null and expires_at > ${at}`
+    await tx`update people set name = 'Former member', email = null, photo_path = null, auth_user_id = null,
+               password_hash = null, all_email_off = true, photo_prompted_at = null,
+               event_photo_prompted_at = null, updated_at = ${at}
+             where id = ${this.id}`
+    return { left, handedOver }
   }
 
   // Folds this person into `target` and deletes this person. Where both are

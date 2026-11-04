@@ -3,6 +3,7 @@ import { env } from '../../env.js'
 export type EmailKind =
   | 'sign_in'
   | 'sensitive_link'
+  | 'email_change'
   | 'invitation'
   | 'comment'
   | 'change_of_mind'
@@ -49,7 +50,7 @@ const stub: Template = async () => ({
 })
 
 for (const kind of [
-  'sign_in', 'sensitive_link', 'invitation', 'comment', 'change_of_mind',
+  'sign_in', 'sensitive_link', 'email_change', 'invitation', 'comment', 'change_of_mind',
   'deleted_gift', 'bounce_back', 'digest', 'reminder',
 ] as const) {
   registerTemplate(kind, stub)

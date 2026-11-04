@@ -15,3 +15,9 @@ export async function sensitiveLinkFor(personId: string, now: Date, tx: Db = sql
   const token = await LoginToken.create({ personId, purpose: 'sensitive', next: '/settings', now }, tx)
   return `${env.APP_URL}/settings?sensitive=${token}`
 }
+
+// Mailed to a new address: opening it proves control of that address.
+export async function emailChangeLinkFor(personId: string, newEmail: string, now: Date, tx: Db = sql): Promise<string> {
+  const token = await LoginToken.create({ personId, purpose: 'email_change', next: '/settings', now, newEmail }, tx)
+  return `${env.APP_URL}/settings?confirmEmail=${token}`
+}

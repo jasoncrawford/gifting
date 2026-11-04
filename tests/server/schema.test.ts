@@ -13,7 +13,7 @@ const makeClient = (key: string) =>
 
 const COLUMNS: Record<string, string[]> = {
   people: ['id', 'auth_user_id', 'name', 'email', 'photo_path', 'email_status', 'all_email_off',
-    'photo_prompted_at', 'event_photo_prompted_at', 'created_at', 'updated_at'],
+    'photo_prompted_at', 'event_photo_prompted_at', 'password_hash', 'created_at', 'updated_at'],
   events: ['id', 'creator_id', 'title', 'kind', 'image', 'recurrence', 'deleted_at', 'created_at', 'updated_at'],
   event_members: ['id', 'event_id', 'person_id', 'gets_gifts', 'participates', 'digest_on',
     'last_digest_at', 'removed_at', 'created_at', 'updated_at'],
@@ -26,7 +26,7 @@ const COLUMNS: Record<string, string[]> = {
   comment_images: ['id', 'comment_id', 'storage_path', 'content_type', 'created_at'],
   comment_tags: ['comment_id', 'person_id', 'created_at'],
   idea_subscriptions: ['idea_id', 'person_id', 'state', 'created_at', 'updated_at'],
-  login_tokens: ['id', 'person_id', 'token_hash', 'purpose', 'next', 'expires_at', 'used_at', 'created_at', 'updated_at'],
+  login_tokens: ['id', 'person_id', 'token_hash', 'purpose', 'next', 'new_email', 'expires_at', 'used_at', 'created_at', 'updated_at'],
   reply_tokens: ['id', 'person_id', 'idea_id', 'kind', 'token', 'revoked_at', 'created_at', 'updated_at'],
   email_outbox: ['id', 'person_id', 'kind', 'dedupe_key', 'payload', 'sent_at', 'dropped_at', 'claimed_at', 'attempts', 'created_at', 'updated_at'],
   rate_limits: ['key', 'window_start', 'count'],
@@ -250,6 +250,16 @@ describe('storage buckets and realtime policy', () => {
     expect(Object.fromEntries(rows.map((r) => [r.id, r.public]))).toEqual({ 'comment-images': false, avatars: true })
   })
 
+  it('both buckets limit size to 10 MB and types to common images', async () => {
+    const rows = await sql`
+      select id, file_size_limit, allowed_mime_types from storage.buckets where id in ('comment-images', 'avatars')`
+    expect(rows).toHaveLength(2)
+    for (const r of rows) {
+      expect(Number(r.file_size_limit)).toBe(10 * 1024 * 1024)
+      expect([...r.allowed_mime_types].sort()).toEqual(['image/gif', 'image/jpeg', 'image/png', 'image/webp'])
+    }
+  })
+
   it('realtime.messages has no insert policy', async () => {
     const rows = await sql`
       select policyname, cmd from pg_policies
@@ -269,11 +279,12 @@ describe('realtime private channels', () => {
 
   async function signedIn(): Promise<{ id: string; client: SupabaseClient }> {
     const email = `rt-${randomUUID().slice(0, 8)}@example.test`
-    const password = randomUUID()
-    const created = await admin.auth.admin.createUser({ email, password, email_confirm: true })
+    const created = await admin.auth.admin.createUser({ email, email_confirm: true })
     if (!created.data.user) throw new Error(`createUser failed: ${created.error?.message}`)
     const client = makeClient(env.SUPABASE_ANON_KEY)
-    const session = await client.auth.signInWithPassword({ email, password })
+    // Email-and-password sign-in is off at Supabase; use a one-time link, as the app does.
+    const link = await admin.auth.admin.generateLink({ type: 'magiclink', email })
+    const session = await client.auth.verifyOtp({ token_hash: link.data.properties!.hashed_token, type: 'email' })
     if (!session.data.session) throw new Error(`sign-in failed: ${session.error?.message}`)
     await client.realtime.setAuth(session.data.session.access_token)
     clients.push(client)
