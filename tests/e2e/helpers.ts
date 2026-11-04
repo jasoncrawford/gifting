@@ -1,0 +1,69 @@
+import { expect, type Page } from '@playwright/test'
+import { linkFor } from '../../server/auth/links.js'
+import { hashPassword } from '../../server/auth/password.js'
+import { sql } from '../../server/db.js'
+import { readTestMail, type SentMail } from '../../server/email/mailer.js'
+import { birthdayFixture, christmasFixture, mothersDayFixture, type FixturePerson } from '../server/helpers/fixtures.js'
+
+// These run in the test process, which loads .env.test (npm run test:e2e), so
+// they reach the same database and mail directory as the servers Playwright starts.
+
+const fixtures = { christmas: christmasFixture, birthday: birthdayFixture, mothersDay: mothersDayFixture }
+
+export function seed<N extends keyof typeof fixtures>(name: N): ReturnType<(typeof fixtures)[N]> {
+  return fixtures[name]() as ReturnType<(typeof fixtures)[N]>
+}
+
+export async function lastEmailTo(address: string): Promise<SentMail | undefined> {
+  const mail = await readTestMail()
+  return mail.filter((m) => m.to.toLowerCase() === address.toLowerCase()).at(-1)
+}
+
+// Mail goes out after the server has answered, so wait for the nth message to an address.
+export async function waitForEmailTo(address: string, count = 1): Promise<SentMail> {
+  const deadline = Date.now() + 10_000
+  for (;;) {
+    const sent = (await readTestMail()).filter((m) => m.to.toLowerCase() === address.toLowerCase())
+    if (sent.length >= count) return sent[count - 1]
+    if (Date.now() > deadline) throw new Error(`No mail (${count}) arrived for ${address}`)
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
+export function linkIn(mail: SentMail): string {
+  const url = /https?:\/\/\S+\/l\/[^\s"<>]+/.exec(mail.text)?.[0]
+  if (!url) throw new Error('No sign-in link in the mail')
+  return url
+}
+
+// A link as an email would carry it, as a path the browser can open.
+export async function emailLinkFor(person: FixturePerson, next: string): Promise<string> {
+  const url = new URL(await linkFor(person.id, next, new Date()))
+  return url.pathname + url.search
+}
+
+// Signs in through the real email-link page.
+export async function signInAs(page: Page, person: FixturePerson, next = '/'): Promise<void> {
+  await page.goto(await emailLinkFor(person, next))
+  await page.waitForURL((u) => !u.pathname.startsWith('/l/'))
+  await expect(page.getByRole('banner')).toBeVisible()
+}
+
+export async function setPassword(person: FixturePerson, password: string): Promise<void> {
+  await sql`update people set password_hash = ${await hashPassword(password)} where id = ${person.id}`
+}
+
+export async function expireLinksOf(person: FixturePerson): Promise<void> {
+  await sql`update login_tokens set expires_at = now() - interval '1 day' where person_id = ${person.id}`
+}
+
+export async function expectNoHorizontalScroll(page: Page): Promise<void> {
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  expect(overflow).toBeLessThanOrEqual(0)
+}
+
+// Every browser request reaches the API from the same address, so the sign-in
+// limits would otherwise carry over between runs.
+export async function resetRateLimits(): Promise<void> {
+  await sql`delete from rate_limits`
+}

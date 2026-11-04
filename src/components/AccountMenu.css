@@ -1,0 +1,45 @@
+.account-menu {
+  position: relative;
+}
+.account-menu-button {
+  display: block;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+}
+.account-menu-list {
+  position: absolute;
+  right: 0;
+  top: 52px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--white);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+.account-menu-list a,
+.account-menu-list button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink);
+  font: 600 16px var(--font-body);
+  text-align: left;
+  text-decoration: none;
+  cursor: pointer;
+}
+.account-menu-list a:hover,
+.account-menu-list button:hover {
+  background: var(--calm);
+}

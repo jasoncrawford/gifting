@@ -1,0 +1,53 @@
+import { supabase } from './supabase'
+import { signInPath } from './nextPath'
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: unknown,
+  ) {
+    super(messageOf(body) ?? `Request failed (${status})`)
+  }
+}
+
+function messageOf(body: unknown): string | null {
+  const error = (body as { error?: unknown } | null)?.error
+  return typeof error === 'string' ? error : null
+}
+
+type ApiInit = Omit<RequestInit, 'body'> & {
+  // Sent as JSON.
+  json?: unknown
+  // For the sign-in calls, which never carry a session: a 401 there is an answer, not an expiry.
+  anonymous?: boolean
+}
+
+// Calls the server. A 401 on a signed-in call means the session is gone: clear it
+// and go to sign-in, keeping this page as `next`.
+export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const { json, anonymous, headers, ...rest } = init
+  const merged = new Headers(headers)
+  if (json !== undefined) merged.set('content-type', 'application/json')
+  let token: string | undefined
+  if (!anonymous) {
+    token = (await supabase.auth.getSession()).data.session?.access_token
+    if (token) merged.set('authorization', `Bearer ${token}`)
+  }
+  const res = await fetch(path, { ...rest, headers: merged, body: json === undefined ? undefined : JSON.stringify(json) })
+  const text = await res.text()
+  let body: unknown = null
+  try {
+    body = text ? JSON.parse(text) : null
+  } catch {
+    body = text
+  }
+  if (res.ok) return body as T
+  if (res.status === 401 && token) await endSession()
+  throw new ApiError(res.status, body)
+}
+
+async function endSession(): Promise<void> {
+  await supabase.auth.signOut({ scope: 'local' })
+  const { pathname, search } = window.location
+  if (pathname !== '/sign-in') window.location.replace(signInPath(pathname + search))
+}

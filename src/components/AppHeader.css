@@ -1,0 +1,9 @@
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 12px clamp(16px, 4vw, 40px);
+}

@@ -1,0 +1,92 @@
+import { useRef, useState, type FormEvent } from 'react'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { api } from '../lib/api'
+import { messageFor } from '../lib/errors'
+import { nextPath } from '../lib/nextPath'
+import { supabase } from '../lib/supabase'
+import { AuthCard } from '../components/AuthCard'
+import { Button } from '../components/Button'
+import { CheckEmail } from '../components/CheckEmail'
+import { FormError } from '../components/FormError'
+import { GoogleButton, googleEnabled } from '../components/GoogleButton'
+import { TextField } from '../components/TextField'
+
+type Tokens = { access_token: string; refresh_token: string }
+
+export function SignIn() {
+  const next = nextPath(useSearchParams()[0].get('next'))
+  const navigate = useNavigate()
+  const [usePassword, setUsePassword] = useState(false)
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [emailError, setEmailError] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  const emailField = useRef<HTMLInputElement>(null)
+
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    setError(null)
+    setEmailError(null)
+    if (!email.trim()) {
+      setEmailError('Enter your email address.')
+      emailField.current?.focus()
+      return
+    }
+    setBusy(true)
+    try {
+      if (usePassword) {
+        const tokens = await api<Tokens>('/api/auth/password', { method: 'POST', json: { email, password }, anonymous: true })
+        const { error } = await supabase.auth.setSession(tokens)
+        if (error) throw error
+        navigate(next, { replace: true })
+      } else {
+        await api('/api/auth/request-link', { method: 'POST', json: { email, next }, anonymous: true })
+        setSent(true)
+      }
+    } catch (err) {
+      setError(messageFor(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (sent) return <CheckEmail onBack={() => setSent(false)} />
+
+  return (
+    <AuthCard title="Welcome back" intro="Sign in to see what your group is planning.">
+      <form onSubmit={submit} noValidate>
+        <TextField
+          ref={emailField}
+          label="Email"
+          type="email"
+          autoComplete="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          error={emailError}
+        />
+        {usePassword && (
+          <TextField
+            label="Password"
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+          />
+        )}
+        <FormError>{error}</FormError>
+        <Button type="submit" busy={busy}>
+          {usePassword ? 'Sign in' : 'Email me a sign-in link'}
+        </Button>
+        <Button variant="quiet" onClick={() => setUsePassword(!usePassword)}>
+          {usePassword ? 'Email me a link instead' : 'Use a password instead'}
+        </Button>
+      </form>
+      {googleEnabled && <GoogleButton next={next} />}
+      <p className="auth-card-switch">
+        New here? <Link to="/signup">Create an account</Link>
+      </p>
+    </AuthCard>
+  )
+}

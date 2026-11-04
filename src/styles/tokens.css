@@ -1,0 +1,23 @@
+/* The one place colors and fonts are defined. Values come from the design spec. */
+:root {
+  --ink: #17302b;
+  --pine: #0f5c4d;
+  --deep-pine: #0b4a3e;
+  --ribbon: #e8436e; /* decoration only, never behind text */
+  --ribbon-text: #b81f4d;
+  --butter: #ffd35c;
+  --pink: #ff8fae;
+  --lilac: #d8cbf8;
+  --mint: #a9e8d2;
+  --sky: #b9e0fa;
+  --calm: #f3f7f5;
+  --soft-pink: #fff1f5;
+  --white: #ffffff;
+
+  /* Derived from the colors above, for secondary text and field edges. */
+  --ink-muted: color-mix(in srgb, var(--ink) 80%, var(--white));
+  --edge: color-mix(in srgb, var(--ink) 60%, var(--white));
+
+  --font-heading: 'Bricolage Grotesque', system-ui, sans-serif;
+  --font-body: 'Figtree', system-ui, sans-serif;
+}

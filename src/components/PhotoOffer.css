@@ -1,0 +1,24 @@
+.photo-offer {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 440px;
+  padding: 20px;
+  background: var(--white);
+  border: 2px solid var(--lilac);
+  border-radius: 16px;
+}
+.photo-offer h2 {
+  font-size: 22px;
+}
+.photo-offer-file input {
+  max-width: 100%;
+  min-height: 44px;
+  font: 400 16px var(--font-body);
+}
+.photo-offer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

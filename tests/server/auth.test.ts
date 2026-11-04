@@ -737,10 +737,10 @@ describe('account details', () => {
     const res = await call('GET', '/account', undefined, bearer(access))
     expect(res.status).toBe(200)
     expect(Object.keys(res.json).sort()).toEqual(
-      ['email', 'emailPreferences', 'eventPhotoPromptedAt', 'googleConnected', 'hasPassword', 'name', 'photoPromptedAt', 'photoUrl'],
+      ['email', 'emailPreferences', 'eventPhotoPromptedAt', 'googleConnected', 'hasPassword', 'id', 'name', 'photoPromptedAt', 'photoUrl'],
     )
     expect(res.json).toMatchObject({
-      name: 'Priya', hasPassword: false, googleConnected: false, photoUrl: null,
+      id: f.people.priya.id, name: 'Priya', hasPassword: false, googleConnected: false, photoUrl: null,
       photoPromptedAt: null, eventPhotoPromptedAt: null, emailPreferences: { allEmailOff: false },
     })
   })

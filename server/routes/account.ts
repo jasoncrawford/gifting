@@ -32,6 +32,7 @@ accountRoutes.get('/', async (c) => {
   const person = await requireViewer(c)
   const auth = person.authUserId ? (await service.auth.admin.getUserById(person.authUserId)).data.user : null
   return c.json({
+    id: person.id,
     name: person.name,
     email: person.email,
     photoUrl: person.photoUrl,

@@ -22,9 +22,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck
-      # e2e runs here once the first Playwright spec exists:
-      # - run: npx playwright install --with-deps chromium
-      # - run: npm run test:e2e
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:e2e
       - name: Upload test output
         if: failure()
         uses: actions/upload-artifact@v4

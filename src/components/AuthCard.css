@@ -1,0 +1,37 @@
+.auth-card {
+  width: 100%;
+  max-width: 440px;
+  margin: 24px auto 48px;
+  background: var(--white);
+  border-radius: 20px;
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 12%, transparent);
+}
+.auth-card-paper {
+  height: 88px;
+  border-radius: 20px 20px 0 0;
+  overflow: visible;
+}
+.auth-card-paper .paper-art {
+  border-radius: 20px 20px 0 0;
+}
+.auth-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  padding: 36px 24px 28px;
+}
+.auth-card h1 {
+  font-size: 32px;
+}
+.auth-card-intro {
+  color: var(--ink-muted);
+}
+.auth-card form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.auth-card-switch {
+  text-align: center;
+  color: var(--ink-muted);
+}

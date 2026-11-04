@@ -1,0 +1,23 @@
+.notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 0 auto;
+  padding: 4px 16px;
+  max-width: 1160px;
+  background: var(--mint);
+  color: var(--ink);
+  font-size: 15px;
+}
+.notice-dismiss {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: 600 15px var(--font-body);
+  text-decoration: underline;
+  cursor: pointer;
+}

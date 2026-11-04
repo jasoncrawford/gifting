@@ -1,0 +1,38 @@
+.logo {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  color: var(--ink);
+  text-decoration: none;
+  font: 800 22px var(--font-heading);
+  letter-spacing: -0.02em;
+}
+
+.logo-mark {
+  position: relative;
+  display: block;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--butter);
+  overflow: hidden;
+}
+.logo-mark::before,
+.logo-mark::after {
+  content: '';
+  position: absolute;
+  background: var(--ribbon);
+}
+.logo-mark::before {
+  left: 12px;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+}
+.logo-mark::after {
+  top: 12px;
+  left: 0;
+  right: 0;
+  height: 6px;
+}
