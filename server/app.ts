@@ -3,6 +3,7 @@ import { HttpError, notFound } from './http.js'
 import { accountRoutes } from './routes/account.js'
 import { authRoutes } from './routes/auth.js'
 import { eventRoutes } from './routes/events.js'
+import { ideaRoutes } from './routes/ideas.js'
 import { peopleRoutes } from './routes/people.js'
 
 export const app = new Hono().basePath('/api')
@@ -12,6 +13,7 @@ app.route('/auth', authRoutes)
 app.route('/account', accountRoutes)
 app.route('/events', eventRoutes)
 app.route('/', peopleRoutes)
+app.route('/', ideaRoutes)
 
 app.notFound((c) => notFound(c))
 app.onError((err, c) => {

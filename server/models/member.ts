@@ -108,16 +108,19 @@ export class Member {
 
   // The one place that derives secrecy facts from an idea row: the recipient is
   // active while they are still in the event and "gets gifts" is on.
-  static async ideaFacts(
-    eventId: string,
-    idea: { recipientId: string; suggestedBy: string },
-    tx: Db = sql,
-  ): Promise<IdeaFacts> {
-    const recipient = await Member.get(eventId, idea.recipientId, tx)
+  static factsFrom(recipient: Member | null | undefined, idea: { recipientId: string; suggestedBy: string }): IdeaFacts {
     return {
       recipientId: idea.recipientId,
       suggestedBy: idea.suggestedBy,
       recipientActive: !!recipient && recipient.getsGifts && recipient.removedAt === null,
     }
+  }
+
+  static async ideaFacts(
+    eventId: string,
+    idea: { recipientId: string; suggestedBy: string },
+    tx: Db = sql,
+  ): Promise<IdeaFacts> {
+    return Member.factsFrom(await Member.get(eventId, idea.recipientId, tx), idea)
   }
 }
