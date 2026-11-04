@@ -1,0 +1,35 @@
+import type { Context } from 'hono'
+
+// Hidden and nonexistent things answer with this one body, so nothing tells them apart.
+export function notFound(c: Context) {
+  return c.json({ error: 'not_found' }, 404)
+}
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: 400 | 401 | 403 | 404 | 409 | 410 | 429,
+    readonly body: Record<string, unknown>,
+  ) {
+    super(String(body.error ?? status))
+  }
+}
+
+export async function readJson(c: Context): Promise<Record<string, unknown>> {
+  const body = await c.req.json().catch(() => null)
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    throw new HttpError(400, { error: 'Send a JSON object.' })
+  }
+  return body as Record<string, unknown>
+}
+
+export function clientIp(c: Context): string {
+  return c.req.header('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown'
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+export function parseEmail(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 254 || !EMAIL.test(value.trim())) {
+    throw new HttpError(400, { error: 'Enter a valid email address.' })
+  }
+  return value.trim()
+}

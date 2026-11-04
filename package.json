@@ -19,7 +19,8 @@
     "@supabase/supabase-js": "^2.109.0",
     "hono": "^4.13.16",
     "postgres": "^4.0.0",
-    "resend": "^6.37.0"
+    "resend": "^6.37.0",
+    "ws": "^8.22.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.64.1",
@@ -29,7 +30,6 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.3.5",
-    "vitest": "^4.1.12",
-    "ws": "^8.22.1"
+    "vitest": "^4.1.12"
   }
 }

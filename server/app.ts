@@ -1,5 +1,17 @@
 import { Hono } from 'hono'
+import { HttpError, notFound } from './http.js'
+import { accountRoutes } from './routes/account.js'
+import { authRoutes } from './routes/auth.js'
 
 export const app = new Hono().basePath('/api')
 
 app.get('/health', (c) => c.json({ ok: true }))
+app.route('/auth', authRoutes)
+app.route('/account', accountRoutes)
+
+app.notFound((c) => notFound(c))
+app.onError((err, c) => {
+  if (err instanceof HttpError) return c.json(err.body, err.status)
+  console.error(err)
+  return c.json({ error: 'Something went wrong.' }, 500)
+})
