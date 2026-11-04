@@ -14,6 +14,7 @@ type Row = {
   photo_prompted_at: Date | null
   event_photo_prompted_at: Date | null
   password_hash: string | null
+  deleted_at: Date | null
   created_at: Date
   updated_at: Date
 }
@@ -30,6 +31,7 @@ export class Person {
     readonly photoPromptedAt: Date | null,
     readonly eventPhotoPromptedAt: Date | null,
     readonly passwordHash: string | null,
+    readonly deletedAt: Date | null,
     readonly createdAt: Date,
     readonly updatedAt: Date,
   ) {}
@@ -46,6 +48,7 @@ export class Person {
       r.photo_prompted_at,
       r.event_photo_prompted_at,
       r.password_hash,
+      r.deleted_at,
       r.created_at,
       r.updated_at,
     )
@@ -74,6 +77,11 @@ export class Person {
     return /^https?:\/\//.test(this.photoPath)
       ? this.photoPath
       : service.storage.from('avatars').getPublicUrl(this.photoPath).data.publicUrl
+  }
+
+  // A deleted account: only a husk is kept, as the author of comments that stay.
+  get isDeleted(): boolean {
+    return this.deletedAt !== null
   }
 
   // Signing in is what creates the login, so until then anyone on an event can correct the name.
@@ -186,7 +194,7 @@ export class Person {
              where person_id = ${this.id} and used_at is null and expires_at > ${at}`
     await tx`update people set name = 'Former member', email = null, photo_path = null, auth_user_id = null,
                password_hash = null, all_email_off = true, photo_prompted_at = null,
-               event_photo_prompted_at = null, updated_at = ${at}
+               event_photo_prompted_at = null, deleted_at = ${at}, updated_at = ${at}
              where id = ${this.id}`
     return { left, handedOver }
   }

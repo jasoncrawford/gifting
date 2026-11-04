@@ -4,6 +4,8 @@ import { app } from '../../server/app.js'
 import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { clearTestMail, setMailerForTest } from '../../server/email/mailer.js'
+import { withTx } from '../../server/db.js'
+import { Person } from '../../server/models/person.js'
 import { RateLimit } from '../../server/models/rate-limit.js'
 import { bearer, tokenFor } from './helpers/auth.js'
 
@@ -724,6 +726,25 @@ describe('changing a person on an event', () => {
     expect(none.status).toBe(200)
     expect(none.json.member.person.name).toBe('Ben')
     expect(await logs()).toBe(before)
+  })
+
+  it('leaves a deleted account out of removedMembers and refuses it by id', async () => {
+    const { alex, ben, eventId } = await christmas()
+    const carla = await actor('Carla')
+    await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Carla', email: carla.email, participates: true })
+    await call(alex, 'DELETE', `/events/${eventId}/members/${carla.id}`)
+    expect((await call(ben, 'GET', `/events/${eventId}`)).json.removedMembers.map((r: any) => r.person.id)).toEqual([carla.id])
+
+    await withTx(async (tx) => {
+      await (await Person.get(carla.id, tx))!.anonymize(NOW, tx)
+    })
+    expect((await sql`select deleted_at from people where id = ${carla.id}`)[0].deleted_at).not.toBeNull()
+    expect((await Person.get(carla.id))!.isDeleted).toBe(true)
+    expect((await call(ben, 'GET', `/events/${eventId}`)).json.removedMembers).toEqual([])
+    const add = await call(ben, 'POST', `/events/${eventId}/members`, { personId: carla.id, getsGifts: true })
+    expect(add.status).toBe(404)
+    expect(add.json).toEqual({ error: 'not_found' })
+    expect((await memberRow(eventId, carla.id)).removed_at).not.toBeNull()
   })
 
   it('lists removed people and lets a participant bring one back by id', async () => {

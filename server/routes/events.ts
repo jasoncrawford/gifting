@@ -98,7 +98,7 @@ async function resolve(
     let known = entry.personId === viewer.id || (await Person.isContactOf(viewer.id, entry.personId, tx))
     if (!known && eventId) known = (await Member.get(eventId, entry.personId, tx))?.removedAt != null
     const found = known ? await Person.get(entry.personId, tx) : null
-    if (!found) throw hidden()
+    if (!found || found.isDeleted) throw hidden()
     person = found
     toggles = entry.toggles ?? { getsGifts: false, participates: true }
   } else {
@@ -268,7 +268,7 @@ eventRoutes.get('/:id', async (c) => {
     viewerDigestOn: member.digestOn,
     members: members.map((m) => memberView(event, m, people.get(m.personId)!)),
     // Offered so a participant can bring someone back by id, as they may have no email to type.
-    removedMembers: removed.map((m) => ({ person: personRef(people.get(m.personId)!) })),
+    removedMembers: removed.filter((m) => !people.get(m.personId)!.isDeleted).map((m) => ({ person: personRef(people.get(m.personId)!) })),
   })
 })
 
