@@ -1,16 +1,17 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
 import type { Db } from '../db.js'
 import { HttpError, NOT_FOUND_BODY, isUuid, notFound, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
 import { Event } from '../models/event.js'
-import { Idea, TITLE_MAX, type MoveList, type Neighbors } from '../models/idea.js'
+import { Idea, TITLE_MAX, type Decision, type MoveList, type Neighbors } from '../models/idea.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
 import { Person } from '../models/person.js'
 import { Subscription } from '../models/subscription.js'
-import { canRename, canReorderGroup } from '../policy/visibility.js'
+import { canDecide, canDelete, canRename, canReorderGroup, canWithdraw } from '../policy/visibility.js'
+import { removeObjects } from '../storage.js'
 
 export const ideaRoutes = new Hono()
 
@@ -119,5 +120,109 @@ ideaRoutes.post('/ideas/:id/move', async (c) => {
       idea: found.facts,
     })
   }, { now: at })
+  return c.json({ ok: true })
+})
+
+const DECISIONS: Decision[] = ['considering', 'yes', 'no']
+
+ideaRoutes.put('/ideas/:id/decision', async (c) => {
+  const viewer = await requireViewer(c)
+  const id = c.req.param('id')
+  const found = await Idea.resolve(viewer, id)
+  // A recipient can't decide on anything, their own ideas included. That is the same 404 as a
+  // missing idea, and comes before the body is read, so nothing about the request can tell them apart.
+  if (!found || !canDecide(viewer.id, found.facts)) return notFound(c)
+  const body = await readJson(c)
+  const decision = DECISIONS.find((d) => d === body.decision)
+  if (!decision) throw bad('Choose considering, yes or no.')
+  const given = body.giverIds ?? []
+  if (!Array.isArray(given) || !given.every(isUuid)) throw bad('Givers must be a list of people.')
+  const giverIds = [...new Set(given as string[])]
+  if (decision !== 'yes' && giverIds.length > 0) throw bad('Only a yes can have givers.')
+  const at = now()
+  await mutate(async (ctx) => {
+    const current = await Idea.resolve(viewer, id, ctx.tx)
+    if (!current || !canDecide(viewer.id, current.facts)) throw hidden()
+    const valid = await current.idea.validGivers(giverIds, ctx.tx)
+    if (valid.length !== giverIds.length) throw bad('Givers must be people in this event, other than the recipient.')
+    await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx)
+    await ctx.log({
+      eventId: current.idea.eventId, ideaId: id, actorId: viewer.id, kind: 'decided', details: { decision, giverIds },
+    })
+    ctx.signal({ kind: 'decided', eventId: current.idea.eventId, ideaId: id, actorId: viewer.id, idea: current.facts })
+  }, { now: at })
+  return c.json({ ok: true })
+})
+
+// Withdrawing and restoring are the same act in two directions.
+function changeOfMind(restored: boolean) {
+  return async (c: Context) => {
+    const viewer = await requireViewer(c)
+    const id = c.req.param('id') ?? ''
+    if (!(await Idea.resolve(viewer, id))) return notFound(c)
+    const at = now()
+    await mutate(async (ctx) => {
+      const found = await Idea.resolve(viewer, id, ctx.tx)
+      if (!found) throw hidden()
+      if (!canWithdraw(viewer.id, found.facts)) throw new HttpError(403, { error: "Only the person this gift is for can do that." })
+      if (!(await found.idea.setWithdrawn(!restored, at, ctx.tx))) return
+      const eventId = found.idea.eventId
+      const activityId = await ctx.log({
+        eventId, ideaId: id, actorId: viewer.id, kind: restored ? 'restored' : 'withdrawn',
+      })
+      for (const person of await found.idea.noticeAudience([viewer.id], ctx.tx)) {
+        await ctx.queueEmail({
+          personId: person.id,
+          kind: 'change_of_mind',
+          dedupeKey: `change_of_mind:${activityId}:${person.id}`,
+          payload: { ideaId: id, activityId, restored },
+          sendNow: true,
+        })
+      }
+      ctx.signal({ kind: 'withdrawn', eventId, ideaId: id, actorId: viewer.id, idea: found.facts })
+    }, { now: at })
+    return c.json({ ok: true })
+  }
+}
+ideaRoutes.post('/ideas/:id/withdraw', changeOfMind(false))
+ideaRoutes.post('/ideas/:id/restore', changeOfMind(true))
+
+ideaRoutes.delete('/ideas/:id', async (c) => {
+  const viewer = await requireViewer(c)
+  const id = c.req.param('id')
+  if (!(await Idea.resolve(viewer, id))) return notFound(c)
+  const at = now()
+  const photos = await mutate(async (ctx) => {
+    const found = await Idea.resolve(viewer, id, ctx.tx)
+    if (!found) throw hidden()
+    const event = await Event.getLive(found.idea.eventId, ctx.tx)
+    if (!event || !canDelete(viewer.id, found.facts, event.creatorId)) {
+      throw new HttpError(403, { error: "You can't delete this idea." })
+    }
+    // Everything the log, mail and signals need goes out of reach with the row, so take it first.
+    const { idea, facts } = found
+    const recipient = await Person.get(idea.recipientId, ctx.tx)
+    const givers = await idea.validGivers(await idea.giverIds(ctx.tx), ctx.tx)
+    const paths = await idea.photoPaths(ctx.tx)
+    if (!(await idea.remove(ctx.tx))) throw hidden()
+    // The log row can't point at the idea it describes, so it carries what a digest needs to filter it.
+    await ctx.log({
+      eventId: idea.eventId, actorId: viewer.id, kind: 'deleted',
+      details: { title: idea.title, recipientId: idea.recipientId, suggestedBy: idea.suggestedBy },
+    })
+    for (const personId of givers.filter((g) => g !== viewer.id)) {
+      await ctx.queueEmail({
+        personId,
+        kind: 'deleted_gift',
+        dedupeKey: `deleted_gift:${id}:${personId}`,
+        payload: { title: idea.title, recipientName: recipient?.name ?? '', eventId: idea.eventId },
+        sendNow: true,
+      })
+    }
+    ctx.signal({ kind: 'deleted', eventId: idea.eventId, ideaId: id, actorId: viewer.id, idea: facts })
+    return paths
+  }, { now: at })
+  // After commit, so a rolled-back delete never loses a photo. A failure here is only logged.
+  await removeObjects('comment-images', photos)
   return c.json({ ok: true })
 })

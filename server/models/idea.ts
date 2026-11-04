@@ -5,6 +5,7 @@ import { Member } from './member.js'
 import { Occurrence } from './occurrence.js'
 import { isUuid } from '../http.js'
 import { Person, personRef, type PersonRef } from './person.js'
+import { Subscription } from './subscription.js'
 
 export type GroupIdeaView = {
   id: string
@@ -56,6 +57,7 @@ export const TITLE_MAX = 200
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
+export type Decision = 'considering' | 'yes' | 'no'
 export type MoveList = 'group' | 'recipient'
 export type Neighbors = { beforeId?: string; afterId?: string }
 
@@ -219,6 +221,71 @@ export class Idea {
 
   async rename(title: string, at: Date, tx: Db): Promise<void> {
     await tx`update ideas set title = ${title}, updated_at = ${at} where id = ${this.id}`
+  }
+
+  // Everything the group may have said it will give, as stored. Callers decide who still counts.
+  async giverIds(tx: Db = sql): Promise<string[]> {
+    const rows = await tx<{ person_id: string }[]>`
+      select person_id from idea_givers where idea_id = ${this.id} order by created_at, person_id`
+    return rows.map((r) => r.person_id)
+  }
+
+  // Which of `personIds` are current participants of the idea's event, other than its recipient.
+  async validGivers(personIds: string[], tx: Db): Promise<string[]> {
+    if (personIds.length === 0) return []
+    const rows = await tx<{ person_id: string }[]>`
+      select person_id from event_members
+      where event_id = ${this.eventId} and person_id in ${tx(personIds)}
+        and participates and removed_at is null and person_id <> ${this.recipientId}`
+    return rows.map((r) => r.person_id)
+  }
+
+  // Last write wins. The row update takes the idea's lock first, so concurrent decisions queue up.
+  // Givers are replaced; anything but yes leaves none.
+  async decide(decision: Decision, giverIds: string[], by: string, at: Date, tx: Db): Promise<void> {
+    await tx`
+      update ideas set decision = ${decision}, decided_by = ${by}, decided_at = ${at}, updated_at = ${at}
+      where id = ${this.id}`
+    await tx`delete from idea_givers where idea_id = ${this.id}`
+    for (const personId of giverIds) {
+      await tx`insert into idea_givers (idea_id, person_id, created_at) values (${this.id}, ${personId}, ${at})`
+    }
+  }
+
+  // Returns false when it was already in that state, so callers can treat it as a no-op.
+  async setWithdrawn(withdrawn: boolean, at: Date, tx: Db): Promise<boolean> {
+    const rows = await tx`
+      update ideas set withdrawn_at = ${withdrawn ? at : null}, updated_at = ${at}
+      where id = ${this.id} and (withdrawn_at is null) = ${withdrawn}
+      returning id`
+    return rows.length > 0
+  }
+
+  // Storage paths of the photos under this idea's comments, for removal after the delete commits.
+  async photoPaths(tx: Db): Promise<string[]> {
+    const rows = await tx<{ storage_path: string }[]>`
+      select ci.storage_path from comment_images ci join comments c on c.id = ci.comment_id
+      where c.idea_id = ${this.id}`
+    return rows.map((r) => r.storage_path)
+  }
+
+  // Deletes the idea; comments, photos, givers, subscriptions and its activity go with it by cascade.
+  // Returns false if someone else deleted it first.
+  async remove(tx: Db): Promise<boolean> {
+    const rows = await tx`delete from ideas where id = ${this.id} returning id`
+    return rows.length > 0
+  }
+
+  // Subscribers plus current-participant givers, once each. The recipient is never included, and
+  // when the recipient is inactive nobody is, since the idea is hidden then.
+  async noticeAudience(excludeIds: string[], tx: Db): Promise<Person[]> {
+    const subscribers = await Subscription.audienceFor(this, excludeIds, tx)
+    const facts = await Member.ideaFacts(this.eventId, this, tx)
+    if (!facts.recipientActive) return []
+    const givers = await this.validGivers(await this.giverIds(tx), tx)
+    const have = new Set([...excludeIds, ...subscribers.map((p) => p.id)])
+    const extra = (await Person.getMany(givers.filter((id) => !have.has(id)), tx))
+    return [...subscribers, ...extra]
   }
 
   // One lock for both of a recipient's lists in an occurrence, so moves and additions there run
