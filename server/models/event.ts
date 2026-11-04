@@ -1,5 +1,6 @@
 import type postgres from 'postgres'
 import { sql, type Db } from '../db.js'
+import { Person } from './person.js'
 import type { Recurrence } from '../calendar/dates.js'
 
 type Row = {
@@ -62,6 +63,27 @@ export class Event {
 
   async softDelete(at: Date, tx: Db = sql): Promise<void> {
     await tx`update events set deleted_at = ${at}, updated_at = ${at} where id = ${this.id}`
+  }
+
+  // A birthday is pictured by its recipient's photo, worked out when read, so it follows
+  // the photo and the list of recipients. Only a birthday with exactly one person getting
+  // gifts has one. Returns the photo address by event id.
+  static async birthdayImages(eventIds: string[], tx: Db = sql): Promise<Map<string, string>> {
+    if (eventIds.length === 0) return new Map()
+    const rows = await tx`
+      select e.id as event_id, min(m.person_id::text) as person_id
+      from events e
+      join event_members m on m.event_id = e.id and m.gets_gifts and m.removed_at is null
+      where e.id in ${tx(eventIds)} and e.kind = 'birthday'
+      group by e.id
+      having count(*) = 1`
+    const people = new Map((await Person.getMany(rows.map((r) => r.person_id as string), tx)).map((p) => [p.id, p]))
+    const images = new Map<string, string>()
+    for (const r of rows) {
+      const url = people.get(r.person_id as string)?.photoUrl
+      if (url) images.set(r.event_id as string, url)
+    }
+    return images
   }
 
   // Kinds of the person's live events, for leaving out occasions they already have.

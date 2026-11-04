@@ -196,9 +196,10 @@ eventRoutes.get('/', async (c) => {
   const scope = c.req.query('scope') ?? 'upcoming'
   if (scope !== 'upcoming' && scope !== 'past') throw bad('scope must be upcoming or past.')
   const rows = await Event.listFor(viewer.id, scope, today(now()))
+  const images = await Event.birthdayImages(rows.map((r) => r.id))
   return c.json({
     events: rows.map((r) => ({
-      id: r.id, title: r.title, kind: r.kind, image: r.image, date: r.date, occurrenceId: r.occurrenceId,
+      id: r.id, title: r.title, kind: r.kind, image: images.get(r.id) ?? r.image, date: r.date, occurrenceId: r.occurrenceId,
     })),
   })
 })
@@ -255,7 +256,7 @@ eventRoutes.get('/:id', async (c) => {
     id: event.id,
     title: event.title,
     kind: event.kind,
-    image: event.image,
+    image: (await Event.birthdayImages([event.id])).get(event.id) ?? event.image,
     recurrence: event.recurrence,
     occurrenceId: current?.id ?? null,
     date: current?.date ?? null,

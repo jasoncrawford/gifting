@@ -1,0 +1,41 @@
+.past {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 640px;
+}
+.past h1 {
+  font-size: clamp(36px, 7vw, 56px);
+}
+.past-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.past-list a {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 16px;
+  min-height: 44px;
+  padding: 14px 18px;
+  background: var(--white);
+  border-radius: 14px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.past-title {
+  font-weight: 700;
+}
+.past-date {
+  color: var(--ink-muted);
+}
+.past-back {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  min-height: 44px;
+}

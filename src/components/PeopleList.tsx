@@ -1,0 +1,273 @@
+import { useId, useState } from 'react'
+import type { Contact } from '../lib/events'
+import { Button } from './Button'
+import './PeopleList.css'
+
+export type PersonEntry = {
+  key: string
+  name: string
+  // Typed by the user. A contact's address is never shown to the browser.
+  email: string
+  personId?: string
+  emailKnown: boolean
+  getsGifts: boolean
+  participates: boolean
+}
+
+type Props = {
+  // The signed-in person, listed first with their own toggles. Omit it when adding to an existing event.
+  you?: { name: string; getsGifts: boolean; onGetsGiftsChange: (value: boolean) => void }
+  entries: PersonEntry[]
+  onChange: (entries: PersonEntry[]) => void
+  contacts: Contact[]
+  // Names already on the event, beyond this list, for the repeated-name question.
+  memberNames?: string[]
+}
+
+const SHARED_ADDRESS = 'Use an address only this person reads. Anyone sharing it could see their gift discussions.'
+const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
+const gate = (name: string) => `${name} only gets gifts, so they won't receive anything.`
+const EMAIL_NEEDED = 'Add an email address so they can take part, or turn off participates.'
+
+function Toggle({ label, name, checked, disabled, onChange }: {
+  label: string
+  // The full accessible name, when the visible label is shared by several rows.
+  name?: string
+  checked: boolean
+  disabled?: boolean
+  onChange: (value: boolean) => void
+}) {
+  return (
+    <label className="toggle">
+      <input type="checkbox" aria-label={name} checked={checked} disabled={disabled} onChange={(e) => onChange(e.target.checked)} />
+      <span>{label}</span>
+    </label>
+  )
+}
+
+// One list of people for an event: name, email, and whether each gets gifts and takes part.
+export function PeopleList({ you, entries, onChange, contacts, memberNames = [] }: Props) {
+  const ids = useId()
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [picked, setPicked] = useState<Contact | null>(null)
+  const [getsGifts, setGetsGifts] = useState(false)
+  const [participates, setParticipates] = useState(true)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [errors, setErrors] = useState<{ name?: string; email?: string; toggles?: string }>({})
+
+  const taken = [...(you ? [you.name] : []), ...entries.map((e) => e.name), ...memberNames]
+  const query = name.trim().toLowerCase()
+  const options = picked || !query
+    ? []
+    : contacts.filter((c) => c.name.toLowerCase().includes(query) && !entries.some((e) => e.personId === c.personId))
+  const showOptions = open && options.length > 0
+  const repeated = !picked && name.trim() !== '' && taken.some((n) => same(n, name))
+  const needsEmail = picked ? !picked.emailKnown : true
+
+  function pick(contact: Contact) {
+    setPicked(contact)
+    setName(contact.name)
+    setParticipates(contact.emailKnown)
+    setOpen(false)
+    setErrors({})
+  }
+
+  function reset() {
+    setName('')
+    setEmail('')
+    setPicked(null)
+    setGetsGifts(false)
+    setParticipates(true)
+    setErrors({})
+  }
+
+  function add() {
+    const next: typeof errors = {}
+    if (!name.trim()) next.name = 'Enter a name.'
+    if (!getsGifts && !participates) next.toggles = 'Turn on gets gifts or participates.'
+    if (participates && needsEmail && !email.trim()) next.email = EMAIL_NEEDED
+    setErrors(next)
+    if (Object.keys(next).length > 0) return
+    onChange([
+      ...entries,
+      {
+        key: crypto.randomUUID(),
+        name: name.trim(),
+        email: needsEmail ? email.trim() : '',
+        personId: picked?.personId,
+        emailKnown: picked ? picked.emailKnown : email.trim() !== '',
+        getsGifts,
+        participates,
+      },
+    ])
+    reset()
+  }
+
+  const update = (key: string, patch: Partial<PersonEntry>) =>
+    onChange(entries.map((e) => (e.key === key ? { ...e, ...patch } : e)))
+
+  function onNameKey(e: React.KeyboardEvent) {
+    if (showOptions && e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActive((active + 1) % options.length)
+    } else if (showOptions && e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActive((active + options.length - 1) % options.length)
+    } else if (e.key === 'Escape') {
+      setOpen(false)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (showOptions) pick(options[active] ?? options[0])
+      else add()
+    }
+  }
+
+  const emailDescribedBy = [errors.email && `${ids}-email-error`, `${ids}-shared`].filter(Boolean).join(' ')
+  const nameDescribedBy = [errors.name && `${ids}-name-error`, repeated && `${ids}-repeat`].filter(Boolean).join(' ')
+
+  return (
+    <div className="people">
+      <ul className="people-list" aria-label="People on this event">
+        {you && (
+          <li className="people-row">
+            <span className="people-name">{you.name} (you)</span>
+            <div className="people-toggles">
+              <Toggle label="Gets gifts" name={`${you.name} gets gifts`} checked={you.getsGifts} onChange={you.onGetsGiftsChange} />
+              <Toggle label="Participates" name={`${you.name} participates`} checked disabled onChange={() => {}} />
+            </div>
+          </li>
+        )}
+        {entries.map((entry) => (
+          <li key={entry.key} className="people-row">
+            <span className="people-name">{entry.name}</span>
+            {entry.email && <span className="people-email">{entry.email}</span>}
+            <div className="people-toggles">
+              <Toggle
+                label="Gets gifts"
+                name={`${entry.name} gets gifts`}
+                checked={entry.getsGifts}
+                disabled={entry.getsGifts && !entry.participates}
+                onChange={(v) => update(entry.key, { getsGifts: v })}
+              />
+              <Toggle
+                label="Participates"
+                name={`${entry.name} participates`}
+                checked={entry.participates}
+                disabled={(entry.participates && !entry.getsGifts) || (!entry.participates && !entry.emailKnown)}
+                onChange={(v) => update(entry.key, { participates: v })}
+              />
+              <Button variant="quiet" aria-label={`Remove ${entry.name}`} onClick={() => onChange(entries.filter((e) => e.key !== entry.key))}>
+                Remove
+              </Button>
+            </div>
+            {entry.getsGifts && !entry.participates && <p className="people-note">{gate(entry.name)}</p>}
+          </li>
+        ))}
+      </ul>
+
+      <fieldset className="people-add">
+        <legend>Add someone</legend>
+        <div className="people-field">
+          <label htmlFor={`${ids}-name`}>Name</label>
+          <input
+            id={`${ids}-name`}
+            role="combobox"
+            aria-expanded={showOptions}
+            aria-controls={`${ids}-options`}
+            aria-autocomplete="list"
+            aria-activedescendant={showOptions ? `${ids}-option-${active}` : undefined}
+            aria-invalid={errors.name ? true : undefined}
+            aria-describedby={nameDescribedBy || undefined}
+            autoComplete="off"
+            value={name}
+            onChange={(e) => {
+              setName(e.target.value)
+              setPicked(null)
+              setOpen(true)
+              setActive(0)
+            }}
+            onFocus={() => setOpen(true)}
+            onBlur={() => setOpen(false)}
+            onKeyDown={onNameKey}
+          />
+          {showOptions && (
+            <ul id={`${ids}-options`} role="listbox" aria-label="People you know" className="people-options">
+              {options.map((c, i) => (
+                <li
+                  key={c.personId}
+                  id={`${ids}-option-${i}`}
+                  role="option"
+                  aria-selected={i === active}
+                  className={i === active ? 'people-option people-option-active' : 'people-option'}
+                  // Before the input loses focus, so the click isn't swallowed.
+                  onMouseDown={(e) => {
+                    e.preventDefault()
+                    pick(c)
+                  }}
+                >
+                  {c.name}
+                </li>
+              ))}
+            </ul>
+          )}
+          {errors.name && (
+            <p id={`${ids}-name-error`} className="field-error" role="alert">
+              {errors.name}
+            </p>
+          )}
+          {repeated && (
+            <p id={`${ids}-repeat`} className="people-note">
+              There's already a {name.trim()} here. Is this the same person?
+            </p>
+          )}
+        </div>
+
+        {needsEmail && (
+          <div className="people-field">
+            <label htmlFor={`${ids}-email`}>Email</label>
+            <input
+              id={`${ids}-email`}
+              type="email"
+              autoComplete="off"
+              value={email}
+              aria-invalid={errors.email ? true : undefined}
+              aria-describedby={emailDescribedBy}
+              onChange={(e) => setEmail(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  add()
+                }
+              }}
+            />
+            {errors.email && (
+              <p id={`${ids}-email-error`} className="field-error" role="alert">
+                {errors.email}
+              </p>
+            )}
+            <p id={`${ids}-shared`} className="people-note">
+              {SHARED_ADDRESS}
+            </p>
+            {!picked && <p className="people-hint">Optional if they only get gifts.</p>}
+          </div>
+        )}
+
+        <div className="people-toggles">
+          <Toggle label="Gets gifts" checked={getsGifts} onChange={setGetsGifts} />
+          <Toggle label="Participates" checked={participates} onChange={setParticipates} />
+        </div>
+        {getsGifts && !participates && name.trim() && <p className="people-note">{gate(name.trim())}</p>}
+        {errors.toggles && (
+          <p className="field-error" role="alert">
+            {errors.toggles}
+          </p>
+        )}
+        <Button variant="secondary" onClick={add}>
+          Add person
+        </Button>
+      </fieldset>
+    </div>
+  )
+}

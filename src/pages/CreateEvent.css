@@ -1,0 +1,59 @@
+.create {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  max-width: 640px;
+}
+.create h1 {
+  font-size: clamp(36px, 7vw, 56px);
+}
+.create-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.create-field label {
+  font-weight: 600;
+}
+.create-field select {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 2px solid var(--edge);
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: 400 16px var(--font-body);
+}
+.create-when {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+}
+.create-when dt {
+  font-weight: 600;
+}
+.create-when dd {
+  margin: 0;
+}
+.create-repeat {
+  color: var(--ink-muted);
+}
+.create-people {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.create-people h2 {
+  font-size: 28px;
+}
+.create-hint {
+  color: var(--ink-muted);
+}
+.create-submit {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}

@@ -822,3 +822,53 @@ describe('changing a person on an event', () => {
     expect((await sql`select email from people where id = ${zoeId}`)[0].email).toBeNull()
   })
 })
+
+describe('a birthday event image', () => {
+  const photo = 'https://example.test/theo.png'
+
+  async function birthday(recipients: string[]) {
+    const alex = await actor('Alex')
+    const theo = await actor('Theo')
+    const other = await actor('Other')
+    await sql`update people set photo_path = ${photo} where id = ${theo.id}`
+    const people = [
+      { personId: theo.id, getsGifts: recipients.includes('theo'), participates: true },
+      { name: 'Other', email: other.email, getsGifts: recipients.includes('other'), participates: true },
+    ]
+    // Theo must be a contact to be added by id.
+    await call(alex, 'POST', '/events', { kind: 'christmas', people: [{ name: 'Theo', email: theo.email, getsGifts: false, participates: true }] })
+    const [theoRow] = await sql`select id from people where lower(email) = lower(${theo.email})`
+    people[0].personId = theoRow.id
+    const res = await call(alex, 'POST', '/events', { kind: 'birthday', title: "Theo's birthday", date: '2027-03-14', people })
+    expect(res.status).toBe(201)
+    return { alex, theo, eventId: res.json.id as string }
+  }
+
+  it("is the recipient's photo when exactly one person gets gifts, in the detail and the list", async () => {
+    const { alex, eventId } = await birthday(['theo'])
+    expect((await call(alex, 'GET', `/events/${eventId}`)).json.image).toBe(photo)
+    const listed = (await call(alex, 'GET', '/events')).json.events.find((e: any) => e.id === eventId)
+    expect(listed.image).toBe(photo)
+  })
+
+  it('is empty when two people get gifts, when nobody does, or when the recipient has no photo', async () => {
+    const two = await birthday(['theo', 'other'])
+    expect((await call(two.alex, 'GET', `/events/${two.eventId}`)).json.image).toBeNull()
+    const none = await birthday([])
+    expect((await call(none.alex, 'GET', `/events/${none.eventId}`)).json.image).toBeNull()
+    const bare = await birthday(['theo'])
+    await sql`update people set photo_path = null where id = ${bare.theo.id}`
+    expect((await call(bare.alex, 'GET', `/events/${bare.eventId}`)).json.image).toBeNull()
+  })
+
+  it('applies only to birthdays', async () => {
+    const alex = await actor('Alex')
+    const theo = await actor('Theo')
+    await sql`update people set photo_path = ${photo} where id = ${theo.id}`
+    const res = await call(alex, 'POST', '/events', {
+      kind: 'anniversary', title: 'Ours', date: '2027-03-14',
+      people: [{ name: 'Theo', email: theo.email, getsGifts: true, participates: true }],
+    })
+    expect((await call(alex, 'GET', `/events/${res.json.id}`)).json.image).toBeNull()
+  })
+})

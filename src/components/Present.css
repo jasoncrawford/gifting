@@ -1,0 +1,85 @@
+.present {
+  position: relative;
+  display: block;
+  min-width: 240px;
+  color: var(--ink);
+  text-decoration: none;
+}
+.present-bow {
+  position: absolute;
+  left: 50%;
+  top: -60px;
+  margin-left: -75px;
+  z-index: 2;
+}
+.present-paper {
+  position: absolute;
+  inset: 0;
+  border-radius: 16px 16px 0 0;
+  overflow: hidden;
+}
+.present-paper .paper-content {
+  position: absolute;
+  inset: 0;
+}
+.present-ribbon {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 34px;
+  margin-left: -17px;
+  background: var(--ribbon-fill);
+}
+.present-photo {
+  position: absolute;
+  left: 50%;
+  top: 56px;
+  width: 88px;
+  height: 88px;
+  margin-left: -44px;
+  border: 4px solid var(--white);
+  border-radius: 50%;
+  object-fit: cover;
+  background: var(--white);
+}
+.present-tag {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: min(84%, 300px);
+  padding: 14px 18px 14px 40px;
+  transform: translateX(-50%) rotate(var(--tilt));
+  background: var(--white);
+  clip-path: polygon(22px 0, 100% 0, 100% 100%, 22px 100%, 0 50%);
+}
+.present-tag::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 50%;
+  width: 10px;
+  height: 10px;
+  margin-top: -5px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.present-tag h3 {
+  font-size: 24px;
+  overflow-wrap: anywhere;
+}
+.present-date {
+  font-weight: 500;
+  font-size: 15px;
+}
+.present-days {
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--ribbon-text);
+}
+.present:focus-visible {
+  outline-offset: 6px;
+}

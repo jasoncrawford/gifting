@@ -10,16 +10,22 @@ const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 
 type Upload = { uploadUrl: string; path: string }
 
+type Props = {
+  // Which "asked already" mark either answer sets: the first offer, or the one made when an event is created.
+  prompt?: 'photoPromptedAt' | 'eventPhotoPromptedAt'
+  onDone?: () => void
+}
+
 // Asks once for a photo, with Skip. Either answer is remembered by the server,
 // so it isn't asked again.
-export function PhotoOffer({ onDone }: { onDone?: () => void }) {
+export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
   const queryClient = useQueryClient()
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function finish(photoPath: string | null) {
-    await api('/api/account', { method: 'PATCH', json: { ...(photoPath ? { photoPath } : {}), photoPromptedAt: true } })
+    await api('/api/account', { method: 'PATCH', json: { ...(photoPath ? { photoPath } : {}), [prompt]: true } })
     clearPhotoOffer()
     await queryClient.invalidateQueries({ queryKey: ['account'] })
     onDone?.()
