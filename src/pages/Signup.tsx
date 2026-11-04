@@ -31,7 +31,7 @@ export function Signup() {
     setBusy(true)
     try {
       await api('/api/auth/signup', { method: 'POST', json: { name, email }, anonymous: true })
-      markPhotoOffer()
+      markPhotoOffer(email)
       setSent(true)
     } catch (err) {
       setError(messageFor(err))

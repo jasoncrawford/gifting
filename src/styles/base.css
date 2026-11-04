@@ -37,7 +37,7 @@ a {
 }
 
 :focus-visible {
-  outline: 3px solid var(--pine);
+  outline: 3px solid var(--focus);
   outline-offset: 3px;
   border-radius: 4px;
 }

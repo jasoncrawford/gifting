@@ -41,13 +41,14 @@ const snapshot = () => userId
 
 export type SessionStatus = 'loading' | 'signedOut' | 'signedIn' | 'error'
 
-export function useSession(): { person: Account | null; status: SessionStatus } {
+export function useSession(): { person: Account | null; status: SessionStatus; retry: () => void } {
   const who = useSyncExternalStore(subscribe, snapshot)
   const account = useQuery({ ...accountQuery, enabled: !!who })
-  if (who === undefined) return { person: null, status: 'loading' }
-  if (who === null) return { person: null, status: 'signedOut' }
-  if (account.data) return { person: account.data, status: 'signedIn' }
-  return { person: null, status: account.isError ? 'error' : 'loading' }
+  const retry = () => void account.refetch()
+  if (who === undefined) return { person: null, status: 'loading', retry }
+  if (who === null) return { person: null, status: 'signedOut', retry }
+  if (account.data) return { person: account.data, status: 'signedIn', retry }
+  return { person: null, status: account.isError ? 'error' : 'loading', retry }
 }
 
 export async function signOut(): Promise<void> {

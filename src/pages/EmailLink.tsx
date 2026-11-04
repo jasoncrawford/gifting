@@ -9,7 +9,7 @@ import { AuthCard } from '../components/AuthCard'
 import { Button } from '../components/Button'
 import { NotFound } from '../components/NotFound'
 
-type Exchange = { access_token: string; refresh_token: string; next: string }
+type Exchange = { next: string } & ({ sameUser: true } | { sameUser?: undefined; access_token: string; refresh_token: string })
 type Phase = 'working' | 'expired' | 'resent' | 'missing' | 'failed'
 
 // The page an emailed link opens. The exchange is called from here, in the
@@ -26,7 +26,9 @@ export function EmailLink() {
     started.current = true
     void (async () => {
       try {
-        const result = await api<Exchange>('/api/auth/exchange', { method: 'POST', json: { token }, anonymous: true })
+        // Sent with the current session, if any: the owner of the link needs no new one.
+        const result = await api<Exchange>('/api/auth/exchange', { method: 'POST', json: { token } })
+        if (result.sameUser) return navigate(nextPath(result.next), { replace: true })
         const before = (await supabase.auth.getSession()).data.session?.user.id
         const { data, error } = await supabase.auth.setSession(result)
         if (error || !data.session) throw error ?? new Error('No session')

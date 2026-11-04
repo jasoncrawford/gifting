@@ -105,6 +105,41 @@ describe('email links', () => {
     expect(late.json).toEqual({ expired: true })
   })
 
+  it('keeps a next that dot segments would turn into another site, as "/"', async () => {
+    const p = await newPerson()
+    for (const bad of ['/.//evil.com', '/a/..//evil.com', '/./\\evil.com', '/\\evil.com', '//evil.com']) {
+      const link = await linkFor(p.id, bad, new Date())
+      expect(new URL(link).searchParams.get('next'), bad).toBe('/')
+    }
+    const ok = await linkFor(p.id, '/events/a/../b?x=1', new Date())
+    expect(new URL(ok).searchParams.get('next')).toBe('/events/a/../b?x=1')
+  })
+
+  it('lets a viewer signed in as the link owner pass an expired link without a new session', async () => {
+    const p = await newPerson()
+    const other = await newPerson('Other')
+    const t0 = new Date()
+    const token = new URL(await linkFor(p.id, '/events/3', t0)).pathname.split('/').pop()!
+    const mine = await sessionFor(p.id)
+    setClockForTest(() => new Date(t0.getTime() + 40 * DAY))
+    const same = await call('POST', '/auth/exchange', { token }, bearer(mine))
+    expect(same.status).toBe(200)
+    expect(same.json).toEqual({ next: '/events/3', sameUser: true })
+    // Anyone else, or no one, still gets the expired answer.
+    const theirs = await sessionFor(other.id, new Date(t0.getTime() + 40 * DAY))
+    const notOwner = await call('POST', '/auth/exchange', { token }, bearer(theirs))
+    expect(notOwner.status).toBe(410)
+    expect((await call('POST', '/auth/exchange', { token })).status).toBe(410)
+    expect((await call('POST', '/auth/exchange', { token }, bearer('garbage'))).status).toBe(410)
+  })
+
+  it('gives a signed-in owner of a current link no new session either', async () => {
+    const p = await newPerson()
+    const token = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const res = await call('POST', '/auth/exchange', { token }, bearer(await sessionFor(p.id)))
+    expect(res.json).toEqual({ next: '/', sameUser: true })
+  })
+
   it('stores only a hash of the token', async () => {
     const p = await newPerson()
     const link = await linkFor(p.id, '/', new Date())

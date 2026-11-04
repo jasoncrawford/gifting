@@ -39,7 +39,10 @@ export function safeNext(next: unknown): string {
     seen = decoded
   }
   try {
-    return new URL(next, env.APP_URL).origin === new URL(env.APP_URL).origin ? next : '/'
+    // Dot segments are resolved by the browser: "/.//evil.com" becomes "//evil.com".
+    // Whatever it normalizes to must still be one leading slash on this origin.
+    const url = new URL(next, env.APP_URL)
+    return url.origin === new URL(env.APP_URL).origin && /^\/(?!\/)/.test(url.pathname) ? next : '/'
   } catch {
     return '/'
   }

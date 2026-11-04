@@ -6,7 +6,7 @@ import { Placeholder } from './Placeholder'
 // Task 12 builds the real home. A new signup is offered a photo here, once.
 export function Home() {
   const { person } = useSession()
-  const offerPhoto = person && !person.photoUrl && !person.photoPromptedAt && photoOfferPending()
+  const offerPhoto = person && !person.photoUrl && !person.photoPromptedAt && photoOfferPending(person.email)
   return (
     <>
       <Placeholder title="Coming up" />

@@ -36,20 +36,18 @@ export function AccountMenu({ person }: { person: Account }) {
         type="button"
         className="account-menu-button"
         aria-label={`Signed in as ${person.name}`}
-        aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >
         <Avatar person={person} size={44} />
       </button>
       {open && (
-        <div className="account-menu-list" role="menu">
-          <Link to="/settings" role="menuitem" onClick={() => setOpen(false)}>
+        <div className="account-menu-list">
+          <Link to="/settings" onClick={() => setOpen(false)}>
             Settings
           </Link>
           <button
             type="button"
-            role="menuitem"
             onClick={async () => {
               await signOut()
               navigate('/sign-in')

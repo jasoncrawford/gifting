@@ -5,7 +5,7 @@ import { Button } from './Button'
 
 // Pages inside need a signed-in person. Someone who isn't goes to sign-in and comes back here after.
 export function RequireSession() {
-  const { status } = useSession()
+  const { status, retry } = useSession()
   const { pathname, search } = useLocation()
   if (status === 'signedOut') return <Navigate to={signInPath(pathname + search)} replace />
   if (status === 'loading') return <p role="status">Loading…</p>
@@ -13,7 +13,7 @@ export function RequireSession() {
     return (
       <div role="alert">
         <p>We couldn't load your account.</p>
-        <Button onClick={() => window.location.reload()}>Try again</Button>
+        <Button onClick={retry}>Try again</Button>
       </div>
     )
   }

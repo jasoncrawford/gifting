@@ -6,7 +6,9 @@ export function nextPath(raw: string | null | undefined): string {
   if (!raw || raw.length > 500 || CONTROL.test(raw) || !/^\/(?!\/)/.test(raw)) return '/'
   try {
     const url = new URL(raw, window.location.origin)
-    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : '/'
+    // Dot segments resolve here: "/.//evil.com" becomes "//evil.com", which is another site.
+    if (url.origin !== window.location.origin || !/^\/(?!\/)/.test(url.pathname)) return '/'
+    return url.pathname + url.search + url.hash
   } catch {
     return '/'
   }

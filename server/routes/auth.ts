@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
 import { afterResponse, atLeast } from '../background.js'
 import { verifyPassword } from '../auth/password.js'
-import { issueSession } from '../auth/session.js'
+import { issueSession, optionalViewer } from '../auth/session.js'
 import { now } from '../clock.js'
 import { sql } from '../db.js'
 import { flushOutbox } from '../email/outbox.js'
@@ -80,13 +80,15 @@ authRoutes.post('/signup', (c) =>
 )
 
 // Called by a browser page, never by the mail itself, so a scanner fetching the
-// link does nothing.
+// link does nothing. A bearer token is optional: see below.
 authRoutes.post('/exchange', async (c) => {
   const body = await readJson(c)
   const token = typeof body.token === 'string' ? body.token : ''
   const at = now()
   const row = token ? await LoginToken.find(token, 'email_link') : null
   if (!row) return notFound(c)
+  // Already signed in as the link's owner: there is nothing to exchange, even if the link has expired.
+  if ((await optionalViewer(c))?.id === row.personId) return c.json({ next: row.next, sameUser: true })
   if (row.isExpired(at)) return c.json({ expired: true }, 410)
   const person = await Person.get(row.personId)
   if (!person?.email) return notFound(c)

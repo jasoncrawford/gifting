@@ -20,6 +20,17 @@ export function profileOf(user: User): { name: string; photo: string | null } {
   return { name: name.slice(0, 100), photo: photo && /^https:\/\//.test(photo) ? photo : null }
 }
 
+// The signed-in person, if the request carries a good session; otherwise null.
+// For routes that answer differently for a known viewer but work without one.
+export async function optionalViewer(c: Context): Promise<Person | null> {
+  if (!bearerToken(c)) return null
+  try {
+    return await requireViewer(c)
+  } catch {
+    return null
+  }
+}
+
 export function bearerToken(c: Context): string | null {
   return /^Bearer (.+)$/i.exec(c.req.header('authorization') ?? '')?.[1] ?? null
 }

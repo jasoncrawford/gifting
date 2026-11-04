@@ -1,18 +1,19 @@
 // Someone who signs up directly is offered a photo when they first arrive from
-// the emailed link. The signup page leaves this mark; the offer clears it.
+// the emailed link. The signup page leaves their address here; the offer is made
+// only to the person with that address, and clears it.
 const KEY = 'under-wraps:offer-photo'
 
-export function markPhotoOffer(): void {
+export function markPhotoOffer(email: string): void {
   try {
-    localStorage.setItem(KEY, '1')
+    localStorage.setItem(KEY, email.trim().toLowerCase())
   } catch {
     // Storage can be blocked. The offer is a nicety; later prompts still ask.
   }
 }
 
-export function photoOfferPending(): boolean {
+export function photoOfferPending(email: string): boolean {
   try {
-    return localStorage.getItem(KEY) === '1'
+    return localStorage.getItem(KEY) === email.trim().toLowerCase()
   } catch {
     return false
   }

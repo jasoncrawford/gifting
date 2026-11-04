@@ -54,11 +54,34 @@ test.describe('email links', () => {
     await page.goto(await emailLinkFor(people.ruth, '/'))
     await expect(page.getByRole('status').filter({ hasText: "You're now signed in as Ruth" })).toBeVisible()
     await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth')
+    // Nothing of the earlier person is left on the page.
+    expect(await page.content()).not.toContain('Alex')
   })
 
   test('an unknown link shows the not found page', async ({ page }) => {
     await page.goto('/l/not-a-real-token')
     await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+  })
+
+  test('a viewer already signed in as the link owner just opens the page, even if the link expired', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.sam)
+    const path = await emailLinkFor(people.sam, '/events/x')
+    await expireLinksOf(people.sam)
+    await page.goto(path)
+    await expect(page).toHaveURL(/\/events\/x$/)
+    await expect(page.getByText(/expired/)).toHaveCount(0)
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Sam')
+  })
+
+  test('someone else signed in still gets the expired page', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.alex)
+    const path = await emailLinkFor(people.sam, '/events/x')
+    await expireLinksOf(people.sam)
+    await page.goto(path)
+    await expect(page.getByText('This link has expired. We can email you a new one.')).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Alex')
   })
 
   test('an expired link offers a new one with a single button, and no address field', async ({ page }) => {
@@ -145,6 +168,22 @@ test.describe('sign-in page', () => {
     await expect(page).toHaveURL('/')
   })
 
+  test('a next that dot segments would turn into another site is ignored', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await setPassword(people.walt, 'correct horse battery')
+    for (const bad of ['/.//evil.example', '/a/..//evil.example', '/%5Cevil.example', '/\\evil.example']) {
+      await page.goto(`/sign-in?next=${bad}`)
+      await page.getByRole('button', { name: 'Use a password instead' }).click()
+      await page.getByLabel('Email').fill(people.walt.email!)
+      await page.getByLabel('Password').fill('correct horse battery')
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await expect(page).toHaveURL('/')
+      await page.getByRole('button', { name: 'Signed in as Walt' }).click()
+      await page.getByRole('button', { name: 'Sign out' }).click()
+      await expect(page).toHaveURL(/\/sign-in/)
+    }
+  })
+
   test('there is no Google button when Google is not configured', async ({ page }) => {
     await page.goto('/sign-in')
     await expect(page.getByRole('button', { name: /Google/ })).toHaveCount(0)
@@ -167,7 +206,7 @@ test.describe('sign-in page', () => {
     const { people } = await seed('christmas')
     await signInAs(page, people.raj)
     await page.getByRole('button', { name: 'Signed in as Raj' }).click()
-    await page.getByRole('menuitem', { name: 'Sign out' }).click()
+    await page.getByRole('button', { name: 'Sign out' }).click()
     await expect(page).toHaveURL(/\/sign-in/)
     await page.goto('/settings')
     await expect(page).toHaveURL(/\/sign-in/)
@@ -215,6 +254,19 @@ test.describe('signup', () => {
     await offer.getByRole('button', { name: 'Skip' }).click()
     await expect(offer).toHaveCount(0)
     await page.reload()
+    await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
+  })
+
+  test('the photo offer is only for the address that signed up', async ({ page }) => {
+    await page.goto('/signup')
+    const email = newAddress('mine')
+    await page.getByLabel('Name').fill('Mina')
+    await page.getByLabel('Email').fill(email.toUpperCase())
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    // Someone else uses the same browser first.
+    const { people } = await seed('christmas')
+    await signInAs(page, people.priya)
     await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
   })
 

@@ -14,6 +14,9 @@
   --soft-pink: #fff1f5;
   --white: #ffffff;
 
+  /* The keyboard focus ring. Dark surfaces (the deep pine home) set this to --butter. */
+  --focus: var(--pine);
+
   /* Derived from the colors above, for secondary text and field edges. */
   --ink-muted: color-mix(in srgb, var(--ink) 80%, var(--white));
   --edge: color-mix(in srgb, var(--ink) 60%, var(--white));
