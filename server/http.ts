@@ -1,8 +1,9 @@
 import type { Context } from 'hono'
 
 // Hidden and nonexistent things answer with this one body, so nothing tells them apart.
+export const NOT_FOUND_BODY = { error: 'not_found' }
 export function notFound(c: Context) {
-  return c.json({ error: 'not_found' }, 404)
+  return c.json(NOT_FOUND_BODY, 404)
 }
 
 export class HttpError extends Error {

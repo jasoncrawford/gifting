@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono'
 import { hashPassword } from '../auth/password.js'
 import { bearerToken, issueSession, requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
-import { HttpError, parseEmail, readJson } from '../http.js'
+import { HttpError, NOT_FOUND_BODY, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { LoginToken } from '../models/login-token.js'
 import { Person } from '../models/person.js'
@@ -165,9 +165,11 @@ accountRoutes.post('/email', (c) =>
   }),
 )
 
-// Step two. Holding the mailed link proves control of the new address, so no
-// signed-in session is needed (the new address's owner may be on another device).
+// Step two. Holding the mailed link proves control of the new address, and the
+// signed-in viewer must be the person who asked, so a mistyped address's owner
+// can't take the account. Anyone else gets the standard 404, and the token stays unspent.
 accountRoutes.post('/email/confirm', async (c) => {
+  const viewer = await requireViewer(c)
   const body = await readJson(c)
   const token = typeof body.token === 'string' ? body.token : ''
   const at = now()
@@ -175,6 +177,7 @@ accountRoutes.post('/email/confirm', async (c) => {
     async ({ tx }) => {
       const claim = token ? await LoginToken.consumeEmailChange(token, at, tx) : null
       if (!claim) throw badLink()
+      if (claim.personId !== viewer.id) throw new HttpError(404, NOT_FOUND_BODY)
       const person = await Person.get(claim.personId, tx)
       if (!person?.email) throw badLink()
       const holder = await Person.findByEmail(claim.newEmail, tx)
