@@ -274,7 +274,7 @@ Resend bounce and complaint webhooks mark an address as undeliverable. We stop s
 
 - **Email links.** All links in notifications carry a token that signs the person in and lasts 30 days. It's reusable, so a mail scanner opening the link doesn't burn it. Expired links offer a new one in one click. A browser that's already signed in as that person doesn't need the token, and sessions stay signed in on a device for a long time. Reply addresses and unsubscribe links don't expire, so replying to an old email still works. If the browser is signed in as someone else, the link's person takes over, with a small notice.
 - **Sign-in link requests** always answer "If that address has an account, we've sent a link," so they can't be used to discover who has an account.
-- **Sensitive changes.** Changing an email or password, or deleting an account, needs a fresh sign-in or a single-use link valid for 15 minutes. A forwarded notification can't take over an account.
+- **Sensitive changes.** Changing an email or password, or deleting an account, needs a single-use link valid for 15 minutes. A forwarded notification can't take over an account.
 - **Names.** Any participant can correct the name of a person who hasn't signed in yet. Once someone has signed in, only they can change it. If someone adds an email that already has an account, the existing name is shown.
 - **Adding an email to a gifts-only person.** If that address already has an account, the two records merge, and the secrecy rule applies to the merged person.
 - **Abuse limits.** New signups must confirm their email before inviting anyone. Invitations are limited to 50 per account per day. Sign-in link requests are limited per address and IP.
@@ -379,7 +379,7 @@ Passwords and Google use Supabase Auth directly, with accounts linked by verifie
 
 Pages update without a refresh when someone else adds an idea, comments, decides or reorders. Supabase Realtime offers two ways to do this, and we use Broadcast rather than Postgres Changes. Postgres Changes would require the browser to subscribe to table rows, which means writing the secrecy rule again as database policies. Broadcast keeps it in the visibility module.
 
-1. **Each person has one private channel,** `person:<id>`. A policy on `realtime.messages` lets a signed-in person receive only on their own channel, and no client can send. Public Realtime access is turned off.
+1. **Each signed-in person has one private channel,** `user:<auth user id>`. A policy on `realtime.messages` lets them receive only on their own channel, and no client can send. Public Realtime access is turned off.
 2. **After a change commits,** the server works out who can see it, using the visibility module, and sends each of them a signal over the Broadcast REST API.
 3. **Signals carry no content,** only which event or idea changed.
 4. **The browser refetches** that data through the normal API, so what it shows has passed the visibility check.

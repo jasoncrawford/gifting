@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Colorful event detail on a phone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Figtree:wght@400;500;600;700&display=swap">
+<style>
+body{margin:0}
+.paper-stars{background-image:url(/_blob/bb9a4dde1427259d57caeb09616f8048)}
+.paper-confetti{background-image:url(/_blob/30ed2bd418402fdc4c0ee3f210678688)}
+.paper-flowers{background-image:url(/_blob/271bf5cc3e620063e1527b5df686b6af)}
+.paper-arcs{background-image:url(/_blob/ba4aa37df23d3c5576576fe62ed02355)}
+.paper-clouds{background-image:url(/_blob/15a4d5fa272572a6ef2c1fcd9d28c376)}
+</style>
+</helmet>
+<div style="width: 390px; min-height: 3150px; background: #F3F7F5; font-family: Figtree, system-ui, sans-serif">
+  <dc-import name="ColorEvent" hint-size="390px,3150px"></dc-import>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":390,"height":3150}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
