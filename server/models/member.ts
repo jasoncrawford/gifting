@@ -35,6 +35,51 @@ export class Member {
     return rows.map(Member.fromRow)
   }
 
+  // Adds the person, or brings back one who was removed. Null if they are already on the list.
+  static async join(
+    eventId: string,
+    personId: string,
+    toggles: { getsGifts: boolean; participates: boolean },
+    at: Date,
+    tx: Db = sql,
+  ): Promise<Member | null> {
+    const [row] = await tx<Row[]>`
+      insert into event_members (event_id, person_id, gets_gifts, participates)
+      values (${eventId}, ${personId}, ${toggles.getsGifts}, ${toggles.participates})
+      on conflict (event_id, person_id) do update set
+        gets_gifts = excluded.gets_gifts, participates = excluded.participates,
+        removed_at = null, updated_at = ${at}
+      where event_members.removed_at is not null
+      returning *`
+    return row ? Member.fromRow(row) : null
+  }
+
+  async update(
+    fields: { getsGifts?: boolean; participates?: boolean; digestOn?: boolean },
+    at: Date,
+    tx: Db = sql,
+  ): Promise<void> {
+    const columns: Record<string, unknown> = {
+      gets_gifts: fields.getsGifts,
+      participates: fields.participates,
+      digest_on: fields.digestOn,
+    }
+    const set: Record<string, unknown> = { updated_at: at }
+    for (const [k, v] of Object.entries(columns)) if (v !== undefined) set[k] = v
+    await tx`update event_members set ${tx(set as Record<string, never>)}
+             where event_id = ${this.eventId} and person_id = ${this.personId}`
+  }
+
+  async remove(at: Date, tx: Db = sql): Promise<void> {
+    await tx`update event_members set removed_at = ${at}, updated_at = ${at}
+             where event_id = ${this.eventId} and person_id = ${this.personId}`
+  }
+
+  // People currently on the list, in the order they were added.
+  static async current(eventId: string, tx: Db = sql): Promise<Member[]> {
+    return (await Member.forEvent(eventId, tx)).filter((m) => m.removedAt === null)
+  }
+
   static async get(eventId: string, personId: string, tx: Db = sql): Promise<Member | null> {
     const [row] = await tx<Row[]>`
       select * from event_members where event_id = ${eventId} and person_id = ${personId}`

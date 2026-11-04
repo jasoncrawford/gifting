@@ -54,6 +54,43 @@ export class Person {
     return row ? Person.fromRow(row) : null
   }
 
+  static async getMany(ids: string[], tx: Db = sql): Promise<Person[]> {
+    if (ids.length === 0) return []
+    const rows = await tx<Row[]>`select * from people where id in ${tx(ids)}`
+    return rows.map(Person.fromRow)
+  }
+
+  // A person with no email, who can only get gifts.
+  static async createGiftsOnly(name: string, tx: Db = sql): Promise<Person> {
+    const [row] = await tx<Row[]>`insert into people (name) values (${name}) returning *`
+    return Person.fromRow(row)
+  }
+
+  // Signing in is what creates the login, so until then anyone on an event can correct the name.
+  get hasSignedIn(): boolean {
+    return this.authUserId !== null
+  }
+
+  // People who share a live event with the viewer, where the viewer participates and
+  // the other person is still on the list.
+  static async contactsOf(viewerId: string, tx: Db = sql, only?: string): Promise<Person[]> {
+    const rows = await tx<Row[]>`
+      select p.* from people p
+      where p.id <> ${viewerId} and (${only ?? null}::uuid is null or p.id = ${only ?? null}::uuid) and exists (
+        select 1 from event_members t
+        join event_members v on v.event_id = t.event_id and v.person_id = ${viewerId}
+          and v.participates and v.removed_at is null
+        join events e on e.id = t.event_id and e.deleted_at is null
+        where t.person_id = p.id and t.removed_at is null)
+      order by p.name, p.id`
+    return rows.map(Person.fromRow)
+  }
+
+  // True when the other person is one of the viewer's contacts (see contactsOf).
+  static async isContactOf(viewerId: string, otherId: string, tx: Db = sql): Promise<boolean> {
+    return (await Person.contactsOf(viewerId, tx, otherId)).length > 0
+  }
+
   static async findByEmail(email: string, tx: Db = sql): Promise<Person | null> {
     const [row] = await tx<Row[]>`select * from people where lower(email) = lower(${email})`
     return row ? Person.fromRow(row) : null

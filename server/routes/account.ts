@@ -9,6 +9,7 @@ import { LoginToken } from '../models/login-token.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { service } from '../supabase.js'
+import { photoUrl } from './people.js'
 import '../email/templates/sign-in.js'
 
 export const accountRoutes = new Hono()
@@ -27,11 +28,6 @@ const MIN_PASSWORD = 8
 const badLink = () =>
   new HttpError(403, { error: 'That link has expired or was already used. Ask for a new one.' })
 const emailTaken = () => new HttpError(409, { error: 'That email address already has an account.' })
-
-function photoUrl(path: string | null): string | null {
-  if (!path) return null
-  return /^https?:\/\//.test(path) ? path : service.storage.from('avatars').getPublicUrl(path).data.publicUrl
-}
 
 accountRoutes.get('/', async (c) => {
   const person = await requireViewer(c)

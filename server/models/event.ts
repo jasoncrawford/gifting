@@ -1,4 +1,6 @@
+import type postgres from 'postgres'
 import { sql, type Db } from '../db.js'
+import type { Recurrence } from '../calendar/dates.js'
 
 type Row = {
   id: string
@@ -29,4 +31,84 @@ export class Event {
     const [row] = await tx<Row[]>`select * from events where id = ${id}`
     return row ? Event.fromRow(row) : null
   }
+
+  // Soft-deleted events are nonexistent everywhere, so routes use this, not get.
+  static async getLive(id: string, tx: Db = sql): Promise<Event | null> {
+    const event = await Event.get(id, tx)
+    return event && event.deletedAt === null ? event : null
+  }
+
+  static async create(
+    input: { creatorId: string; title: string; kind: string; recurrence: Recurrence },
+    tx: Db = sql,
+  ): Promise<Event> {
+    const [row] = await tx<Row[]>`
+      insert into events (creator_id, title, kind, recurrence)
+      values (${input.creatorId}, ${input.title}, ${input.kind}, ${tx.json(input.recurrence as postgres.JSONValue)})
+      returning *`
+    return Event.fromRow(row)
+  }
+
+  async update(fields: { title?: string; recurrence?: Recurrence }, at: Date, tx: Db = sql): Promise<void> {
+    const set: Record<string, unknown> = { updated_at: at }
+    if (fields.title !== undefined) set.title = fields.title
+    if (fields.recurrence !== undefined) set.recurrence = tx.json(fields.recurrence as postgres.JSONValue)
+    await tx`update events set ${tx(set as Record<string, never>)} where id = ${this.id}`
+  }
+
+  async softDelete(at: Date, tx: Db = sql): Promise<void> {
+    await tx`update events set deleted_at = ${at}, updated_at = ${at} where id = ${this.id}`
+  }
+
+  // Kinds of the person's live events, for leaving out occasions they already have.
+  static async kindsFor(personId: string, tx: Db = sql): Promise<string[]> {
+    const rows = await tx`
+      select distinct e.kind from events e
+      join event_members m on m.event_id = e.id and m.person_id = ${personId}
+        and m.participates and m.removed_at is null
+      where e.deleted_at is null`
+    return rows.map((r) => r.kind as string)
+  }
+
+  // One row per upcoming event (its next occurrence on or after today), or one per
+  // past occurrence. Only events the person currently participates in, oldest date first.
+  static async listFor(
+    personId: string,
+    scope: 'upcoming' | 'past',
+    today: string,
+    tx: Db = sql,
+  ): Promise<EventListRow[]> {
+    const rows =
+      scope === 'upcoming'
+        ? await tx`
+            select * from (
+              select distinct on (e.id) e.id, e.title, e.kind, e.image, o.id as occurrence_id, o.date
+              from events e
+              join event_members m on m.event_id = e.id and m.person_id = ${personId}
+                and m.participates and m.removed_at is null
+              join occurrences o on o.event_id = e.id and o.date >= ${today}
+              where e.deleted_at is null
+              order by e.id, o.date) upcoming
+            order by date, title, id`
+        : await tx`
+            select e.id, e.title, e.kind, e.image, o.id as occurrence_id, o.date
+            from events e
+            join event_members m on m.event_id = e.id and m.person_id = ${personId}
+              and m.participates and m.removed_at is null
+            join occurrences o on o.event_id = e.id and o.date < ${today}
+            where e.deleted_at is null
+            order by o.date, e.title, o.id`
+    return rows.map((r) => ({
+      id: r.id, title: r.title, kind: r.kind, image: r.image, occurrenceId: r.occurrence_id, date: r.date,
+    }))
+  }
+}
+
+export type EventListRow = {
+  id: string
+  title: string
+  kind: string
+  image: string | null
+  occurrenceId: string
+  date: string
 }

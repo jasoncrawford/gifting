@@ -24,4 +24,19 @@ export class Occurrence {
     const rows = await tx<Row[]>`select * from occurrences where event_id = ${eventId} order by date`
     return rows.map(Occurrence.fromRow)
   }
+
+  static async create(eventId: string, date: string, tx: Db = sql): Promise<Occurrence> {
+    const [row] = await tx<Row[]>`insert into occurrences (event_id, date) values (${eventId}, ${date}) returning *`
+    return Occurrence.fromRow(row)
+  }
+
+  // The next occurrence on or after today; once they have all passed, the last one.
+  // `all` is in date order.
+  static current(all: Occurrence[], today: string): Occurrence | null {
+    return all.find((o) => o.date >= today) ?? all[all.length - 1] ?? null
+  }
+
+  async setDate(date: string, at: Date, tx: Db = sql): Promise<void> {
+    await tx`update occurrences set date = ${date}, updated_at = ${at} where id = ${this.id}`
+  }
 }
