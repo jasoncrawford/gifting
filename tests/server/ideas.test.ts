@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { app } from '../../server/app.js'
-import { sql } from '../../server/db.js'
+import { sql, withTx } from '../../server/db.js'
 import { Idea } from '../../server/models/idea.js'
 import { Person } from '../../server/models/person.js'
 import { Subscription } from '../../server/models/subscription.js'
@@ -187,24 +187,26 @@ describe('hidden and nonexistent look the same', () => {
     const viewBase = await call(outsider, 'GET', `/occurrences/${f.occurrenceId}/view`)
     const viewMissing = await call(outsider, 'GET', `/occurrences/${randomUUID()}/view`)
     expect(viewBase.status).toBe(404)
-    expect(viewMissing.text).toBe(viewBase.text)
-    expect(viewMissing.headers).toEqual(viewBase.headers)
-    expect((await call(t.alex, 'GET', `/occurrences/${randomUUID()}/view`)).text).toBe(viewBase.text)
-    // Zoe doesn't participate, so she can't reach the event at all, and nobody without a token gets in.
-    expect((await call(outsider, 'POST', `/occurrences/${f.occurrenceId}/ideas`, {})).text).toBe(viewBase.text)
+    const same = (a: any, b: any) => expect([a.status, a.headers, a.text]).toEqual([b.status, b.headers, b.text])
+    same(viewMissing, viewBase)
+    same(await call(t.alex, 'GET', `/occurrences/${randomUUID()}/view`), viewBase)
+    // A non-member posting to a real occurrence gets the same answer as for one that doesn't exist.
+    same(await call(outsider, 'POST', `/occurrences/${f.occurrenceId}/ideas`, {}), viewBase)
+    same(await call(outsider, 'POST', `/occurrences/${randomUUID()}/ideas`, {}), viewBase)
+    // Nobody without a token gets in.
     expect((await call(null, 'GET', `/occurrences/${f.occurrenceId}/view`)).status).toBe(401)
   })
 
-  it('treats a deleted event, a removed member and a non-participant as non-members', async () => {
+  it('treats a deleted event and a removed member as non-members', async () => {
     const f = await christmasFixture()
     const t = await tokens(f)
     const missing = await call(t.alex, 'GET', `/occurrences/${randomUUID()}/view`)
     await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.sam.id}`
-    const removed = await view(f, t.sam)
-    expect(removed.text).toBe(missing.text)
+    const same = (a: any) => expect([a.status, a.headers, a.text]).toEqual([missing.status, missing.headers, missing.text])
+    same(await view(f, t.sam))
     await sql`update events set deleted_at = now() where id = ${f.eventId}`
-    expect((await view(f, t.alex)).text).toBe(missing.text)
-    expect((await call(t.alex, 'PATCH', `/ideas/${f.ideas.puzzleForRuth.id}`, { title: 'x' })).text).toBe(missing.text)
+    same(await view(f, t.alex))
+    same(await call(t.alex, 'PATCH', `/ideas/${f.ideas.puzzleForRuth.id}`, { title: 'x' }))
   })
 
   it('has Idea.visible return null for hidden and nonexistent ideas alike', async () => {
@@ -544,5 +546,145 @@ describe('subscriptions', () => {
     // Recipient inactive: nobody may hear about it.
     await sql`update event_members set gets_gifts = false where event_id = ${f.eventId} and person_id = ${ids.priya}`
     expect(await Subscription.audienceFor(idea, [])).toEqual([])
+  })
+})
+
+describe('review fixes', () => {
+  // Counts the statements a model call sends.
+  const counting = () => {
+    const calls: string[] = []
+    const db = new Proxy(sql, {
+      apply(target, thisArg, args) {
+        calls.push(String(args[0]?.[0] ?? '').trim().slice(0, 40))
+        return Reflect.apply(target as any, thisArg, args)
+      },
+    })
+    return { db: db as unknown as typeof sql, calls }
+  }
+
+  it('costs one statement to resolve a nonexistent, hidden, foreign or visible idea', async () => {
+    const f = await christmasFixture()
+    const priya = (await Person.get(f.people.priya.id))!
+    const outsider = await Person.ensure({ name: 'Out', email: `out-${randomUUID().slice(0, 8)}@example.test` })
+    const cases: [typeof priya, string][] = [
+      [priya, randomUUID()],
+      [priya, f.ideas.scarfForPriya.id],
+      [priya, f.ideas.bootsForPriya.id],
+      [outsider, f.ideas.puzzleForRuth.id],
+    ]
+    for (const [who, id] of cases) {
+      const { db, calls } = counting()
+      await Idea.resolve(who, id, db)
+      expect(calls, `${id}`).toHaveLength(1)
+    }
+  })
+
+  it('returns no event view to a non-member or for a deleted event', async () => {
+    const f = await christmasFixture()
+    const outsider = await Person.ensure({ name: 'Out', email: `out-${randomUUID().slice(0, 8)}@example.test` })
+    const alex = (await Person.get(f.people.alex.id))!
+    expect(await Idea.eventView(outsider, f.occurrenceId)).toBeNull()
+    expect(await Idea.eventView(alex, randomUUID())).toBeNull()
+    expect(await Idea.eventView(alex, f.occurrenceId)).not.toBeNull()
+    await sql`update events set deleted_at = now() where id = ${f.eventId}`
+    expect(await Idea.eventView(alex, f.occurrenceId)).toBeNull()
+  })
+
+  it('never deadlocks when recipient and group moves cross in opposite orders', async () => {
+    const f = await mothersDayFixture()
+    const t = await tokens(f)
+    const ids: string[] = [f.ideas.bookForRuth.id]
+    for (const title of ['B', 'C', 'D']) ids.push((await addIdea(f, t.ruth, f.people.ruth.id, title)).json.id)
+    // Group order runs one way and the recipient's own order runs the other.
+    for (const [i, id] of ids.entries()) {
+      await sql`update ideas set group_position = ${10 + i}, recipient_position = ${10 - i} where id = ${id}`
+    }
+    for (let round = 0; round < 6; round++) {
+      const jobs = [
+        move(t.ruth, ids[0], { afterId: ids[3] }),
+        move(t.alex, ids[3], { beforeId: ids[0] }),
+        move(t.ruth, ids[1], { beforeId: ids[2] }),
+        move(t.sam, ids[2], { beforeId: ids[1] }),
+        addIdea(f, t.ruth, f.people.ruth.id, `E${round}`),
+        move(t.walt, ids[1], { afterId: ids[3] }),
+      ]
+      const results = await Promise.all(jobs)
+      expect(results.map((r) => r.status)).toEqual([200, 200, 200, 200, 201, 200])
+    }
+  })
+
+  it('renumbers the recipient list too when a gap closes below 1e-9', async () => {
+    const f = await mothersDayFixture()
+    const t = await tokens(f)
+    const a = f.ideas.bookForRuth.id
+    const b = (await addIdea(f, t.ruth, f.people.ruth.id, 'Second')).json.id
+    const c = (await addIdea(f, t.ruth, f.people.ruth.id, 'Third')).json.id
+    await sql`update ideas set recipient_position = 1 where id = ${a}`
+    await sql`update ideas set recipient_position = ${1 + 1e-10} where id = ${b}`
+    await sql`update ideas set recipient_position = 5 where id = ${c}`
+    expect((await move(t.ruth, c, { beforeId: b })).status).toBe(200)
+    const rows = await sql`select id, recipient_position from ideas where id in ${sql([a, b, c])} order by recipient_position`
+    expect(rows.map((r) => r.id)).toEqual([a, c, b])
+    expect(rows.map((r) => r.recipient_position)).toEqual([1, 2, 3])
+  })
+
+  it('counts code points for both title limits and keeps the subject under 150', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const ok = await addIdea(f, t.alex, f.people.priya.id, '🎁'.repeat(200))
+    expect(ok.status).toBe(201)
+    expect((await addIdea(f, t.alex, f.people.priya.id, '🎁'.repeat(201))).status).toBe(400)
+    expect((await call(t.alex, 'PATCH', `/ideas/${ok.json.id}`, { title: '🎁'.repeat(201) })).status).toBe(400)
+    const [row] = await sql`select email_subject from ideas where id = ${ok.json.id}`
+    expect([...row.email_subject].length).toBeLessThan(150)
+    expect(row.email_subject).not.toMatch(/[\ud800-\udbff]$|^[\udc00-\udfff]/)
+    expect(row.email_subject.startsWith('Gift idea for Priya: 🎁')).toBe(true)
+  })
+
+  it('keeps the secrecy rule on a past occurrence', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    await sql`update occurrences set date = '2020-12-25' where id = ${f.occurrenceId}`
+    const priya = await view(f, t.priya)
+    expect(priya.status).toBe(200)
+    expect(priya.text).not.toContain('Wool scarf')
+    expect(priya.json.wishList.map((i: any) => i.title)).toEqual(['Waterproof boots'])
+    expect(titlesOf(await view(f, t.alex))).toContain('Wool scarf')
+    expect((await call(t.priya, 'PATCH', `/ideas/${f.ideas.scarfForPriya.id}`, { title: 'x' })).status).toBe(404)
+  })
+
+  it('treats a merged person as the recipient of what was suggested for them', async () => {
+    const f = await mothersDayFixture()
+    const t = await tokens(f)
+    const gran = await Person.createGiftsOnly('Gran')
+    await sql`insert into event_members (event_id, person_id, gets_gifts, participates) values (${f.eventId}, ${gran.id}, true, false)`
+    const byAlex = (await addIdea(f, t.alex, gran.id, 'Shawl from Alex')).json.id
+    const own = (await sql`
+      insert into ideas (occurrence_id, recipient_id, suggested_by, title, email_subject, group_position)
+      values (${f.occurrenceId}, ${gran.id}, ${gran.id}, 'Gran wants a kettle', 'Gift idea for Gran: kettle', 50)
+      returning id`)[0].id
+    const sam = (await Person.get(f.people.sam.id))!
+    await withTx((tx) => gran.mergeInto(sam, tx))
+    const v = await view(f, t.sam)
+    expect(v.json.wishList.map((i: any) => i.title)).toEqual(['Gran wants a kettle'])
+    expect(v.text).not.toContain('Shawl from Alex')
+    expect(v.json.wishList[0].id).toBe(own)
+    const alex = await view(f, t.alex)
+    expect(titlesOf(alex, sam.id).sort()).toEqual(['Gran wants a kettle', 'Shawl from Alex'])
+    expect((await call(t.sam, 'PATCH', `/ideas/${byAlex}`, { title: 'x' })).status).toBe(404)
+  })
+
+  it("closes a removed recipient's view and hides their ideas from everyone", async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.ruth.id}`
+    const missing = await call(t.alex, 'GET', `/occurrences/${randomUUID()}/view`)
+    const gone = await view(f, t.ruth)
+    expect([gone.status, gone.text, gone.headers]).toEqual([missing.status, missing.text, missing.headers])
+    const alex = await view(f, t.alex)
+    expect(alex.text).not.toContain('Jigsaw puzzle')
+    expect(cardOf(alex, f.people.ruth.id)).toBeUndefined()
+    expect((await call(t.ruth, 'PATCH', `/ideas/${f.ideas.puzzleForRuth.id}`, { title: 'x' })).status).toBe(404)
+    expect((await call(t.alex, 'PATCH', `/ideas/${f.ideas.puzzleForRuth.id}`, { title: 'x' })).status).toBe(404)
   })
 })

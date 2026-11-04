@@ -3,7 +3,7 @@ import { Hono, type Context } from 'hono'
 import { hashPassword } from '../auth/password.js'
 import { bearerToken, issueSession, requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
-import { HttpError, NOT_FOUND_BODY, parseEmail, readJson } from '../http.js'
+import { HttpError, NOT_FOUND_BODY, UUID_PATTERN, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { LoginToken } from '../models/login-token.js'
 import { Person } from '../models/person.js'
@@ -13,9 +13,8 @@ import '../email/templates/sign-in.js'
 
 export const accountRoutes = new Hono()
 
-const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 // An avatar's object name starts with its owner's id, so one person can't claim (or delete) another's.
-const avatarPath = (personId: string) => new RegExp(`^${personId}/${UUID}\\.(png|jpg|webp|gif)$`)
+const avatarPath = (personId: string) => new RegExp(`^${personId}/${UUID_PATTERN}\\.(png|jpg|webp|gif)$`)
 const EXTENSIONS: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',

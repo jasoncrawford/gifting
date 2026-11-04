@@ -1,10 +1,10 @@
 import { sql, type Db } from '../db.js'
 import { ideaAccess, type IdeaFacts } from '../policy/visibility.js'
-import { personRef, type PersonRef } from '../routes/people.js'
 import { Event } from './event.js'
 import { Member } from './member.js'
 import { Occurrence } from './occurrence.js'
-import { Person } from './person.js'
+import { isUuid } from '../http.js'
+import { Person, personRef, type PersonRef } from './person.js'
 
 export type GroupIdeaView = {
   id: string
@@ -40,9 +40,19 @@ type Row = {
   withdrawn_at: Date | null
 }
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
+type ResolveRow = {
+  event_deleted_at: Date | null
+  viewer_participates: boolean | null
+  viewer_removed_at: Date | null
+  viewer_member: string | null
+  recipient_member: string | null
+  recipient_gets_gifts: boolean | null
+  recipient_removed_at: Date | null
+}
+
 const MIN_GAP = 1e-9
 const SUBJECT_MAX = 149
+export const TITLE_MAX = 200
 
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
@@ -80,7 +90,7 @@ export class Idea {
   }
 
   static async find(id: string, db: Db = sql): Promise<Idea | null> {
-    if (!UUID.test(id)) return null
+    if (!isUuid(id)) return null
     const [row] = await db<Row[]>`
       select i.*, o.event_id from ideas i join occurrences o on o.id = i.occurrence_id where i.id = ${id}`
     return row ? Idea.fromRow(row) : null
@@ -88,17 +98,33 @@ export class Idea {
 
   // The one path to a single idea for a viewer. Null covers every way it can be out of reach:
   // no such idea, a deleted event, a viewer who isn't a current participant, and an idea the
-  // secrecy policy hides from them. Callers can't tell these apart, and neither can the viewer.
+  // secrecy policy hides from them. Callers can't tell these apart, and neither can the viewer:
+  // every well-formed id costs exactly one statement.
   static async resolve(
     viewer: Person,
     id: string,
     db: Db = sql,
   ): Promise<{ idea: Idea; facts: IdeaFacts; access: 'group' | 'own' } | null> {
-    const idea = await Idea.find(id, db)
-    if (!idea) return null
-    const [event, member] = await Promise.all([Event.getLive(idea.eventId, db), Member.get(idea.eventId, viewer.id, db)])
-    if (!event || !member?.isParticipant) return null
-    const facts = await Member.ideaFacts(idea.eventId, idea, db)
+    if (!isUuid(id)) return null
+    const [row] = await db<(Row & ResolveRow)[]>`
+      select i.*, o.event_id, e.deleted_at as event_deleted_at,
+             v.participates as viewer_participates, v.removed_at as viewer_removed_at,
+             v.person_id as viewer_member, r.person_id as recipient_member,
+             r.gets_gifts as recipient_gets_gifts, r.removed_at as recipient_removed_at
+      from ideas i
+      join occurrences o on o.id = i.occurrence_id
+      join events e on e.id = o.event_id
+      left join event_members v on v.event_id = o.event_id and v.person_id = ${viewer.id}
+      left join event_members r on r.event_id = o.event_id and r.person_id = i.recipient_id
+      where i.id = ${id}`
+    if (!row || row.event_deleted_at !== null) return null
+    if (row.viewer_member === null || !row.viewer_participates || row.viewer_removed_at !== null) return null
+    const recipient =
+      row.recipient_member === null
+        ? null
+        : new Member(row.event_id, row.recipient_id, row.recipient_gets_gifts!, true, false, null, row.recipient_removed_at)
+    const idea = Idea.fromRow(row)
+    const facts = Member.factsFrom(recipient, idea)
     const access = ideaAccess(viewer.id, facts)
     return access === 'none' ? null : { idea, facts, access }
   }
@@ -110,14 +136,16 @@ export class Idea {
     return { access: 'group', idea: (await groupViews([found.idea], db))[0] }
   }
 
-  // The event page for one viewer: their wish list if they get gifts, and a card for each other
+  // The event page for one viewer, or null for anyone who may not see the event: their wish list if they get gifts, and a card for each other
   // active recipient. Everything is filtered through ideaAccess, and the order depends only on
   // what the viewer may see, so hidden activity can't change a byte of it.
-  static async eventView(viewer: Person, occurrenceId: string, db: Db = sql): Promise<EventView> {
+  static async eventView(viewer: Person, occurrenceId: string, db: Db = sql): Promise<EventView | null> {
+    if (!isUuid(occurrenceId)) return null
     const occurrence = await Occurrence.get(occurrenceId, db)
-    if (!occurrence) throw new Error(`No occurrence ${occurrenceId}`)
+    if (!occurrence || !(await Event.getLive(occurrence.eventId, db))) return null
     const members = await Member.current(occurrence.eventId, db)
     const byPerson = new Map(members.map((m) => [m.personId, m]))
+    if (!byPerson.get(viewer.id)?.isParticipant) return null
     const rows = await db<Row[]>`
       select i.*, ${occurrence.eventId}::uuid as event_id from ideas i where i.occurrence_id = ${occurrenceId}`
     const ideas = rows.map(Idea.fromRow)
@@ -150,10 +178,14 @@ export class Idea {
     return { wishList, recipients }
   }
 
-  // "Gift idea for Priya: Wool scarf", capped so the subject stays under 150 characters.
+  // Line breaks and other control characters become single spaces, and the ends are trimmed.
+  static cleanLine(value: string): string {
+    return value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim()
+  }
+
+  // "Gift idea for Priya: Wool scarf", capped (in code points) so the subject stays under 150.
   static subjectFor(recipientName: string, title: string): string {
-    const clean = (s: string) => s.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, ' ').trim()
-    const chars = [...`Gift idea for ${clean(recipientName)}: ${title}`]
+    const chars = [...`Gift idea for ${Idea.cleanLine(recipientName)}: ${title}`]
     return chars.length <= SUBJECT_MAX ? chars.join('') : `${chars.slice(0, SUBJECT_MAX - 1).join('').trimEnd()}…`
   }
 
@@ -165,8 +197,7 @@ export class Idea {
   ): Promise<Idea> {
     const { occurrenceId, recipient, suggestedBy, title } = input
     const isOwn = recipient.id === suggestedBy
-    await Idea.lock(tx, occurrenceId, recipient.id, 'group')
-    if (isOwn) await Idea.lock(tx, occurrenceId, recipient.id, 'recipient')
+    await Idea.lock(tx, occurrenceId, recipient.id)
     const [{ last }] = await tx`
       select coalesce(max(group_position), 0) as last from ideas
       where occurrence_id = ${occurrenceId} and recipient_id = ${recipient.id}`
@@ -190,9 +221,10 @@ export class Idea {
     await tx`update ideas set title = ${title}, updated_at = ${at} where id = ${this.id}`
   }
 
-  // One list is locked at a time, so two moves in it run one after the other.
-  private static async lock(tx: Db, occurrenceId: string, recipientId: string, list: MoveList): Promise<void> {
-    await tx`select pg_advisory_xact_lock(hashtextextended(${`ideas:${occurrenceId}:${recipientId}:${list}`}, 0))`
+  // One lock for both of a recipient's lists in an occurrence, so moves and additions there run
+  // one after the other, and no two of them can wait on each other.
+  private static async lock(tx: Db, occurrenceId: string, recipientId: string): Promise<void> {
+    await tx`select pg_advisory_xact_lock(hashtextextended(${`ideas:${occurrenceId}:${recipientId}`}, 0))`
   }
 
   // Puts the idea just before `beforeId` or just after `afterId`, in the group list (group_position)
@@ -200,18 +232,18 @@ export class Idea {
   // A move that would leave a gap under 1e-9 renumbers the whole list in the same transaction.
   async move(list: MoveList, to: Neighbors, at: Date, tx: Db): Promise<boolean> {
     if (to.beforeId === undefined && to.afterId === undefined) return false
-    await Idea.lock(tx, this.occurrenceId, this.recipientId, list)
+    await Idea.lock(tx, this.occurrenceId, this.recipientId)
     const rows =
       list === 'group'
         ? await tx<{ id: string; pos: number }[]>`
             select id, group_position as pos from ideas
             where occurrence_id = ${this.occurrenceId} and recipient_id = ${this.recipientId}
-            order by group_position, id for update`
+            order by group_position, id`
         : await tx<{ id: string; pos: number }[]>`
             select id, recipient_position as pos from ideas
             where occurrence_id = ${this.occurrenceId} and recipient_id = ${this.recipientId}
               and suggested_by = recipient_id and recipient_position is not null
-            order by recipient_position, id for update`
+            order by recipient_position, id`
     if (!rows.some((r) => r.id === this.id)) return false
     const others = rows.filter((r) => r.id !== this.id)
     const indexOf = (id: string) => others.findIndex((r) => r.id === id)

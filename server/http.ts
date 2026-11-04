@@ -6,6 +6,10 @@ export function notFound(c: Context) {
   return c.json(NOT_FOUND_BODY, 404)
 }
 
+export const UUID_PATTERN = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+const UUID = new RegExp(`^${UUID_PATTERN}$`)
+export const isUuid = (value: unknown): value is string => typeof value === 'string' && UUID.test(value)
+
 export class HttpError extends Error {
   constructor(
     readonly status: 400 | 401 | 403 | 404 | 409 | 410 | 429,

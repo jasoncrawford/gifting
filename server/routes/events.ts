@@ -3,19 +3,17 @@ import { requireViewer } from '../auth/session.js'
 import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../calendar/dates.js'
 import { OCCASIONS, occasionFor, upcomingDate } from '../calendar/occasions.js'
 import { now } from '../clock.js'
-import { HttpError, NOT_FOUND_BODY, parseEmail, readJson } from '../http.js'
+import { HttpError, NOT_FOUND_BODY, isUuid, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { Event } from '../models/event.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
-import { Person } from '../models/person.js'
+import { Person, personRef } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { service } from '../supabase.js'
-import { personRef } from './people.js'
 
 export const eventRoutes = new Hono()
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const INVITES_PER_DAY = 50
 const MAX_PEOPLE = 100
 const KINDS = [...OCCASIONS.map((o) => o.kind), 'birthday', 'anniversary', 'other_annual', 'one_time']
@@ -33,7 +31,7 @@ type Toggles = { getsGifts: boolean; participates: boolean }
 // Routes call this before they look at the request body, so a bad body can't tell a
 // non-member from a member.
 async function gate(viewerId: string, eventId: string, tx?: MutationCtx['tx']) {
-  if (!UUID.test(eventId)) throw hidden()
+  if (!isUuid(eventId)) throw hidden()
   const event = await Event.getLive(eventId, tx)
   const member = event ? await Member.get(eventId, viewerId, tx) : null
   if (!event || !member?.isParticipant) throw hidden()
@@ -61,7 +59,7 @@ function parseEntry(raw: unknown): Entry {
   const getsGifts = flag(body, 'getsGifts')
   const participates = flag(body, 'participates')
   if (typeof body.personId === 'string') {
-    if (!UUID.test(body.personId)) throw hidden()
+    if (!isUuid(body.personId)) throw hidden()
     return {
       personId: body.personId,
       toggles: getsGifts === undefined && participates === undefined
@@ -379,7 +377,7 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     const limit = limiter(viewer, ctx, confirmed)
     const isViewer = targetId === viewer.id
     const isCreator = event.creatorId === viewer.id
-    if (!UUID.test(targetId)) throw hidden()
+    if (!isUuid(targetId)) throw hidden()
     let member = await Member.get(event.id, targetId, ctx.tx)
     let person = member && member.removedAt === null ? await Person.get(targetId, ctx.tx) : null
     if (!member || !person) throw hidden()
@@ -460,7 +458,7 @@ eventRoutes.delete('/:id/members/:personId', async (c) => {
   await mutate(async (ctx) => {
     const { event } = await gate(viewer.id, c.req.param('id'), ctx.tx)
     if (event.creatorId !== viewer.id) throw forbidden('Only the person who made this event can remove people.')
-    const member = UUID.test(targetId) ? await Member.get(event.id, targetId, ctx.tx) : null
+    const member = isUuid(targetId) ? await Member.get(event.id, targetId, ctx.tx) : null
     if (!member || member.removedAt !== null) throw hidden()
     if (targetId === event.creatorId) throw bad("You can't remove yourself. Stop taking part to hand the event over.")
     await member.remove(at, ctx.tx)

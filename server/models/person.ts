@@ -288,3 +288,7 @@ export class Person {
     await tx`delete from people where id = ${from}`
   }
 }
+
+// What anyone on an event may see of a person. Never an email address.
+export type PersonRef = { id: string; name: string; photoUrl: string | null }
+export const personRef = (p: Person): PersonRef => ({ id: p.id, name: p.name, photoUrl: p.photoUrl })
