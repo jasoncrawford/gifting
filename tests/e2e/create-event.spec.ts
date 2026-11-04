@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
-import { addDays, today } from '../../server/calendar/dates.js'
+import { addDays, today } from '../../shared/calendar/dates.js'
 import { sql } from '../../server/db.js'
 import { readTestMail } from '../../server/email/mailer.js'
-import { expectNoHorizontalScroll, resetRateLimits, seed, signInAs, waitForEmailTo } from './helpers.js'
+import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, waitForEmailTo } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
 const PHONE = { width: 360, height: 740 }
@@ -57,6 +57,7 @@ test.describe('home', () => {
     await expect(planning.getByRole('link', { name: /^Add Christmas/ })).toBeVisible()
     await expect(planning.getByRole('link', { name: 'Add a birthday' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'See past events' })).toBeVisible()
+    await expectAccessible(page)
 
     // Choosing the suggestion starts the form on Christmas, with its date and rule filled in.
     await planning.getByRole('link', { name: /^Add Christmas/ }).click()
@@ -87,6 +88,11 @@ test.describe('home', () => {
     await expect(present('Far away').getByText('9 days to go', { exact: true })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Upcoming events' }).getByRole('link')).toHaveText([/Today thing/, /Tomorrow thing/, /Far away/])
     await expect(present('Past thing')).toHaveCount(0)
+    // The title, date and days are readable on their tags, and on the pine ground.
+    await expectAccessible(page)
+    await page.getByRole('button', { name: /Signed in as/ }).click()
+    await expect(page.getByRole('link', { name: 'Settings' })).toBeVisible()
+    await expectAccessible(page)
     // Each present is a link to its event.
     await expect(present('Far away')).toHaveAttribute('href', /^\/events\/[0-9a-f-]{36}$/)
   })
@@ -105,6 +111,7 @@ test.describe('home', () => {
     await expect(items.nth(0)).toContainText('December 25, 2024')
     await expect(items.nth(1)).toContainText('December 25, 2023')
     await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
   })
 })
 
@@ -133,6 +140,7 @@ test.describe('create event', () => {
     await expect(rows.nth(1)).toContainText('Ben')
     await expect(rows.nth(2)).toContainText("Zoe only gets gifts, so they won't receive anything.")
     await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
 
     await page.getByRole('button', { name: 'Create event' }).click()
     await page.waitForURL(/\/events\/[0-9a-f-]{36}$/)
@@ -256,6 +264,72 @@ test.describe('create event', () => {
     await expect(form.getByLabel('Email')).toHaveAttribute('aria-invalid', 'true')
   })
 
+  test('an address typed for a contact who has none is applied when the event is created', async ({ page }) => {
+    const { people } = await seed('christmas')
+    const email = `zoe-${uniq()}@example.test`
+    await sql`update people set event_photo_prompted_at = now() where id = ${people.alex.id}`
+    await signInAs(page, people.alex)
+    await page.goto('/events/new')
+    await page.getByLabel('Occasion').selectOption('one_time')
+    await page.getByLabel('Event name').fill(`Zoe ${uniq()}`)
+    await page.getByLabel('Date').fill(addDays(today(new Date()), 12))
+    const form = group(page, 'Add someone')
+    await form.getByLabel('Name').fill('Zo')
+    await page.getByRole('listbox', { name: 'People you know' }).getByRole('option', { name: 'Zoe' }).click()
+    await form.getByLabel('Email').fill(email)
+    await form.getByLabel('Participates', { exact: true }).check()
+    await form.getByRole('button', { name: 'Add person' }).click()
+    await page.getByRole('button', { name: 'Create event' }).click()
+    await page.waitForURL(/\/events\/[0-9a-f-]{36}$/)
+    await waitForEmailTo(email)
+    const [row] = await sql`select email from people where id = ${people.zoe.id}`
+    expect(row.email).toBe(email)
+  })
+
+  test('an address that is not valid is explained by the field', async ({ page }) => {
+    const me = await newUser('Kit', true)
+    await signInAs(page, me)
+    await page.goto('/events/new')
+    await page.getByLabel('Occasion').selectOption('christmas')
+    await addPerson(page, { name: 'Lou', email: 'lou-at-example', participates: true })
+    const email = group(page, 'Add someone').getByLabel('Email')
+    await expect(email).toHaveAttribute('aria-invalid', 'true')
+    await expect(email).toHaveAccessibleDescription(/valid email/i)
+    await expectAccessible(page)
+    await expect(page.getByRole('list', { name: 'People on this event' }).getByRole('listitem')).toHaveCount(1)
+  })
+
+  test('a half-filled Add someone row is added when the event is created', async ({ page }) => {
+    const me = await newUser('Mo', true)
+    const benEmail = `ben-${uniq()}@example.test`
+    await signInAs(page, me)
+    await page.goto('/events/new')
+    await page.getByLabel('Occasion').selectOption('christmas')
+    const form = group(page, 'Add someone')
+    await form.getByLabel('Name').fill('Ben')
+    await form.getByLabel('Email').fill(benEmail)
+    await page.getByRole('button', { name: 'Create event' }).click()
+    await page.waitForURL(/\/events\/[0-9a-f-]{36}$/)
+    await waitForEmailTo(benEmail)
+    const [{ count }] = await sql`select count(*)::int from event_members m join events e on e.id = m.event_id where e.creator_id = ${me.id}`
+    expect(count).toBe(2)
+  })
+
+  test('a half-filled Add someone row that is not valid blocks creating, with a message by its field', async ({ page }) => {
+    const me = await newUser('Nat', true)
+    await signInAs(page, me)
+    await page.goto('/events/new')
+    await page.getByLabel('Occasion').selectOption('christmas')
+    const form = group(page, 'Add someone')
+    await form.getByLabel('Name').fill('Ben')
+    await page.getByRole('button', { name: 'Create event' }).click()
+    await expect(form.getByLabel('Email')).toHaveAttribute('aria-invalid', 'true')
+    await expect(form.getByLabel('Email')).toHaveAccessibleDescription(/email/i)
+    await expect(page).toHaveURL(/\/events\/new$/)
+    await expect(page.getByRole('button', { name: 'Create event' })).toBeEnabled()
+    expect(await sql`select 1 from events where creator_id = ${me.id}`).toHaveLength(0)
+  })
+
   test('asks once for a photo after creating, with Skip', async ({ page }) => {
     const me = await newUser('Hal')
     await signInAs(page, me)
@@ -280,6 +354,8 @@ test.describe('create event', () => {
     [429, 'You can invite up to 50 people a day. Try again tomorrow.'],
     [403, 'Confirm your email address before inviting people.'],
   ] as const) {
+    // The response is mocked: this proves only that the client shows the server's message and keeps the
+    // form. The server's own 429 and 403 behavior is tested in tests/server/events.test.ts.
     test(`a ${status} shows a plain message by the button and keeps the form`, async ({ page }) => {
       const me = await newUser(`Ivy${status}`, true)
       await signInAs(page, me)

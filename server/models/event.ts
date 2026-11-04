@@ -1,7 +1,7 @@
 import type postgres from 'postgres'
 import { sql, type Db } from '../db.js'
 import { Person } from './person.js'
-import type { Recurrence } from '../calendar/dates.js'
+import type { Recurrence } from '../../shared/calendar/dates.js'
 
 type Row = {
   id: string
@@ -123,7 +123,7 @@ export class Event {
               and m.participates and m.removed_at is null
             join occurrences o on o.event_id = e.id and o.date < ${today}
             where e.deleted_at is null
-            order by o.date, e.title, o.id`
+            order by o.date desc, e.title, o.id`
     return rows.map((r) => ({
       id: r.id, title: r.title, kind: r.kind, image: r.image, occurrenceId: r.occurrence_id, date: r.date,
     }))

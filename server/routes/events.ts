@@ -1,7 +1,7 @@
 import { Hono } from 'hono'
 import { requireViewer } from '../auth/session.js'
-import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../calendar/dates.js'
-import { OCCASIONS, occasionFor, upcomingDate } from '../calendar/occasions.js'
+import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../../shared/calendar/dates.js'
+import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions.js'
 import { now } from '../clock.js'
 import { HttpError, NOT_FOUND_BODY, isUuid, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
@@ -51,7 +51,19 @@ function parseTitle(value: unknown): string {
 }
 
 // A new entry for the people list: a contact by id, or a name with an optional email.
-type Entry = { personId: string; toggles: Toggles | null } | { name: string; email: string | null; toggles: Toggles }
+// A contact may come with an address, for someone who has none yet.
+type Entry = { personId: string; email: string | null; toggles: Toggles | null } | { name: string; email: string | null; toggles: Toggles }
+
+// A bad address is the creator's to fix, so the message says whose it is.
+function parseEntryEmail(value: unknown, name: string): string {
+  try {
+    return parseEmail(value)
+  } catch {
+    throw bad(`The email address for ${name} isn't valid.`)
+  }
+}
+
+const isBlank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
 
 function parseEntry(raw: unknown): Entry {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw bad('Each person needs a name or an id.')
@@ -62,6 +74,7 @@ function parseEntry(raw: unknown): Entry {
     if (!isUuid(body.personId)) throw hidden()
     return {
       personId: body.personId,
+      email: isBlank(body.email) ? null : (body.email as string),
       toggles: getsGifts === undefined && participates === undefined
         ? null
         : { getsGifts: getsGifts ?? false, participates: participates ?? false },
@@ -69,13 +82,12 @@ function parseEntry(raw: unknown): Entry {
   }
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   if (!name || name.length > 100) throw bad('Enter a name.')
-  const blank = body.email === undefined || body.email === null || (typeof body.email === 'string' && body.email.trim() === '')
-  return { name, email: blank ? null : parseEmail(body.email), toggles: { getsGifts: getsGifts ?? false, participates: participates ?? false } }
+  return { name, email: isBlank(body.email) ? null : parseEntryEmail(body.email, name), toggles: { getsGifts: getsGifts ?? false, participates: participates ?? false } }
 }
 
 // Whether handling the entry could send an invitation or look an address up.
 function mayCharge(entry: Entry): boolean {
-  if ('personId' in entry) return entry.toggles?.participates ?? true
+  if ('personId' in entry) return entry.email !== null || (entry.toggles?.participates ?? true)
   return entry.email !== null || entry.toggles.participates
 }
 
@@ -87,6 +99,7 @@ async function resolve(
   entry: Entry,
   viewer: Person,
   tx: MutationCtx['tx'],
+  at: Date,
   eventId?: string,
 ): Promise<{ person: Person; submittedAddress: boolean } & Toggles> {
   let person: Person
@@ -99,6 +112,22 @@ async function resolve(
     if (!found || found.isDeleted) throw hidden()
     person = found
     toggles = entry.toggles ?? { getsGifts: false, participates: true }
+    if (entry.email !== null) {
+      // Giving someone an address works as it does when adding one to a member: an address that
+      // belongs to someone makes them that person, and the existing name is shown.
+      const email = parseEntryEmail(entry.email, person.name)
+      if (person.email !== null) throw bad(`${person.name} already has an email address.`)
+      if (person.hasSignedIn) throw forbidden('This person has already signed in.')
+      submittedAddress = true
+      const holder = await Person.findByEmail(email, tx)
+      if (holder) {
+        await person.mergeInto(holder, tx)
+        person = holder
+      } else {
+        await person.changeEmail(email, at, tx)
+        person = (await Person.get(person.id, tx))!
+      }
+    }
   } else {
     toggles = entry.toggles
     if (!toggles.getsGifts && !toggles.participates) throw bad('Turn on gets gifts or participates.')
@@ -224,7 +253,7 @@ eventRoutes.post('/', async (c) => {
       [viewer.id, { person: viewer, getsGifts: false, participates: true }],
     ])
     for (const entry of entries) {
-      const r = await resolve(entry, viewer, ctx.tx)
+      const r = await resolve(entry, viewer, ctx.tx, ctx.now)
       if (r.submittedAddress) await limit.charge(r.person)
       const have = wanted.get(r.person.id)
       wanted.set(r.person.id, have
@@ -346,7 +375,7 @@ eventRoutes.post('/:id/members', async (c) => {
   const view = await mutate(async (ctx) => {
     const { event } = await gate(viewer.id, eventId, ctx.tx)
     const limit = limiter(viewer, ctx, confirmed)
-    const { person, getsGifts, participates, submittedAddress } = await resolve(entry, viewer, ctx.tx, event.id)
+    const { person, getsGifts, participates, submittedAddress } = await resolve(entry, viewer, ctx.tx, at, event.id)
     if (submittedAddress) await limit.charge(person)
     const member = await Member.join(event.id, person.id, { getsGifts, participates }, at, ctx.tx)
     if (!member) throw new HttpError(409, { error: `${person.name} is already on this event.` })

@@ -18,7 +18,7 @@ const PAPER: Record<string, PaperPattern> = {
 
 const RIBBONS = [
   { ribbon: 'var(--ribbon)', knot: 'var(--ribbon-text)' },
-  { ribbon: 'var(--pine)', knot: 'var(--deep-pine)' },
+  { ribbon: 'var(--mint)', knot: 'var(--pine)' },
   { ribbon: 'var(--butter)', knot: '#e8b72e' },
   { ribbon: 'var(--pink)', knot: 'var(--ribbon)' },
 ]

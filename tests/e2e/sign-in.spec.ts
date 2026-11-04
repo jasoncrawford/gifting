@@ -3,6 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { service } from '../../server/supabase.js'
 import {
   emailLinkFor,
+  expectAccessible,
   expectNoHorizontalScroll,
   expireLinksOf,
   lastEmailTo,
@@ -110,12 +111,14 @@ test.describe('sign-in page', () => {
     await page.setViewportSize(PHONE)
     await page.goto('/sign-in')
     await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
 
     await page.getByLabel('Email').fill(people.priya.email!)
     await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
     await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
     await expect(page.getByText(SENT)).toBeVisible()
     await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
     const mail = await waitForEmailTo(people.priya.email!)
     expect(mail.subject).toContain('sign-in link')
 
@@ -218,6 +221,7 @@ test.describe('signup', () => {
     await page.setViewportSize(PHONE)
     await page.goto('/signup')
     await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
     const email = newAddress('new')
     await page.getByLabel('Name').fill('Nora')
     await page.getByLabel('Email').fill(email)
@@ -232,6 +236,7 @@ test.describe('signup', () => {
     const offer = page.getByRole('region', { name: 'Add a photo' })
     await expect(offer).toBeVisible()
     await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
     await offer.getByLabel('Choose a photo').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: PNG })
     await offer.getByRole('button', { name: 'Save photo' }).click()
     await expect(offer).toHaveCount(0)

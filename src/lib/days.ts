@@ -1,4 +1,4 @@
-import { parseDate, today } from '../../server/calendar/dates'
+import { parseDate, today } from '../../shared/calendar/dates'
 
 // Calendar dates are 'YYYY-MM-DD' strings. Today is the date in New York, as on the server.
 export const todayInNewYork = (): string => today(new Date())

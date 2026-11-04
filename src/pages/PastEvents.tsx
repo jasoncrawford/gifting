@@ -4,10 +4,10 @@ import { formatFull } from '../lib/days'
 import { eventsQuery } from '../lib/events'
 import './PastEvents.css'
 
-// Occasions that have happened, most recent first.
+// Occasions that have happened, most recent first, as the server orders them.
 export function PastEvents() {
   const past = useQuery(eventsQuery('past'))
-  const rows = past.data ? [...past.data.events].reverse() : null
+  const rows = past.data?.events ?? null
   return (
     <div className="past">
       <h1>Past events</h1>

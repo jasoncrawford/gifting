@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { OCCASIONS, occasionFor, upcomingDate } from '../../server/calendar/occasions'
+import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions'
 import { Button } from '../components/Button'
 import { FormError } from '../components/FormError'
-import { PeopleList, type PersonEntry } from '../components/PeopleList'
+import { PeopleList, type PeopleListHandle, type PersonEntry } from '../components/PeopleList'
 import { PhotoOffer } from '../components/PhotoOffer'
 import { TextField } from '../components/TextField'
 import { api, ApiError } from '../lib/api'
@@ -21,15 +21,10 @@ const OTHER_KINDS = [
 ]
 const KINDS = [...OCCASIONS.map((o) => ({ kind: o.kind, label: o.title })), ...OTHER_KINDS]
 
-type Member = { member: { person: { id: string } } }
-
 // The body for one person on the list. A contact is added by id; anyone else by name and email.
 function entryBody(e: PersonEntry) {
-  if (e.personId) {
-    // A contact with no email can't take part until one is added, which happens after the event exists.
-    const waiting = !e.emailKnown && e.email !== ''
-    return { personId: e.personId, getsGifts: e.getsGifts, participates: waiting ? false : e.participates }
-  }
+  // A contact who has no email is given the one typed, as part of the same request.
+  if (e.personId) return { personId: e.personId, ...(e.email ? { email: e.email } : {}), getsGifts: e.getsGifts, participates: e.participates }
   return { name: e.name, ...(e.email ? { email: e.email } : {}), getsGifts: e.getsGifts, participates: e.participates }
 }
 
@@ -40,6 +35,7 @@ export function CreateEvent() {
   const queryClient = useQueryClient()
   const [params] = useSearchParams()
   const contacts = useQuery(contactsQuery)
+  const people = useRef<PeopleListHandle>(null)
 
   const initial = KINDS.some((k) => k.kind === params.get('kind')) ? params.get('kind')! : ''
   const [kind, setKind] = useState(initial)
@@ -71,17 +67,18 @@ export function CreateEvent() {
     if (kind && !title.trim()) found.title = 'Give the event a name.'
     if (dated && !date) found.date = 'Pick a date.'
     setErrors(found)
-    if (Object.keys(found).length > 0) return
+    // Whoever is half-entered in "Add someone" is added now if valid, and otherwise blocks the event.
+    const listed = people.current ? people.current.commit() : entries
+    if (Object.keys(found).length > 0 || !listed) return
 
     setBusy(true)
     setFormError(null)
     try {
-      const people = [{ personId: person.id, getsGifts: yourGifts, participates: true }, ...entries.map(entryBody)]
+      const everyone = [{ personId: person.id, getsGifts: yourGifts, participates: true }, ...listed.map(entryBody)]
       const { id } = await api<{ id: string }>('/api/events', {
         method: 'POST',
-        json: { kind, title: title.trim(), ...(dated ? { date } : {}), people },
+        json: { kind, title: title.trim(), ...(dated ? { date } : {}), people: everyone },
       })
-      await addMissingEmails(id, entries)
       await queryClient.invalidateQueries({ queryKey: ['events'] })
       await queryClient.invalidateQueries({ queryKey: ['suggestions'] })
       await queryClient.invalidateQueries({ queryKey: ['contacts'] })
@@ -158,6 +155,7 @@ export function CreateEvent() {
         <h2 id="create-people-title">People</h2>
         <p className="create-hint">Only people who take part get an invitation. People who only get gifts don't need an email.</p>
         <PeopleList
+          ref={people}
           you={person ? { name: person.name, getsGifts: yourGifts, onGetsGiftsChange: setYourGifts } : undefined}
           entries={entries}
           onChange={setEntries}
@@ -173,18 +171,4 @@ export function CreateEvent() {
       </div>
     </form>
   )
-}
-
-// A contact who had no email, and was given one here, takes part once the event exists. The event is
-// already made, so a failure here leaves them as someone who only gets gifts, who can be fixed on the event.
-async function addMissingEmails(eventId: string, entries: PersonEntry[]): Promise<void> {
-  for (const e of entries) {
-    if (!e.personId || e.emailKnown || e.email === '' || !e.participates) continue
-    try {
-      const { member } = await api<Member>(`/api/events/${eventId}/members/${e.personId}`, { method: 'PATCH', json: { email: e.email } })
-      await api(`/api/events/${eventId}/members/${member.person.id}`, { method: 'PATCH', json: { participates: true } })
-    } catch {
-      // Left as gifts-only.
-    }
-  }
 }

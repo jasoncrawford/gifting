@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useId, useImperativeHandle, useState, type Ref } from 'react'
 import type { Contact } from '../lib/events'
 import { Button } from './Button'
 import './PeopleList.css'
@@ -14,7 +14,14 @@ export type PersonEntry = {
   participates: boolean
 }
 
+export type PeopleListHandle = {
+  // Adds whoever is half-entered in "Add someone", if there is anyone. Returns the whole list, or null
+  // when what was entered isn't valid, after showing what's wrong beside the field.
+  commit: () => PersonEntry[] | null
+}
+
 type Props = {
+  ref?: Ref<PeopleListHandle>
   // The signed-in person, listed first with their own toggles. Omit it when adding to an existing event.
   you?: { name: string; getsGifts: boolean; onGetsGiftsChange: (value: boolean) => void }
   entries: PersonEntry[]
@@ -27,6 +34,7 @@ type Props = {
 const SHARED_ADDRESS = 'Use an address only this person reads. Anyone sharing it could see their gift discussions.'
 const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase()
 const gate = (name: string) => `${name} only gets gifts, so they won't receive anything.`
+const EMAIL_FORMAT = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 const EMAIL_NEEDED = 'Add an email address so they can take part, or turn off participates.'
 
 function Toggle({ label, name, checked, disabled, onChange }: {
@@ -46,7 +54,7 @@ function Toggle({ label, name, checked, disabled, onChange }: {
 }
 
 // One list of people for an event: name, email, and whether each gets gifts and takes part.
-export function PeopleList({ you, entries, onChange, contacts, memberNames = [] }: Props) {
+export function PeopleList({ ref, you, entries, onChange, contacts, memberNames = [] }: Props) {
   const ids = useId()
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
@@ -83,14 +91,19 @@ export function PeopleList({ you, entries, onChange, contacts, memberNames = [] 
     setErrors({})
   }
 
-  function add() {
+  // The list with the person in the form added to it, or null when they can't be added yet.
+  function add(): PersonEntry[] | null {
     const next: typeof errors = {}
     if (!name.trim()) next.name = 'Enter a name.'
     if (!getsGifts && !participates) next.toggles = 'Turn on gets gifts or participates.'
-    if (participates && needsEmail && !email.trim()) next.email = EMAIL_NEEDED
+    if (needsEmail && email.trim() && !EMAIL_FORMAT.test(email.trim())) next.email = 'Enter a valid email address.'
+    else if (participates && needsEmail && !email.trim()) next.email = EMAIL_NEEDED
     setErrors(next)
-    if (Object.keys(next).length > 0) return
-    onChange([
+    if (Object.keys(next).length > 0) {
+      document.getElementById(`${ids}-${next.name ? 'name' : 'email'}`)?.focus()
+      return null
+    }
+    const added = [
       ...entries,
       {
         key: crypto.randomUUID(),
@@ -101,9 +114,15 @@ export function PeopleList({ you, entries, onChange, contacts, memberNames = [] 
         getsGifts,
         participates,
       },
-    ])
+    ]
+    onChange(added)
     reset()
+    return added
   }
+
+  useImperativeHandle(ref, () => ({
+    commit: () => (name.trim() || email.trim() || picked ? add() : entries),
+  }))
 
   const update = (key: string, patch: Partial<PersonEntry>) =>
     onChange(entries.map((e) => (e.key === key ? { ...e, ...patch } : e)))
@@ -264,7 +283,7 @@ export function PeopleList({ you, entries, onChange, contacts, memberNames = [] 
             {errors.toggles}
           </p>
         )}
-        <Button variant="secondary" onClick={add}>
+        <Button variant="secondary" onClick={() => add()}>
           Add person
         </Button>
       </fieldset>

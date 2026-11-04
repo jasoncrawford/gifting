@@ -329,7 +329,7 @@ describe('reading events', () => {
     expect(res.json.members.find((m: any) => m.person.name === 'Ben').emailProblem).toBe(true)
   })
 
-  it('lists upcoming events, and past occurrences one row each, in date order', async () => {
+  it('lists upcoming events, and past occurrences one row each (newest first), upcoming in date order', async () => {
     const alex = await actor('Alex')
     const make = (title: string, date: string) => call(alex, 'POST', '/events', { kind: 'one_time', title, date })
     const later = (await make('Later', '2027-06-01')).json
@@ -348,7 +348,7 @@ describe('reading events', () => {
     expect(up.json.events[2].id).toBe(soon.id)
 
     const past = await call(alex, 'GET', '/events?scope=past')
-    expect(past.json.events.map((e: any) => `${e.title} ${e.date}`)).toEqual(['Theo 2024-11-10', 'Theo 2025-11-10'])
+    expect(past.json.events.map((e: any) => `${e.title} ${e.date}`)).toEqual(['Theo 2025-11-10', 'Theo 2024-11-10'])
     expect(past.json.events.every((e: any) => e.id === rec.id)).toBe(true)
 
     const detail = await call(alex, 'GET', `/events/${rec.id}`)
@@ -870,5 +870,62 @@ describe('a birthday event image', () => {
       people: [{ name: 'Theo', email: theo.email, getsGifts: true, participates: true }],
     })
     expect((await call(alex, 'GET', `/events/${res.json.id}`)).json.image).toBeNull()
+  })
+})
+
+describe('a contact given an address while the event is created', () => {
+  const create = (alex: Actor, person: unknown) =>
+    call(alex, 'POST', '/events', { kind: 'one_time', title: `Gift ${uniq()}`, date: '2027-03-14', people: [person] })
+
+  it('gets the address, takes part and is invited, in the same request', async () => {
+    const { alex, zoeId } = await christmas()
+    const email = addr('zoe')
+    const res = await create(alex, { personId: zoeId, email, getsGifts: true, participates: true })
+    expect(res.status).toBe(201)
+    expect((await sql`select email from people where id = ${zoeId}`)[0].email).toBe(email)
+    expect(await memberRow(res.json.id, zoeId)).toMatchObject({ participates: true, gets_gifts: true })
+    expect((await invitations(res.json.id)).map((r) => r.email)).toEqual([email])
+  })
+
+  it('becomes the person who already holds the address, as when an address is added to a member', async () => {
+    const { alex, ben, zoeId } = await christmas()
+    const res = await create(alex, { personId: zoeId, email: ben.email, getsGifts: true, participates: true })
+    expect(res.status).toBe(201)
+    expect(await memberRow(res.json.id, ben.id)).toMatchObject({ participates: true, gets_gifts: true })
+    expect((await sql`select 1 from people where id = ${zoeId}`)).toHaveLength(0)
+    expect((await invitations(res.json.id)).map((r) => r.email)).toEqual([ben.email])
+  })
+
+  it('refuses an address for someone who already has one or has signed in, and makes nothing', async () => {
+    const { alex, ben, zoeId } = await christmas()
+    const title = `Refused ${uniq()}`
+    const body = (person: unknown) => ({ kind: 'one_time', title, date: '2027-03-14', people: [person] })
+    const [{ id: benId }] = await sql`select id from people where lower(email) = lower(${ben.email})`
+    expect((await call(alex, 'POST', '/events', body({ personId: benId, email: addr(), participates: true }))).status).toBe(400)
+    await sql`update people set auth_user_id = ${randomUUID()} where id = ${zoeId}`
+    expect((await call(alex, 'POST', '/events', body({ personId: zoeId, email: addr(), participates: true }))).status).toBe(403)
+    expect(await sql`select 1 from events where title = ${title}`).toHaveLength(0)
+  })
+
+  it('is refused for an unconfirmed viewer and counts against the daily limit', async () => {
+    const { alex, zoeId } = await christmas()
+    for (let i = 0; i < 50; i++) await RateLimit.hit(`invite:${alex.id}`, 50, 86400, NOW)
+    expect((await create(alex, { personId: zoeId, email: addr(), participates: true })).status).toBe(429)
+    expect((await sql`select email from people where id = ${zoeId}`)[0].email).toBeNull()
+
+    const other = await christmas()
+    await sql`update auth.users set email_confirmed_at = null where lower(email) = lower(${other.alex.email})`
+    expect((await create(other.alex, { personId: other.zoeId, email: addr(), participates: true })).status).toBe(403)
+    expect((await sql`select email from people where id = ${other.zoeId}`)[0].email).toBeNull()
+  })
+
+  it('names the person whose address is not valid', async () => {
+    const { alex, zoeId } = await christmas()
+    const byId = await create(alex, { personId: zoeId, email: 'nope', participates: true })
+    expect(byId.status).toBe(400)
+    expect(byId.json.error).toContain('Zoe')
+    const byName = await create(alex, { name: 'Gus', email: 'nope', participates: true })
+    expect(byName.status).toBe(400)
+    expect(byName.json.error).toContain('Gus')
   })
 })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, nextDate, occursOn, parseRecurrence, today, type Recurrence } from '../../server/calendar/dates.js'
-import { OCCASIONS, suggestOccasions } from '../../server/calendar/occasions.js'
+import { addDays, nextDate, occursOn, parseRecurrence, today, type Recurrence } from '../../shared/calendar/dates.js'
+import { OCCASIONS, suggestOccasions } from '../../shared/calendar/occasions.js'
 
 const rule = (kind: string): Recurrence => OCCASIONS.find((o) => o.kind === kind)!.recurrence
 

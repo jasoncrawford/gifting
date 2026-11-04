@@ -1,3 +1,4 @@
+import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page } from '@playwright/test'
 import { linkFor } from '../../server/auth/links.js'
 import { hashPassword } from '../../server/auth/password.js'
@@ -66,4 +67,14 @@ export async function expectNoHorizontalScroll(page: Page): Promise<void> {
 // limits would otherwise carry over between runs.
 export async function resetRateLimits(): Promise<void> {
   await sql`delete from rate_limits`
+}
+
+// Fails on any serious or critical accessibility problem on the page as it is now, color
+// contrast included. Call it once the page has settled, and again after opening menus or errors.
+export async function expectAccessible(page: Page): Promise<void> {
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  const serious = violations.filter((v) => v.impact === 'serious' || v.impact === 'critical')
+  expect(
+    serious.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
+  ).toEqual([])
 }

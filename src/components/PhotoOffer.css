@@ -5,6 +5,7 @@
   max-width: 440px;
   padding: 20px;
   background: var(--white);
+  color: var(--ink);
   border: 2px solid var(--lilac);
   border-radius: 16px;
 }
