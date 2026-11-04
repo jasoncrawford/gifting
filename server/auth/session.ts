@@ -45,6 +45,11 @@ export async function requireViewer(c: Context): Promise<Person> {
   const token = bearerToken(c)
   if (!token) throw unauthorized()
   const { data, error } = await service.auth.getUser(token)
+  // Only Auth saying the token is bad (a 4xx answer, which includes a revoked session) signs someone out. An outage, a timeout or
+  // anything else is our failure, not theirs, and surfaces as a 500.
+  if (error && !(typeof error.status === 'number' && error.status >= 400 && error.status < 500)) {
+    throw new Error(`Verifying the token failed: ${error.name} ${error.status ?? ''} ${error.message}`)
+  }
   const user = data?.user
   // The server verified the token above, so its claims can be trusted.
   if (error || !user || signedInWithSupabasePassword(token)) throw unauthorized()

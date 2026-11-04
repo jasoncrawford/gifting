@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError, AuthUnknownError } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
@@ -278,6 +279,27 @@ describe('requireViewer', () => {
   it('gives 401 without a token or with an invalid one', async () => {
     expect((await call('GET', '/account')).status).toBe(401)
     expect((await call('GET', '/account', undefined, bearer('garbage'))).status).toBe(401)
+  })
+
+  it('answers 500, not 401, when Auth itself fails, so an outage does not sign anyone out', async () => {
+    const token = await tokenFor((await christmasFixture()).people.alex)
+    const fail = (error: unknown) =>
+      vi.spyOn(service.auth, 'getUser').mockResolvedValue({ data: { user: null }, error } as never)
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    fail(new AuthRetryableFetchError('fetch failed', 0))
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
+    fail(new AuthApiError('upstream down', 503, 'unexpected_failure'))
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
+    fail(new AuthUnknownError('???', new Error('x')))
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
+    vi.spyOn(service.auth, 'getUser').mockRejectedValue(new Error('socket hang up'))
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
+    // Auth saying the token is bad still means 401.
+    fail(new AuthApiError('invalid JWT', 403, 'bad_jwt'))
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
+    fail(new AuthSessionMissingError())
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
+    quiet.mockRestore()
   })
 
   it('links a verified email to the existing person, ignoring case', async () => {

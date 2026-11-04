@@ -19,7 +19,7 @@ afterEach(() => {
   setMailerForTest(null)
 })
 
-type Ids = { eventId: string; occurrenceId: string; ideaIds: string[]; random: string }
+type Ids = { eventId: string; occurrenceId: string; pastOccurrenceId: string; ideaIds: string[]; random: string }
 
 const ideaRoute = (leaf: string) => (ids: Ids) => [...ids.ideaIds, ids.random].map((id) => `/api/ideas/${id}/${leaf}`)
 
@@ -32,7 +32,7 @@ const ROUTES: Record<string, (ids: Ids) => string[]> = {
   '/api/events/:id': (ids) => [`/api/events/${ids.eventId}`, `/api/events/${ids.random}`],
   '/api/contacts': () => ['/api/contacts'],
   '/api/suggestions': () => ['/api/suggestions'],
-  '/api/occurrences/:id/view': (ids) => [`/api/occurrences/${ids.occurrenceId}/view`, `/api/occurrences/${ids.random}/view`],
+  '/api/occurrences/:id/view': (ids) => [ids.occurrenceId, ids.pastOccurrenceId, ids.random].map((id) => `/api/occurrences/${id}/view`),
   '/api/ideas/:id/comments': ideaRoute('comments'),
   '/api/ideas/:id/taggable': ideaRoute('taggable'),
   '/api/ideas/:id/subscription': ideaRoute('subscription'),
@@ -51,17 +51,27 @@ describe('the route list', () => {
 type Resp = { template: string; status: number; headers: string; text: string }
 type Snapshot = Map<string, Resp>
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// The local auth service sometimes answers 500 when it runs out of database connections under this
+// much traffic, and requireViewer passes that on as a 500. Only a 500 is retried, and loudly; the
+// retried answer is judged like any other, so a route that really fails still fails the sweep.
 async function get(token: string | null, path: string, template: string): Promise<Resp> {
-  const res = await app.request(path, { headers: token ? bearer(token) : {} })
-  const headers = [...res.headers.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}: ${v}`).join('\n')
-  return { template, status: res.status, headers, text: await res.text() }
+  for (let attempt = 1; ; attempt++) {
+    const res = await app.request(path, { headers: token ? bearer(token) : {} })
+    const headers = [...res.headers.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}: ${v}`).join('\n')
+    const resp = { template, status: res.status, headers, text: await res.text() }
+    if (resp.status !== 500 || attempt === 5) return resp
+    console.warn(`GET ${path} answered 500 (attempt ${attempt}); retrying`)
+    await sleep(1500 * attempt)
+  }
 }
 
 async function snapshot(token: string | null, ids: Ids): Promise<Snapshot> {
   const jobs = Object.entries(ROUTES).flatMap(([template, paths]) => paths(ids).map((path) => ({ template, path })))
   const out: Snapshot = new Map()
-  for (let i = 0; i < jobs.length; i += 10) {
-    const chunk = jobs.slice(i, i + 10)
+  for (let i = 0; i < jobs.length; i += 6) {
+    const chunk = jobs.slice(i, i + 6)
     const got = await Promise.all(chunk.map((j) => get(token, j.path, j.template)))
     chunk.forEach((j, n) => out.set(j.path, got[n]))
   }
@@ -94,12 +104,16 @@ type Reg = {
 type World = {
   eventId: string
   occurrenceId: string
+  pastOccurrenceId: string
   ids: Ids
   tokens: Record<string, string>
   viewers: string[]
   recipients: string[]
   reg: Reg
-  plan: Record<string, { actor: string; own: string; h1: string; h2: string }>
+  // `own` are two ideas the recipient made that everyone has commented on and decided. `fresh` is a
+  // third that nothing has happened to, and `pastOwn` the same in the past occurrence. A recipient
+  // with no h1, h2 or pastHidden has no hidden ideas at all until the window gives them one.
+  plan: Record<string, { actor: string; own: [string, string]; fresh: string; pastOwn: string; h1?: string; h2?: string; pastHidden?: string }>
   outsider: string
   topics: Record<string, string>
   emails: Record<string, string>
@@ -153,16 +167,43 @@ function hiddenMismatches(snap: Snapshot, ids: string[], random: string): string
   return bad
 }
 
+// Everything that isn't hidden or unknown answers 200. A 401 or 500 (an auth hiccup, say) would
+// otherwise leave a route unexamined without a failure.
+function statusProblems(snap: Snapshot, viewerId: string, reg: Reg, random: string, alsoHidden: string[] = []): string[] {
+  const hidden = new Set([...hiddenIdeaIds(viewerId, reg), ...alsoHidden])
+  const ownerOf = new Map(reg.ideas.map((i) => [i.id, i.recipientId]))
+  const bad: string[] = []
+  for (const [path, r] of snap) {
+    const idea = /^\/api\/ideas\/([^/]+)\/(\w+)$/.exec(path)
+    const other = /^\/api\/(?:events|occurrences)\/([^/]+)/.exec(path)
+    let expected = 200
+    if (idea) {
+      // A recipient has nothing to subscribe to, even on their own idea.
+      if (idea[1] === random || hidden.has(idea[1]) || (idea[2] === 'subscription' && ownerOf.get(idea[1]) === viewerId)) expected = 404
+    } else if (other && other[1] === random) expected = 404
+    if (r.status !== expected) bad.push(`${path} -> ${r.status} (wanted ${expected}) ${r.text.slice(0, 80)}`)
+  }
+  return bad
+}
+
 async function api(token: string, method: string, path: string, body?: unknown) {
-  const res = await app.request(`/api${path}`, {
-    method,
-    headers: { 'content-type': 'application/json', ...bearer(token) },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const text = await res.text()
-  await backgroundSettled()
-  if (res.status >= 300) throw new Error(`${method} ${path} -> ${res.status} ${text}`)
-  return text ? JSON.parse(text) : {}
+  for (let attempt = 1; ; attempt++) {
+    const res = await app.request(`/api${path}`, {
+      method,
+      headers: { 'content-type': 'application/json', ...bearer(token) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    })
+    const text = await res.text()
+    await backgroundSettled()
+    // The same auth overload as in get(): a 500 is retried, loudly, and only a few times.
+    if (res.status === 500 && attempt < 4) {
+      console.warn(`${method} ${path} answered 500 (attempt ${attempt}); retrying`)
+      await sleep(1500 * attempt)
+      continue
+    }
+    if (res.status >= 300) throw new Error(`${method} ${path} -> ${res.status} ${text}`)
+    return text ? JSON.parse(text) : {}
+  }
 }
 
 const PNG = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])
@@ -176,12 +217,22 @@ async function comment(token: string, ideaId: string, body: string) {
   const imagePaths = [await photo(token, ideaId)]
   return api(token, 'POST', `/ideas/${ideaId}/comments`, { body, imagePaths })
 }
+const fileOf = (path: string) => path.split('/').pop()!
 
 async function setup(build: typeof christmasFixture): Promise<World> {
   // Setup's mail and signals go nowhere: the live broadcast service is slow and proves nothing here.
   setSignalerForTest(async () => {})
   setMailerForTest(async () => ({ id: randomUUID() }))
   const f = await build()
+  const [past] = await sql`insert into occurrences (event_id, date) values (${f.eventId}, '2020-01-01') returning id`
+  const occurrences = [f.occurrenceId, past.id]
+
+  // A recipient nobody has made an idea for, so the window's first hidden idea is really the first.
+  const [late] = await sql`
+    insert into people (name, email) values ('Late', ${`late-${randomUUID().slice(0, 8)}@example.test`}) returning id`
+  await sql`
+    insert into event_members (event_id, person_id, gets_gifts, participates)
+    values (${f.eventId}, ${late.id}, true, true)`
   const recipientRows = await sql`select person_id from event_members where event_id = ${f.eventId} and gets_gifts`
   const gifts: Record<string, { id: string; name: string }> = {}
   for (const { person_id } of recipientRows) {
@@ -203,37 +254,65 @@ async function setup(build: typeof christmasFixture): Promise<World> {
   // Every participant is a viewer, but only one of the givers: the others are only there to be named.
   const viewers: string[] = members.filter((m) => m.email && (!giverIds.has(m.person_id) || m.person_id === [...giverIds][0])).map((m) => m.person_id)
   const tokens: Record<string, string> = {}
-  for (const id of [...viewers, out.id]) tokens[id] = await tokenFor({ id })
+  for (const id of [...viewers, out.id]) {
+    // Creating the auth user can hit the same overload as above.
+    for (let attempt = 1; !tokens[id]; attempt++) {
+      try {
+        tokens[id] = await tokenFor({ id })
+      } catch (err) {
+        if (attempt === 3) throw err
+        console.warn(`tokenFor failed (attempt ${attempt}); retrying`)
+        await sleep(1000)
+      }
+    }
+  }
   const recipients = members.filter((m) => m.email && m.gets_gifts).map((m) => m.person_id as string)
-  const actorFor = (recipient: string) => viewers.find((v) => v !== recipient && !giverIds.has(v))!
+  // Others take turns, so no one person hits the upload limit.
+  const pool = viewers.filter((v) => !giverIds.has(v))
+  let turn = 0
+  const actorFor = (recipient: string) => {
+    const others = pool.filter((v) => v !== recipient)
+    return others[turn++ % others.length]
+  }
 
-  const idea = async (token: string, recipient: string, title: string) =>
-    (await api(token, 'POST', `/occurrences/${f.occurrenceId}/ideas`, { recipientId: recipient, title })).id as string
+  const idea = async (token: string, occurrence: string, recipient: string, title: string) =>
+    (await api(token, 'POST', `/occurrences/${occurrence}/ideas`, { recipientId: recipient, title })).id as string
   const plan: World['plan'] = {}
+  const untouched = new Set<string>()
   for (const r of recipients) {
     const actor = actorFor(r)
-    const own = await idea(tokens[r], r, 'My own idea')
-    await comment(tokens[r], own, 'A note from me.')
-    plan[r] = { actor, own, h1: await idea(tokens[actor], r, 'Someone else’s idea'), h2: await idea(tokens[actor], r, 'An idea to delete') }
+    const mine = (title: string, occurrence = f.occurrenceId) => idea(tokens[r], occurrence, r, title)
+    const own: [string, string] = [await mine('First own idea'), await mine('Second own idea')]
+    for (const id of own) await comment(tokens[r], id, 'A note from me.')
+    const fresh = await mine('Own idea nobody has touched')
+    const pastOwn = await mine('Past own idea nobody has touched', past.id)
+    untouched.add(fresh).add(pastOwn)
+    const p: World['plan'][string] = { actor, own, fresh, pastOwn }
+    if (r !== late.id) {
+      p.h1 = await idea(tokens[actor], f.occurrenceId, r, 'Someone else’s idea')
+      p.h2 = await idea(tokens[actor], f.occurrenceId, r, 'An idea to delete')
+      p.pastHidden = await idea(tokens[actor], past.id, r, 'Someone else’s past idea')
+    }
+    plan[r] = p
   }
-  // Every idea gets a photo comment from someone else, and a yes with the planted giver.
-  const all = await sql`select id, recipient_id from ideas where occurrence_id = ${f.occurrenceId}`
-  for (const i of all) {
+  // Every other idea gets a photo comment from someone else, and a yes with the planted giver.
+  const all = await sql`select id, recipient_id from ideas where occurrence_id in ${sql(occurrences)}`
+  for (const i of all.filter((i) => !untouched.has(i.id))) {
     const actor = actorFor(i.recipient_id)
     await comment(tokens[actor], i.id, 'Talking about this one.')
     await api(tokens[actor], 'PUT', `/ideas/${i.id}/decision`, { decision: 'yes', giverIds: [gifts[i.recipient_id].id] })
   }
 
   // Marker strings go into every title and comment body.
-  await sql`update ideas set title = title || ' mk-' || gen_random_uuid() where occurrence_id = ${f.occurrenceId}`
+  await sql`update ideas set title = title || ' mk-' || gen_random_uuid() where occurrence_id in ${sql(occurrences)}`
   await sql`
     update comments set body = body || ' mk-' || gen_random_uuid()
-    where idea_id in (select id from ideas where occurrence_id = ${f.occurrenceId})`
+    where idea_id in (select id from ideas where occurrence_id in ${sql(occurrences)})`
   const marker = (s: string) => s.match(/mk-[0-9a-f-]{36}$/)![0]
-  const ideas = await sql`select id, recipient_id, suggested_by, title from ideas where occurrence_id = ${f.occurrenceId}`
+  const ideas = await sql`select id, recipient_id, suggested_by, title from ideas where occurrence_id in ${sql(occurrences)}`
   const comments = await sql`
     select c.id, c.idea_id, c.author_id, c.body from comments c join ideas i on i.id = c.idea_id
-    where i.occurrence_id = ${f.occurrenceId}`
+    where i.occurrence_id in ${sql(occurrences)}`
   const images = await sql`
     select comment_id, storage_path from comment_images
     where comment_id in ${sql(comments.map((c) => c.id))}`
@@ -250,7 +329,7 @@ async function setup(build: typeof christmasFixture): Promise<World> {
           id: c.id,
           authorId: c.author_id,
           marker: marker(c.body),
-          files: images.filter((m) => m.comment_id === c.id).map((m) => (m.storage_path as string).split('/').pop()!),
+          files: images.filter((m) => m.comment_id === c.id).map((m) => fileOf(m.storage_path)),
         })),
     })),
   }
@@ -258,7 +337,14 @@ async function setup(build: typeof christmasFixture): Promise<World> {
   return {
     eventId: f.eventId,
     occurrenceId: f.occurrenceId,
-    ids: { eventId: f.eventId, occurrenceId: f.occurrenceId, ideaIds: ideas.map((i) => i.id), random: randomUUID() },
+    pastOccurrenceId: past.id,
+    ids: {
+      eventId: f.eventId,
+      occurrenceId: f.occurrenceId,
+      pastOccurrenceId: past.id,
+      ideaIds: ideas.map((i) => i.id),
+      random: randomUUID(),
+    },
     tokens,
     viewers,
     recipients,
@@ -270,29 +356,55 @@ async function setup(build: typeof christmasFixture): Promise<World> {
   }
 }
 
-// Everything a participant who isn't the recipient might do, to ideas for `recipient`.
+// Everything a participant who isn't the recipient might do, to ideas for `recipient`. Besides what
+// shows up in responses, it flips the state a careless view might leak: an untouched own idea gets
+// its first comment and its first decision, an own idea is marked no, the group order moves past
+// own ideas, and a recipient with no hidden ideas gets their first.
 async function hiddenActivity(w: World, recipient: string) {
-  const { actor, own, h1, h2 } = w.plan[recipient]
+  const { actor, own, fresh: untouched, pastOwn, h1, h2, pastHidden } = w.plan[recipient]
   const t = w.tokens[actor]
+  const giver = w.reg.givers[recipient].id
   const tag = () => `act-${randomUUID()}`
-  const m = { title: tag(), own: tag(), hidden: tag(), fresh: tag(), renamed: tag() }
+  const m = { title: tag(), pastTitle: tag(), own: tag(), first: tag(), pastFirst: tag(), hidden: tag(), fresh: tag(), renamed: tag(), pastHidden: tag() }
   const fresh = (await api(t, 'POST', `/occurrences/${w.occurrenceId}/ideas`, { recipientId: recipient, title: m.title })).id as string
-  const onOwn = await comment(t, own, m.own)
-  const onHidden = await comment(t, h1, m.hidden)
-  const onFresh = await comment(t, fresh, m.fresh)
-  await api(t, 'PUT', `/ideas/${fresh}/decision`, { decision: 'yes', giverIds: [w.reg.givers[recipient].id] })
-  await api(t, 'PUT', `/ideas/${own}/decision`, { decision: 'no' })
-  await api(t, 'POST', `/ideas/${h1}/move`, { beforeId: fresh })
-  await api(t, 'PATCH', `/ideas/${h1}`, { title: m.renamed })
-  await api(t, 'DELETE', `/ideas/${h2}`)
-  await api(t, 'PUT', `/ideas/${h1}/subscription`, { on: false })
-  await api(t, 'PUT', `/ideas/${h1}/subscription`, { on: true })
-  const files = await sql`select storage_path from comment_images where comment_id in ${sql([onOwn.id, onHidden.id, onFresh.id])}`
+  const freshPast = (await api(t, 'POST', `/occurrences/${w.pastOccurrenceId}/ideas`, { recipientId: recipient, title: m.pastTitle })).id as string
+  const made = [
+    await comment(t, own[0], m.own),
+    await comment(t, untouched, m.first),
+    await comment(t, pastOwn, m.pastFirst),
+    await comment(t, fresh, m.fresh),
+    ...(h1 ? [await comment(t, h1, m.hidden)] : []),
+    ...(pastHidden ? [await comment(t, pastHidden, m.pastHidden)] : []),
+  ]
+  await api(t, 'PUT', `/ideas/${fresh}/decision`, { decision: 'yes', giverIds: [giver] })
+  await api(t, 'PUT', `/ideas/${untouched}/decision`, { decision: 'yes', giverIds: [giver] })
+  await api(t, 'PUT', `/ideas/${pastOwn}/decision`, { decision: 'yes', giverIds: [giver] })
+  if (pastHidden) await api(t, 'PUT', `/ideas/${pastHidden}/decision`, { decision: 'no' })
+  await api(t, 'PUT', `/ideas/${own[0]}/decision`, { decision: 'no' })
+  // The group order moves one own idea past another, and a hidden one past a new one.
+  await api(t, 'POST', `/ideas/${own[1]}/move`, { beforeId: own[0] })
+  const target = h1 ?? fresh
+  await api(t, 'POST', `/ideas/${target}/move`, { beforeId: own[1] })
+  await api(t, 'PATCH', `/ideas/${target}`, { title: m.renamed })
+  if (h2) await api(t, 'DELETE', `/ideas/${h2}`)
+  await api(t, 'PUT', `/ideas/${target}/subscription`, { on: false })
+  await api(t, 'PUT', `/ideas/${target}/subscription`, { on: true })
+  const files = await sql`select storage_path from comment_images where comment_id in ${sql(made.map((c) => c.id))}`
   return {
     fresh,
-    markers: [...Object.values(m), fresh, onOwn.id, onHidden.id, onFresh.id, ...files.map((r) => (r.storage_path as string).split('/').pop()!)],
+    freshPast,
+    markers: [
+      ...Object.values(m),
+      fresh,
+      freshPast,
+      ...made.map((c) => c.id as string),
+      ...files.map((r) => fileOf(r.storage_path)),
+    ],
   }
 }
+
+const outboxOf = (personId: string) =>
+  sql`select id, kind, dedupe_key, payload, sent_at, attempts, updated_at from email_outbox where person_id = ${personId} order by id`
 
 const FIXTURES = [
   ['christmas', christmasFixture],
@@ -309,24 +421,30 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
 
   it('shows each participant nothing hidden from them, and hidden ideas answer as unknown ones', async () => {
     const texts: Record<string, string> = {}
+    const views: Record<string, string> = {}
     for (const v of w.viewers) {
       const snap = await snapshot(w.tokens[v], w.ids)
       texts[v] = [...snap.values()].map((r) => `${r.text}\n${r.headers}`).join('\n')
+      views[v] = [...snap.values()].filter((r) => r.template === '/api/occurrences/:id/view').map((r) => r.text).join('\n')
+      expect(statusProblems(snap, v, w.reg, w.ids.random)).toEqual([])
       expect(leaks(snap, v, w.reg)).toEqual([])
       expect(hiddenMismatches(snap, hiddenIdeaIds(v, w.reg), w.ids.random)).toEqual([])
-      expect(snap.get(`/api/events/${w.ids.random}`)!.status).toBe(404)
     }
     for (const r of w.recipients) expect(hiddenFrom(r, w.reg).markers.length).toBeGreaterThan(0)
 
     // The markers are really in the data: each shows up for someone it isn't hidden from.
     const everything = [
       ...w.reg.ideas.flatMap((i) => [i.title, i.id, ...i.comments.flatMap((c) => [c.marker, c.id, ...c.files])]),
-      ...Object.values(w.reg.givers).map((g) => g.name),
     ]
     for (const marker of everything) {
       const seenBy = w.viewers.filter((v) => texts[v].includes(marker))
-      const hidden = (v: string) => [...hiddenFrom(v, w.reg).markers, ...hiddenFrom(v, w.reg).givers].includes(marker)
+      const hidden = (v: string) => hiddenFrom(v, w.reg).markers.includes(marker)
       expect(seenBy.filter((v) => !hidden(v)), `marker ${marker} is never visible to anyone`).not.toEqual([])
+    }
+    // Givers must reach the event view itself (the people lists don't count), for people other than the recipient.
+    for (const [recipient, giver] of Object.entries(w.reg.givers)) {
+      const seenBy = w.viewers.filter((v) => v !== recipient && views[v].includes(giver.name))
+      expect(seenBy, `giver ${giver.name} never shows in the event view`).not.toEqual([])
     }
     // Recipients still read their own ideas and notes.
     for (const r of w.recipients) {
@@ -338,7 +456,7 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
     }
   }, setupTimeout)
 
-  it('leaves every recipient’s responses and signals untouched by hidden activity', async () => {
+  it('leaves every recipient’s responses, mail and signals untouched by hidden activity', async () => {
     for (const r of w.recipients) {
       const token = w.tokens[r]
       // Every idea for this recipient, and one for somebody else if there is one.
@@ -347,6 +465,7 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
         ideaIds: [...w.reg.ideas.filter((i) => i.recipientId === r).map((i) => i.id), ...w.reg.ideas.filter((i) => i.recipientId !== r).slice(0, 1).map((i) => i.id)],
       }
       const before = await snapshot(token, ids)
+      const outboxBefore = await outboxOf(r)
       const signals: SignalMessage[] = []
       setSignalerForTest(async (m) => void signals.push(...m))
       const mail: OutgoingMail[] = []
@@ -356,8 +475,7 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
       })
       const act = await hiddenActivity(w, r)
       await backgroundSettled()
-      setSignalerForTest()
-      setMailerForTest(null)
+      const hiddenSignals = [...signals]
       const after = await snapshot(token, ids)
 
       expect(before.size).toBeGreaterThan(0)
@@ -365,18 +483,31 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
       const changed = [...before.keys()].filter((k) => JSON.stringify(comparable(before.get(k)!)) !== JSON.stringify(comparable(after.get(k)!)))
       expect(changed).toEqual([])
 
+      expect(statusProblems(before, r, w.reg, w.ids.random)).toEqual([])
+      expect(statusProblems(after, r, w.reg, w.ids.random)).toEqual([])
       expect(leaks(before, r, w.reg)).toEqual([])
       expect(leaks(after, r, w.reg, act.markers)).toEqual([])
-      // The deleted idea is among the hidden ones in both, as is the one created in between.
-      const hidden = [...hiddenIdeaIds(r, w.reg), w.plan[r].h1, w.plan[r].h2]
+      // The deleted idea is among the hidden ones in both, as are the ones created in between.
+      const hidden = hiddenIdeaIds(r, w.reg)
       expect(hiddenMismatches(before, hidden, w.ids.random)).toEqual([])
       expect(hiddenMismatches(after, hidden, w.ids.random)).toEqual([])
-      const extra = await snapshot(token, { ...w.ids, ideaIds: [act.fresh] })
-      expect(hiddenMismatches(new Map([...after, ...extra]), [act.fresh], w.ids.random)).toEqual([])
+      const fresh = [act.fresh, act.freshPast]
+      const extra = await snapshot(token, { ...w.ids, ideaIds: fresh })
+      expect(statusProblems(extra, r, w.reg, w.ids.random, fresh)).toEqual([])
+      expect(hiddenMismatches(new Map([...after, ...extra]), fresh, w.ids.random)).toEqual([])
 
-      expect(signals.length, 'the activity signalled nobody, so the capture proves nothing').toBeGreaterThan(0)
-      expect(signals.filter((s) => s.topic === w.topics[r])).toEqual([])
+      expect(hiddenSignals.length, 'the activity signalled nobody, so the capture proves nothing').toBeGreaterThan(0)
+      expect(hiddenSignals.filter((s) => s.topic === w.topics[r])).toEqual([])
       expect(mail.filter((m) => m.to === w.emails[r])).toEqual([])
+      expect(await outboxOf(r)).toEqual(outboxBefore)
+
+      // Control: something the recipient may see does reach their topic, so the checks above can fail.
+      const { own } = w.plan[r]
+      await api(token, 'POST', `/ideas/${own[1]}/move`, { beforeId: own[0] })
+      await backgroundSettled()
+      expect(signals.slice(hiddenSignals.length).filter((s) => s.topic === w.topics[r])).not.toEqual([])
+      setSignalerForTest()
+      setMailerForTest(null)
     }
   }, setupTimeout)
 
@@ -387,6 +518,7 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
     const real = [
       ['/api/events/:id', w.ids.eventId],
       ['/api/occurrences/:id/view', w.ids.occurrenceId],
+      ['/api/occurrences/:id/view', w.ids.pastOccurrenceId],
       ...IDEA_TEMPLATES.flatMap((t) => w.ids.ideaIds.map((id) => [t, id])),
     ]
     for (const [template, id] of real) {
@@ -399,8 +531,10 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
         text: rand.text,
       })
     }
-    const everything = [...snap.values()].map((r) => r.text).join('\n')
-    for (const i of w.reg.ideas) expect(everything).not.toContain(i.title)
+    const everything = [...snap.values()].map((r) => `${r.text}\n${r.headers}`).join('\n')
+    for (const i of w.reg.ideas) {
+      for (const marker of [i.title, i.id, ...i.comments.flatMap((c) => [c.marker, c.id, ...c.files])]) expect(everything).not.toContain(marker)
+    }
     for (const g of Object.values(w.reg.givers)) expect(everything).not.toContain(g.name)
   }, setupTimeout)
 })
