@@ -6,6 +6,7 @@ import { mailer } from './mailer.js'
 import { render, type EmailKind } from './templates/index.js'
 
 export const MAX_ATTEMPTS = 5
+const SEND_TIMEOUT_MS = 15_000
 // A claimed row is skipped by other flushes for this long, covering the send itself.
 const LEASE_MS = 2 * 60 * 1000
 
@@ -42,13 +43,12 @@ const ideaStillInGroupView: StillVisible = async (_kind, payload, personId, db) 
   if (!idea) return false
   const viewer = await Member.get(idea.event_id, personId, db)
   if (!viewer?.isParticipant) return false
-  const recipient = await Member.get(idea.event_id, idea.recipient_id, db)
-  const access = ideaAccess(personId, {
-    recipientId: idea.recipient_id,
-    suggestedBy: idea.suggested_by,
-    recipientActive: !!recipient && recipient.getsGifts && recipient.removedAt === null,
-  })
-  return access === 'group'
+  const facts = await Member.ideaFacts(
+    idea.event_id,
+    { recipientId: idea.recipient_id, suggestedBy: idea.suggested_by },
+    db,
+  )
+  return ideaAccess(personId, facts) === 'group'
 }
 registerStillVisible('comment', ideaStillInGroupView)
 registerStillVisible('change_of_mind', ideaStillInGroupView)
@@ -70,15 +70,26 @@ export async function queueOutbox(tx: Db, e: QueuedEmail): Promise<string | null
   return row ? row.id : null
 }
 
-type Claimed = { id: string; person_id: string; kind: EmailKind; payload: Record<string, unknown> }
+type Claimed = { id: string; person_id: string; kind: EmailKind; dedupe_key: string; payload: Record<string, unknown> }
 
-// Short transaction: lock unsent rows (skipping any another flush holds), count the
-// attempt and take a lease. The transaction ends before any network send.
+class SendTimeout extends Error {}
+
+function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
+  let timer: NodeJS.Timeout
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new SendTimeout(`send took longer than ${ms}ms`)), ms)
+  })
+  return Promise.race([p, timeout]).finally(() => clearTimeout(timer))
+}
+
+// Short transaction: lock unsent rows (skipping any another flush holds) and take a
+// lease on them. The lease value is `now`; every later update is fenced on it. The
+// transaction ends before any network send, and attempts are counted per send.
 async function claim(limit: number, now: Date, ids?: string[]): Promise<Claimed[]> {
   const leaseCutoff = new Date(now.getTime() - LEASE_MS)
   return sql.begin(async (tx) => {
     const rows = await tx<Claimed[]>`
-      select id, person_id, kind, payload from email_outbox
+      select id, person_id, kind, dedupe_key, payload from email_outbox
       where sent_at is null and dropped_at is null and attempts < ${MAX_ATTEMPTS}
         and (claimed_at is null or claimed_at < ${leaseCutoff})
         and (${ids ?? null}::uuid[] is null or id = any(${ids ?? null}::uuid[]))
@@ -87,36 +98,76 @@ async function claim(limit: number, now: Date, ids?: string[]): Promise<Claimed[
       for update skip locked`
     if (rows.length === 0) return []
     await tx`
-      update email_outbox
-      set attempts = attempts + 1, claimed_at = ${now}, updated_at = ${now}
+      update email_outbox set claimed_at = ${now}, updated_at = ${now}
       where id = any(${rows.map((r) => r.id)}::uuid[])`
     return rows
   }) as Promise<Claimed[]>
 }
 
-async function sendOne(row: Claimed, now: Date): Promise<'sent' | 'dropped'> {
+// Updates from a worker apply only while it still holds the lease it took.
+const release = (row: Claimed, now: Date) =>
+  sql`update email_outbox set claimed_at = null, updated_at = ${now}
+      where id = ${row.id} and claimed_at = ${now}`.then(() => undefined)
+
+async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<'sent' | 'dropped' | 'skipped'> {
+  // Count the attempt as this row starts, and only while the lease is still ours.
+  const [started] = await sql`
+    update email_outbox set attempts = attempts + 1, updated_at = ${now}
+    where id = ${row.id} and claimed_at = ${now} returning attempts`
+  if (!started) return 'skipped'
+
   const [person] = await sql`select id, name, email from people where id = ${row.person_id}`
   if (!person?.email || !(await stillVisible(row.kind, row.payload, row.person_id, sql, now))) {
-    await sql`update email_outbox set dropped_at = ${now}, claimed_at = null where id = ${row.id}`
+    await sql`update email_outbox set dropped_at = ${now}, claimed_at = null, updated_at = ${now}
+              where id = ${row.id} and claimed_at = ${now}`
     return 'dropped'
   }
   const email = await render(row.kind, row.payload, { id: person.id, name: person.name, email: person.email }, now)
-  await mailer.send({ ...email, to: person.email })
-  await sql`update email_outbox set sent_at = ${now}, claimed_at = null where id = ${row.id}`
+  await withTimeout(mailer.send({ ...email, to: person.email, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
+  await sql`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
+            where id = ${row.id} and claimed_at = ${now}`
   return 'sent'
 }
 
-// Sends unsent outbox rows (or just `ids`). A failure leaves the row unsent for
-// the next flush, up to MAX_ATTEMPTS, and never throws.
-export async function flushOutbox(limit: number, now: Date, ids?: string[]): Promise<{ sent: number; dropped: number; failed: number }> {
+export type FlushOptions = {
+  // Only these rows.
+  ids?: string[]
+  // Epoch ms (Date.now()): no send starts after it. Unstarted rows are released.
+  deadline?: number
+  sendTimeoutMs?: number
+}
+
+// Sends unsent outbox rows. A failure leaves the row unsent for a later flush, up
+// to MAX_ATTEMPTS, and never throws. A timed-out send keeps its lease, since the
+// mail may have gone out; the retry after the lease expires reuses the dedupe key
+// as the provider's idempotency key.
+export async function flushOutbox(
+  limit: number,
+  now: Date,
+  opts: FlushOptions = {},
+): Promise<{ sent: number; dropped: number; failed: number }> {
   const result = { sent: 0, dropped: 0, failed: 0 }
-  for (const row of await claim(limit, now, ids)) {
+  const { deadline = Infinity, sendTimeoutMs = SEND_TIMEOUT_MS } = opts
+  const claimedAt = Date.now()
+  for (const row of await claim(limit, now, opts.ids)) {
+    // Too late to start, or the lease may be about to expire: hand the row back.
+    const leaseLeft = LEASE_MS - (Date.now() - claimedAt)
+    if (Date.now() >= deadline || leaseLeft <= sendTimeoutMs) {
+      await release(row, now).catch(() => {})
+      continue
+    }
     try {
-      result[await sendOne(row, now)]++
+      const outcome = await sendOne(row, now, sendTimeoutMs)
+      if (outcome !== 'skipped') result[outcome]++
     } catch (err) {
       result.failed++
-      console.error(`email ${row.id} (${row.kind}) not sent:`, err)
-      await sql`update email_outbox set claimed_at = null where id = ${row.id}`.catch(() => {})
+      const [after] = await sql`select attempts from email_outbox where id = ${row.id}`.catch(() => [])
+      const gaveUp = after?.attempts >= MAX_ATTEMPTS
+      console.error(
+        `email ${row.id} (${row.kind}) not sent${gaveUp ? `, giving up after ${MAX_ATTEMPTS} attempts` : ''}:`,
+        err,
+      )
+      if (!(err instanceof SendTimeout)) await release(row, now).catch(() => {})
     }
   }
   return result

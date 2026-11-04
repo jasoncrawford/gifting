@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { createClient } from '@supabase/supabase-js'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ws from 'ws'
 import { sql } from '../../server/db.js'
 import { env } from '../../server/env.js'
@@ -34,7 +34,9 @@ const outboxRow = async (dedupeKey: string) =>
   (await sql`select * from email_outbox where dedupe_key = ${dedupeKey}`)[0]
 
 let sent: SignalMessage[]
+let errors: ReturnType<typeof vi.spyOn>
 beforeEach(async () => {
+  errors = vi.spyOn(console, 'error').mockImplementation(() => {})
   sent = []
   setSignalerForTest(async (m) => void sent.push(...m))
   setMailerForTest(null)
@@ -42,6 +44,7 @@ beforeEach(async () => {
   await sql`delete from email_outbox`
 })
 afterEach(() => {
+  errors.mockRestore()
   setSignalerForTest()
   setMailerForTest(null)
 })
@@ -109,6 +112,7 @@ describe('mutate', () => {
     expect(row.sent_at).toBeNull()
     expect(row.dropped_at).toBeNull()
     expect(row.attempts).toBe(1)
+    expect(errors).toHaveBeenCalled()
   })
 
   it('returns within the cap when a send hangs, leaving the email for the cron', async () => {
@@ -214,6 +218,40 @@ describe('signals', () => {
         return 7
       }),
     ).resolves.toBe(7)
+    expect(errors).toHaveBeenCalled()
+  })
+
+  it('fails closed when idea facts are missing for a kind that can be hidden', async () => {
+    const f = await christmasFixture()
+    await withLogins(f)
+    await mutate(async (ctx) =>
+      ctx.signal({ eventId: f.eventId, ideaId: f.ideas.scarfForPriya.id, kind: 'deleted', idea: null, actorId: f.people.alex.id } as never),
+    )
+    expect(sent).toHaveLength(0)
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('no idea facts'))
+  })
+
+  it('a hidden kind with the recipient as actor never reaches the recipient, but their own idea does', async () => {
+    const f = await christmasFixture()
+    const auth = await withLogins(f)
+    // Priya comments on someone else's idea for herself: hidden from her, so no signal to her.
+    await mutate(async (ctx) =>
+      ctx.signal({ eventId: f.eventId, ideaId: f.ideas.scarfForPriya.id, kind: 'comment_added', idea: factsFor(f, 'scarfForPriya'), actorId: f.people.priya.id }),
+    )
+    expect(sent.length).toBe(6)
+    expect(sent.map((m) => m.topic)).not.toContain(`user:${auth.priya}`)
+    // Her own note on her own idea is visible to her, so she is signaled (another tab).
+    sent.length = 0
+    await mutate(async (ctx) =>
+      ctx.signal({ eventId: f.eventId, ideaId: f.ideas.bootsForPriya.id, kind: 'comment_added', idea: factsFor(f, 'bootsForPriya'), actorId: f.people.priya.id }),
+    )
+    expect(sent.map((m) => m.topic)).toContain(`user:${auth.priya}`)
+    // Someone else commenting on her own idea is hidden from her.
+    sent.length = 0
+    await mutate(async (ctx) =>
+      ctx.signal({ eventId: f.eventId, ideaId: f.ideas.bootsForPriya.id, kind: 'comment_added', idea: factsFor(f, 'bootsForPriya'), actorId: f.people.alex.id }),
+    )
+    expect(sent.map((m) => m.topic)).not.toContain(`user:${auth.priya}`)
   })
 
   it('delivers over the real Broadcast REST API to a subscribed user on their private channel', async () => {
@@ -334,5 +372,134 @@ describe('flushOutbox', () => {
     setMailerForTest(null)
     expect(await flushOutbox(10, new Date())).toMatchObject({ sent: 1 })
     expect((await outboxRow('r:2')).sent_at).not.toBeNull()
+  })
+
+  it('drops when the recipient is no longer active, and when a change_of_mind goes to the recipient', async () => {
+    const f = await christmasFixture()
+    await mutate(async (ctx) => {
+      await ctx.queueEmail({ personId: f.people.alex.id, kind: 'comment', dedupeKey: 'v:1', payload: { ideaId: f.ideas.scarfForPriya.id } })
+      await ctx.queueEmail({ personId: f.people.priya.id, kind: 'change_of_mind', dedupeKey: 'v:2', payload: { ideaId: f.ideas.bootsForPriya.id } })
+    })
+    await sql`update event_members set gets_gifts = false where event_id = ${f.eventId} and person_id = ${f.people.priya.id}`
+    expect(await flushOutbox(50, new Date())).toMatchObject({ sent: 0, dropped: 2 })
+    expect(await readTestMail()).toHaveLength(0)
+  })
+})
+
+describe('outbox leases and sending', () => {
+  const queueOne = async (key: string) => {
+    const f = await christmasFixture()
+    await mutate((ctx) => ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: key, payload: {} }))
+    return f
+  }
+  const lease = (key: string, ageMs: number, now: Date, attempts = 0) =>
+    sql`update email_outbox set claimed_at = ${new Date(now.getTime() - ageMs)}, attempts = ${attempts} where dedupe_key = ${key}`
+
+  it('skips a row whose lease is still live', async () => {
+    await queueOne('l:live')
+    const now = new Date()
+    await lease('l:live', 60_000, now)
+    expect(await flushOutbox(10, now)).toMatchObject({ sent: 0 })
+    expect(await readTestMail()).toHaveLength(0)
+  })
+
+  it('retries a row whose lease expired', async () => {
+    await queueOne('l:old')
+    const now = new Date()
+    await lease('l:old', 3 * 60_000, now)
+    expect(await flushOutbox(10, now)).toMatchObject({ sent: 1 })
+    expect((await outboxRow('l:old')).sent_at).not.toBeNull()
+  })
+
+  it('recovers a row whose worker died after claiming it', async () => {
+    await queueOne('l:dead')
+    const claimedAt = new Date()
+    await lease('l:dead', 0, claimedAt, 1) // claimed, attempt counted, then the process died
+    expect(await flushOutbox(10, new Date(claimedAt.getTime() + 60_000))).toMatchObject({ sent: 0 })
+    expect(await flushOutbox(10, new Date(claimedAt.getTime() + 3 * 60_000))).toMatchObject({ sent: 1 })
+    const row = await outboxRow('l:dead')
+    expect(row.attempts).toBe(2)
+    expect(row.claimed_at).toBeNull()
+  })
+
+  it('a stale worker cannot mark sent or clear another worker\'s lease', async () => {
+    await queueOne('l:fence')
+    const other = new Date('2030-01-01T00:00:00Z')
+    setMailerForTest(async () => {
+      await sql`update email_outbox set claimed_at = ${other} where dedupe_key = 'l:fence'`
+      return { id: 'x' }
+    })
+    await flushOutbox(10, new Date())
+    const row = await outboxRow('l:fence')
+    expect(row.sent_at).toBeNull()
+    expect(row.claimed_at).toEqual(other)
+  })
+
+  it('passes the dedupe key as the idempotency key', async () => {
+    await queueOne('l:idem')
+    let key: string | undefined
+    setMailerForTest(async (m) => {
+      key = m.idempotencyKey
+      return { id: 'x' }
+    })
+    await flushOutbox(10, new Date())
+    expect(key).toBe('l:idem')
+  })
+
+  it('keeps the lease when a send times out, so the retry waits for it to expire', async () => {
+    await queueOne('l:timeout')
+    setMailerForTest(() => new Promise(() => {}))
+    const now = new Date()
+    expect(await flushOutbox(10, now, { sendTimeoutMs: 30 })).toMatchObject({ sent: 0, failed: 1 })
+    const row = await outboxRow('l:timeout')
+    expect(row.attempts).toBe(1)
+    expect(row.claimed_at).not.toBeNull()
+    setMailerForTest(null)
+    expect(await flushOutbox(10, now)).toMatchObject({ sent: 0 })
+    expect(await flushOutbox(10, new Date(now.getTime() + 3 * 60_000))).toMatchObject({ sent: 1 })
+  })
+
+  it('starts no send after the deadline and gives the rows back without counting an attempt', async () => {
+    await queueOne('l:deadline')
+    expect(await flushOutbox(10, new Date(), { deadline: Date.now() - 1 })).toMatchObject({ sent: 0 })
+    const row = await outboxRow('l:deadline')
+    expect(row.attempts).toBe(0)
+    expect(row.claimed_at).toBeNull()
+    expect(await flushOutbox(10, new Date())).toMatchObject({ sent: 1 })
+  })
+
+  it('counts an attempt only for rows whose send started', async () => {
+    const f = await queueOne('l:a')
+    await mutate((ctx) => ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: 'l:b', payload: {} }))
+    setMailerForTest(async () => {
+      await new Promise((r) => setTimeout(r, 80))
+      return { id: 'x' }
+    })
+    // The deadline passes during the first send, so the second never starts.
+    expect(await flushOutbox(10, new Date(), { deadline: Date.now() + 40 })).toMatchObject({ sent: 1 })
+    const rows = await sql`select dedupe_key, attempts, claimed_at from email_outbox where dedupe_key in ('l:a','l:b') order by dedupe_key`
+    expect(rows.map((r) => [r.attempts, r.claimed_at])).toEqual([[1, null], [0, null]])
+  })
+
+  it('logs when a row reaches the attempt cap', async () => {
+    await queueOne('l:cap')
+    setMailerForTest(async () => {
+      throw new Error('down')
+    })
+    for (let i = 0; i < MAX_ATTEMPTS; i++) await flushOutbox(10, new Date())
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('giving up'), expect.anything())
+  })
+})
+
+describe('test mail directory', () => {
+  it('refuses to touch the working directory when MAIL_FILE_DIR is empty', async () => {
+    const saved = env.MAIL_FILE_DIR
+    env.MAIL_FILE_DIR = ''
+    try {
+      await expect(clearTestMail()).rejects.toThrow('MAIL_FILE_DIR')
+      await expect(readTestMail()).rejects.toThrow('MAIL_FILE_DIR')
+    } finally {
+      env.MAIL_FILE_DIR = saved
+    }
   })
 })

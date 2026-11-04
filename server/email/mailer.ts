@@ -12,6 +12,8 @@ export type OutgoingMail = {
   html: string
   text: string
   headers?: Record<string, string>
+  // Lets the provider collapse a retry of a send whose outcome we never learned.
+  idempotencyKey?: string
 }
 export type SentMail = OutgoingMail & { id: string; sentAt: string }
 
@@ -23,13 +25,17 @@ export function setMailerForTest(fn: Sender | null): void {
   override = fn
 }
 
-const mailDir = () => path.resolve(env.MAIL_FILE_DIR)
+function mailDir(): string {
+  // path.resolve('') is the working directory, which clearTestMail must never delete.
+  if (!env.MAIL_FILE_DIR) throw new Error('MAIL_FILE_DIR is required when MAIL_DRIVER=file')
+  return path.resolve(env.MAIL_FILE_DIR)
+}
 
 async function sendToFile(m: OutgoingMail): Promise<{ id: string }> {
-  if (!env.MAIL_FILE_DIR) throw new Error('MAIL_FILE_DIR is required when MAIL_DRIVER=file')
   await mkdir(mailDir(), { recursive: true })
   const id = randomUUID()
-  const sent: SentMail = { ...m, id, sentAt: new Date().toISOString() }
+  const { idempotencyKey: _key, ...message } = m
+  const sent: SentMail = { ...message, id, sentAt: new Date().toISOString() }
   // One JSON file per message; the sequence prefix keeps them in send order.
   const name = `${process.hrtime.bigint().toString().padStart(24, '0')}-${id}.json`
   await appendFile(path.join(mailDir(), name), JSON.stringify(sent, null, 2))
@@ -38,15 +44,18 @@ async function sendToFile(m: OutgoingMail): Promise<{ id: string }> {
 
 async function sendWithResend(m: OutgoingMail): Promise<{ id: string }> {
   if (!env.RESEND_API_KEY) throw new Error('RESEND_API_KEY is required when MAIL_DRIVER=resend')
-  const { data, error } = await new Resend(env.RESEND_API_KEY).emails.send({
-    from: m.from,
-    to: m.to,
-    replyTo: m.replyTo,
-    subject: m.subject,
-    html: m.html,
-    text: m.text,
-    headers: m.headers,
-  })
+  const { data, error } = await new Resend(env.RESEND_API_KEY).emails.send(
+    {
+      from: m.from,
+      to: m.to,
+      replyTo: m.replyTo,
+      subject: m.subject,
+      html: m.html,
+      text: m.text,
+      headers: m.headers,
+    },
+    m.idempotencyKey ? { idempotencyKey: m.idempotencyKey } : undefined,
+  )
   if (error || !data) throw new Error(`Resend send failed: ${error?.message ?? 'no response'}`)
   return { id: data.id }
 }
@@ -60,8 +69,9 @@ export const mailer = {
 
 export async function readTestMail(): Promise<SentMail[]> {
   let names: string[]
+  const dir = mailDir()
   try {
-    names = (await readdir(mailDir())).filter((n) => n.endsWith('.json')).sort()
+    names = (await readdir(dir)).filter((n) => n.endsWith('.json')).sort()
   } catch {
     return []
   }
