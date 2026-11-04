@@ -338,7 +338,7 @@ describe('flushOutbox', () => {
     const f = await christmasFixture()
     const queue = (personId: string, key: string) =>
       mutate((ctx) =>
-        ctx.queueEmail({ personId, kind: 'comment', dedupeKey: key, payload: { ideaId: f.ideas.bootsForPriya.id } }),
+        ctx.queueEmail({ personId, kind: 'comment', dedupeKey: key, payload: { ideaId: f.ideas.bootsForPriya.id, commentId: f.ideas.bootsForPriya.commentIds[1] } }),
       )
     await queue(f.people.alex.id, 'c:alex')
     await queue(f.people.priya.id, 'c:priya') // the recipient, who must never see these comments
@@ -413,7 +413,7 @@ describe('flushOutbox', () => {
   it('drops when the recipient is no longer active, and when a change_of_mind goes to the recipient', async () => {
     const f = await christmasFixture()
     await mutate(async (ctx) => {
-      await ctx.queueEmail({ personId: f.people.alex.id, kind: 'comment', dedupeKey: 'v:1', payload: { ideaId: f.ideas.scarfForPriya.id } })
+      await ctx.queueEmail({ personId: f.people.alex.id, kind: 'comment', dedupeKey: 'v:1', payload: { ideaId: f.ideas.scarfForPriya.id, commentId: f.ideas.scarfForPriya.commentIds[0] } })
       await ctx.queueEmail({ personId: f.people.priya.id, kind: 'change_of_mind', dedupeKey: 'v:2', payload: { ideaId: f.ideas.bootsForPriya.id } })
     })
     await sql`update event_members set gets_gifts = false where event_id = ${f.eventId} and person_id = ${f.people.priya.id}`

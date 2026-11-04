@@ -1,7 +1,9 @@
 import type postgres from 'postgres'
 import { sql, type Db } from '../db.js'
+import { isUuid } from '../http.js'
+import { Idea } from '../models/idea.js'
 import { Member } from '../models/member.js'
-import { ideaAccess } from '../policy/visibility.js'
+import { canSeeComment, ideaAccess } from '../policy/visibility.js'
 import { mailer } from './mailer.js'
 import { render, type EmailKind } from './templates/index.js'
 
@@ -31,9 +33,9 @@ function stillVisible(...args: Parameters<StillVisible>): Promise<boolean> {
 }
 
 // Comment content is read at send time, so these payloads hold only ids:
-// { ideaId }. The idea must exist and be in group view for a current participant.
+// { ideaId } (comments add commentId). The idea must exist and be in group view for a current participant.
 const ideaStillInGroupView: StillVisible = async (_kind, payload, personId, db) => {
-  if (typeof payload.ideaId !== 'string') return false
+  if (typeof payload.ideaId !== 'string' || !isUuid(payload.ideaId)) return false
   const [idea] = await db`
     select i.recipient_id, i.suggested_by, o.event_id
     from ideas i
@@ -50,7 +52,18 @@ const ideaStillInGroupView: StillVisible = async (_kind, payload, personId, db) 
   )
   return ideaAccess(personId, facts) === 'group'
 }
-registerStillVisible('comment', ideaStillInGroupView)
+
+// A comment's mail also needs the comment itself: still there, on that idea, and readable by this person.
+registerStillVisible('comment', async (kind, payload, personId, db, now) => {
+  if (typeof payload.commentId !== 'string' || !isUuid(payload.commentId)) return false
+  if (!(await ideaStillInGroupView(kind, payload, personId, db, now))) return false
+  const [comment] = await db`
+    select author_id, idea_id from comments where id = ${payload.commentId} and deleted_at is null`
+  if (!comment || comment.idea_id !== payload.ideaId) return false
+  const idea = await Idea.find(comment.idea_id, db)
+  const facts = idea && (await Member.ideaFacts(idea.eventId, idea, db))
+  return !!facts && canSeeComment(personId, facts, comment.author_id)
+})
 registerStillVisible('change_of_mind', ideaStillInGroupView)
 
 // Deleted-gift mail outlives its idea, so only the event and the giver's standing are checked.

@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { HttpError, notFound } from './http.js'
 import { accountRoutes } from './routes/account.js'
 import { authRoutes } from './routes/auth.js'
+import { commentRoutes } from './routes/comments.js'
 import { eventRoutes } from './routes/events.js'
 import { ideaRoutes } from './routes/ideas.js'
 import { peopleRoutes } from './routes/people.js'
@@ -14,6 +15,7 @@ app.route('/account', accountRoutes)
 app.route('/events', eventRoutes)
 app.route('/', peopleRoutes)
 app.route('/', ideaRoutes)
+app.route('/', commentRoutes)
 
 app.notFound((c) => notFound(c))
 app.onError((err, c) => {

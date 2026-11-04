@@ -390,7 +390,7 @@ describe('delete', () => {
     const key = randomUUID()
     const row = async (kind: string, personId: string, payload: object) =>
       (await sql`insert into email_outbox (person_id, kind, dedupe_key, payload) values (${personId}, ${kind}, ${`${kind}:${key}:${personId}`}, ${sql.json(payload as any)}) returning id`)[0].id as string
-    const c = await row('comment', f.people.sam.id, { ideaId: id })
+    const c = await row('comment', f.people.sam.id, { ideaId: id, commentId: f.ideas.scarfForPriya.commentIds[0] })
     const m = await row('change_of_mind', f.people.alex.id, { ideaId: id, activityId: randomUUID(), restored: false })
     await remove(t.alex, id)
     const result = await flushOutbox(50, new Date(), { ids: [c, m] })
