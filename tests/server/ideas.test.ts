@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it } from 'vitest'
 import { app } from '../../server/app.js'
+import { backgroundSettled } from '../../server/background.js'
 import { sql, withTx } from '../../server/db.js'
 import { Idea } from '../../server/models/idea.js'
 import { Person } from '../../server/models/person.js'
@@ -27,6 +28,7 @@ async function call(token: string | null, method: string, path: string, body?: u
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  await backgroundSettled()
   let json: any
   try {
     json = JSON.parse(text)

@@ -1,4 +1,5 @@
 import { Hono, type Context } from 'hono'
+import { afterResponse, atLeast } from '../background.js'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
 import type { Db } from '../db.js'
@@ -123,6 +124,10 @@ ideaRoutes.post('/ideas/:id/move', async (c) => {
   return c.json({ ok: true })
 })
 
+// A recipient acting on their own idea always takes at least this long, so differences in the work
+// behind it (who gets mail, whether there were photos) can't show in the response time.
+const OWN_ACTION_FLOOR_MS = 200
+
 const DECISIONS: Decision[] = ['considering', 'yes', 'no']
 
 ideaRoutes.put('/ideas/:id/decision', async (c) => {
@@ -143,9 +148,9 @@ ideaRoutes.put('/ideas/:id/decision', async (c) => {
   await mutate(async (ctx) => {
     const current = await Idea.resolve(viewer, id, ctx.tx)
     if (!current || !canDecide(viewer.id, current.facts)) throw hidden()
-    const valid = await current.idea.validGivers(giverIds, ctx.tx)
+    const valid = await current.idea.validGivers(giverIds, current.facts, ctx.tx)
     if (valid.length !== giverIds.length) throw bad('Givers must be people in this event, other than the recipient.')
-    await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx)
+    if (!(await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx))) throw hidden()
     await ctx.log({
       eventId: current.idea.eventId, ideaId: id, actorId: viewer.id, kind: 'decided', details: { decision, giverIds },
     })
@@ -159,9 +164,10 @@ function changeOfMind(restored: boolean) {
   return async (c: Context) => {
     const viewer = await requireViewer(c)
     const id = c.req.param('id') ?? ''
-    if (!(await Idea.resolve(viewer, id))) return notFound(c)
+    const first = await Idea.resolve(viewer, id)
+    if (!first) return notFound(c)
     const at = now()
-    await mutate(async (ctx) => {
+    const run = () => mutate(async (ctx) => {
       const found = await Idea.resolve(viewer, id, ctx.tx)
       if (!found) throw hidden()
       if (!canWithdraw(viewer.id, found.facts)) throw new HttpError(403, { error: "Only the person this gift is for can do that." })
@@ -181,6 +187,8 @@ function changeOfMind(restored: boolean) {
       }
       ctx.signal({ kind: 'withdrawn', eventId, ideaId: id, actorId: viewer.id, idea: found.facts })
     }, { now: at })
+    // Only the recipient's own ideas get the floor; anyone else already knows how many people it reaches.
+    await (first.access === 'own' ? atLeast(OWN_ACTION_FLOOR_MS, run) : run())
     return c.json({ ok: true })
   }
 }
@@ -190,9 +198,10 @@ ideaRoutes.post('/ideas/:id/restore', changeOfMind(true))
 ideaRoutes.delete('/ideas/:id', async (c) => {
   const viewer = await requireViewer(c)
   const id = c.req.param('id')
-  if (!(await Idea.resolve(viewer, id))) return notFound(c)
+  const first = await Idea.resolve(viewer, id)
+  if (!first) return notFound(c)
   const at = now()
-  const photos = await mutate(async (ctx) => {
+  const run = () => mutate(async (ctx) => {
     const found = await Idea.resolve(viewer, id, ctx.tx)
     if (!found) throw hidden()
     const event = await Event.getLive(found.idea.eventId, ctx.tx)
@@ -202,7 +211,7 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
     // Everything the log, mail and signals need goes out of reach with the row, so take it first.
     const { idea, facts } = found
     const recipient = await Person.get(idea.recipientId, ctx.tx)
-    const givers = await idea.validGivers(await idea.giverIds(ctx.tx), ctx.tx)
+    const givers = await idea.validGivers(await idea.giverIds(ctx.tx), facts, ctx.tx)
     const paths = await idea.photoPaths(ctx.tx)
     if (!(await idea.remove(ctx.tx))) throw hidden()
     // The log row can't point at the idea it describes, so it carries what a digest needs to filter it.
@@ -222,7 +231,9 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
     ctx.signal({ kind: 'deleted', eventId: idea.eventId, ideaId: id, actorId: viewer.id, idea: facts })
     return paths
   }, { now: at })
-  // After commit, so a rolled-back delete never loses a photo. A failure here is only logged.
-  await removeObjects('comment-images', photos)
+  const photos = await (first.access === 'own' ? atLeast(OWN_ACTION_FLOOR_MS, run) : run())
+  // After commit, so a rolled-back delete never loses a photo, and off the response, so photo
+  // count can't show in its timing. A failure is only logged.
+  afterResponse(removeObjects('comment-images', photos))
   return c.json({ ok: true })
 })

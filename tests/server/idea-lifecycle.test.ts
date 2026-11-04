@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
+import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
+import { setMailerForTest } from '../../server/email/mailer.js'
+import { Idea } from '../../server/models/idea.js'
 import { flushOutbox } from '../../server/email/outbox.js'
 import { removeObjects } from '../../server/storage.js'
 import { setSignalerForTest, type SignalMessage } from '../../server/realtime/signal.js'
@@ -10,6 +13,7 @@ import { bearer, tokenFor } from './helpers/auth.js'
 import { birthdayFixture, christmasFixture, type Fixture, type FixturePerson } from './helpers/fixtures.js'
 
 afterEach(() => {
+  setMailerForTest(null)
   setSignalerForTest()
   vi.restoreAllMocks()
 })
@@ -23,6 +27,7 @@ async function call(token: string | null, method: string, path: string, body?: u
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  await backgroundSettled()
   let json: any
   try {
     json = JSON.parse(text)
@@ -374,6 +379,7 @@ describe('delete', () => {
     expect(await call(t.sam, 'POST', `/ideas/${id}/move`, { beforeId: f.ideas.bootsForPriya.id })).toEqual(
       await call(t.sam, 'POST', `/ideas/${randomUUID()}/move`, { beforeId: f.ideas.bootsForPriya.id }),
     )
+    expect(await withdraw(t.priya, id)).toEqual(await withdraw(t.priya, randomUUID()))
     expect(await remove(t.sam, id)).toEqual(await remove(t.sam, randomUUID()))
   })
 
@@ -396,6 +402,11 @@ describe('delete', () => {
     await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.dana.id}`
     const second = await flushOutbox(50, new Date(), { ids: [g, ok] })
     expect(second).toMatchObject({ dropped: 1, sent: 1 })
+
+    // Nor once the event itself is deleted.
+    const again = await row('deleted_gift', f.people.walt.id, { title: 'y', recipientName: 'Priya', eventId: f.eventId })
+    await sql`update events set deleted_at = now() where id = ${f.eventId}`
+    expect(await flushOutbox(50, new Date(), { ids: [again] })).toMatchObject({ dropped: 1, sent: 0 })
   })
 
   it('also works in a one-recipient event and gives non-members the standard 404', async () => {
@@ -423,5 +434,67 @@ describe('removeObjects', () => {
     from.mockImplementation(() => ({ remove: async () => { throw new Error('network') } }) as never)
     await expect(removeObjects('comment-images', ['a/b.png'])).resolves.toBeUndefined()
     expect(error).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('response timing and races', () => {
+  it('answers the recipient before slow mail or photo removal settles, and no sooner than the floor', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.bootsForPriya.id
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    setMailerForTest(async () => {
+      await gate
+      return { id: 'late' }
+    })
+    const path = `lifecycle/${randomUUID()}.png`
+    await service.storage.from('comment-images').upload(path, new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' }))
+    await sql`insert into comment_images (comment_id, storage_path, content_type) values (${f.ideas.bootsForPriya.commentIds[0]}, ${path}, 'image/png')`
+
+    // Straight to the app: the call helper waits for background work, which is what's held up here.
+    const raw = (method: string, path: string) => app.request(`/api${path}`, { method, headers: bearer(t.priya) })
+    for (const act of [
+      () => raw('POST', `/ideas/${id}/withdraw`),
+      () => raw('POST', `/ideas/${id}/restore`),
+      () => raw('DELETE', `/ideas/${id}`),
+    ]) {
+      const started = Date.now()
+      const out = await Promise.race([act(), new Promise<string>((r) => setTimeout(() => r('hung'), 4000))])
+      expect(out).not.toBe('hung')
+      expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+      expect(Date.now() - started).toBeLessThan(1000)
+    }
+    release()
+    await backgroundSettled()
+    expect((await service.storage.from('comment-images').exists(path)).data).toBe(false)
+  })
+
+  it('takes the same time whether or not mail goes out', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const plain = (await addIdea(f, t.priya, f.people.priya.id, 'No one watching')).json.id
+    const started = Date.now()
+    expect((await withdraw(t.priya, plain)).status).toBe(200)
+    expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+  })
+
+  it('a decision that loses a race with a delete is the standard 404, not a 500', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.scarfForPriya.id
+    const idea = (await Idea.find(id))!
+    await remove(t.alex, id)
+    expect(await sql.begin((tx) => idea.decide('yes', [], f.people.sam.id, new Date(), tx))).toBe(false)
+  })
+
+  it('does not tell a logged-in recipient about a decision on their own idea', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const sent = capture()
+    expect((await decide(t.sam, f.ideas.bootsForPriya.id, { decision: 'no' })).status).toBe(200)
+    const topics = sent.map((m) => m.topic)
+    expect(topics).toContain(await topicOf(f.people.alex.id))
+    expect(topics).not.toContain(await topicOf(f.people.priya.id))
   })
 })

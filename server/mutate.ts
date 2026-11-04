@@ -1,4 +1,5 @@
 import type postgres from 'postgres'
+import { afterResponse } from './background.js'
 import { withTx } from './db.js'
 import { flushOutbox, queueOutbox, type QueuedEmail } from './email/outbox.js'
 import type { EmailKind } from './email/templates/index.js'
@@ -6,7 +7,8 @@ import { Member } from './models/member.js'
 import { sendSignals, type SignalMessage } from './realtime/signal.js'
 import { signalsRecipient, type ChangeKind, type IdeaFacts } from './policy/visibility.js'
 
-const POST_COMMIT_CAP_MS = 2000
+// No send starts after this, so a slow provider can't hold the background work open. Unsent rows wait for the cron.
+const POST_COMMIT_DEADLINE_MS = 5000
 
 type SignalBase = { eventId: string; ideaId?: string; actorId: string }
 // Every kind that can be hidden from someone needs the idea's facts. For a deleted
@@ -90,13 +92,8 @@ export async function mutate<T>(fn: (ctx: MutationCtx) => Promise<T>, opts: { no
     }),
   )
 
-  // Only reached after commit. Whatever is unsent when the cap hits stays for the cron.
-  const deadline = Date.now() + POST_COMMIT_CAP_MS
-  let timer: NodeJS.Timeout | undefined
-  const cap = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, POST_COMMIT_CAP_MS)
-  })
-  await Promise.race([afterCommit(emailIds, signals, now, deadline), cap])
-  clearTimeout(timer)
+  // Only reached after commit. Nothing here is awaited: how long mail or signals take must never
+  // show in a response, since it would reveal how many people were notified.
+  afterResponse(afterCommit(emailIds, signals, now, Date.now() + POST_COMMIT_DEADLINE_MS))
   return result
 }

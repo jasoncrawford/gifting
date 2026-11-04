@@ -6,10 +6,18 @@ import { sql } from '../../server/db.js'
 import { env } from '../../server/env.js'
 import { clearTestMail, readTestMail, setMailerForTest } from '../../server/email/mailer.js'
 import { flushOutbox, MAX_ATTEMPTS } from '../../server/email/outbox.js'
-import { mutate } from '../../server/mutate.js'
+import { backgroundSettled } from '../../server/background.js'
+import { mutate as mutateNow } from '../../server/mutate.js'
 import { setSignalerForTest, type SignalMessage } from '../../server/realtime/signal.js'
 import type { IdeaFacts } from '../../server/policy/visibility.js'
 import { christmasFixture, type FixturePerson } from './helpers/fixtures.js'
+
+// Post-commit mail and signals run in the background; tests wait for them.
+const mutate: typeof mutateNow = async (fn, opts) => {
+  const result = await mutateNow(fn, opts)
+  await backgroundSettled()
+  return result
+}
 
 type Christmas = Awaited<ReturnType<typeof christmasFixture>>
 
@@ -115,16 +123,43 @@ describe('mutate', () => {
     expect(errors).toHaveBeenCalled()
   })
 
-  it('returns within the cap when a send hangs, leaving the email for the cron', async () => {
+  it('returns before a hanging send settles, leaving the email for the cron', async () => {
     const f = await christmasFixture()
     const key = `t:${randomUUID()}`
-    setMailerForTest(() => new Promise(() => {}))
+    let release!: () => void
+    setMailerForTest(() => new Promise((_, reject) => { release = () => reject(new Error('released')) }))
     const started = Date.now()
-    await mutate((ctx) =>
+    await mutateNow((ctx) =>
       ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: key, payload: {}, sendNow: true }),
     )
-    expect(Date.now() - started).toBeLessThan(3500)
+    expect(Date.now() - started).toBeLessThan(1000)
     expect((await outboxRow(key)).sent_at).toBeNull()
+    await vi.waitFor(() => expect(release).toBeTypeOf('function'))
+    release()
+    await backgroundSettled()
+    expect((await outboxRow(key)).sent_at).toBeNull()
+  })
+
+  it('does not start a send once the background deadline has passed', async () => {
+    const f = await christmasFixture()
+    const keys = [`t:${randomUUID()}`, `t:${randomUUID()}`]
+    // The first send takes "six seconds", so the second must not start.
+    setMailerForTest(async () => {
+      vi.setSystemTime(Date.now() + 6000)
+      return { id: 'slow' }
+    })
+    vi.useFakeTimers({ toFake: ['Date'] })
+    try {
+      await mutateNow(async (ctx) => {
+        for (const k of keys) await ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: k, payload: {}, sendNow: true })
+      })
+      await backgroundSettled()
+    } finally {
+      vi.useRealTimers()
+    }
+    const rows = await Promise.all(keys.map(outboxRow))
+    expect(rows.filter((r) => r.sent_at !== null)).toHaveLength(1)
+    expect(rows.filter((r) => r.sent_at === null && r.attempts === 0)).toHaveLength(1)
   })
 
   it('ignores a duplicate dedupeKey', async () => {

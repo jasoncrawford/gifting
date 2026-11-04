@@ -53,10 +53,11 @@ const ideaStillInGroupView: StillVisible = async (_kind, payload, personId, db) 
 registerStillVisible('comment', ideaStillInGroupView)
 registerStillVisible('change_of_mind', ideaStillInGroupView)
 
-// Deleted-gift mail outlives its idea, so only the giver's standing is checked.
+// Deleted-gift mail outlives its idea, so only the event and the giver's standing are checked.
 registerStillVisible('deleted_gift', async (_kind, payload, personId, db) => {
   if (typeof payload.eventId !== 'string') return false
-  const member = await Member.get(payload.eventId, personId, db)
+  const [event] = await db`select 1 from events where id = ${payload.eventId} and deleted_at is null`
+  const member = event ? await Member.get(payload.eventId, personId, db) : null
   return !!member?.isParticipant
 })
 

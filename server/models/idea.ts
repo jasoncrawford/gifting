@@ -230,26 +230,28 @@ export class Idea {
     return rows.map((r) => r.person_id)
   }
 
-  // Which of `personIds` are current participants of the idea's event, other than its recipient.
-  async validGivers(personIds: string[], tx: Db): Promise<string[]> {
+  // Which of `personIds` are current participants who may see the idea (so never its recipient).
+  async validGivers(personIds: string[], facts: IdeaFacts, tx: Db): Promise<string[]> {
     if (personIds.length === 0) return []
     const rows = await tx<{ person_id: string }[]>`
       select person_id from event_members
-      where event_id = ${this.eventId} and person_id in ${tx(personIds)}
-        and participates and removed_at is null and person_id <> ${this.recipientId}`
-    return rows.map((r) => r.person_id)
+      where event_id = ${this.eventId} and person_id in ${tx(personIds)} and participates and removed_at is null`
+    return rows.map((r) => r.person_id).filter((id) => ideaAccess(id, facts) === 'group')
   }
 
   // Last write wins. The row update takes the idea's lock first, so concurrent decisions queue up.
   // Givers are replaced; anything but yes leaves none.
-  async decide(decision: Decision, giverIds: string[], by: string, at: Date, tx: Db): Promise<void> {
-    await tx`
+  // Returns false if the idea was deleted in the meantime.
+  async decide(decision: Decision, giverIds: string[], by: string, at: Date, tx: Db): Promise<boolean> {
+    const rows = await tx`
       update ideas set decision = ${decision}, decided_by = ${by}, decided_at = ${at}, updated_at = ${at}
-      where id = ${this.id}`
+      where id = ${this.id} returning id`
+    if (rows.length === 0) return false
     await tx`delete from idea_givers where idea_id = ${this.id}`
     for (const personId of giverIds) {
       await tx`insert into idea_givers (idea_id, person_id, created_at) values (${this.id}, ${personId}, ${at})`
     }
+    return true
   }
 
   // Returns false when it was already in that state, so callers can treat it as a no-op.
@@ -281,8 +283,7 @@ export class Idea {
   async noticeAudience(excludeIds: string[], tx: Db): Promise<Person[]> {
     const subscribers = await Subscription.audienceFor(this, excludeIds, tx)
     const facts = await Member.ideaFacts(this.eventId, this, tx)
-    if (!facts.recipientActive) return []
-    const givers = await this.validGivers(await this.giverIds(tx), tx)
+    const givers = await this.validGivers(await this.giverIds(tx), facts, tx)
     const have = new Set([...excludeIds, ...subscribers.map((p) => p.id)])
     const extra = (await Person.getMany(givers.filter((id) => !have.has(id)), tx))
     return [...subscribers, ...extra]

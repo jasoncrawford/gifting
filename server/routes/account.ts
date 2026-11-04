@@ -8,6 +8,7 @@ import { mutate, type MutationCtx } from '../mutate.js'
 import { LoginToken } from '../models/login-token.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
+import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
 import '../email/templates/sign-in.js'
 
@@ -248,8 +249,7 @@ accountRoutes.delete('/', (c) =>
       if (error) throw new Error(`Deleting the auth user failed: ${error.message}`)
     }
     if (person.photoPath?.startsWith(`${person.id}/`)) {
-      const removed = await service.storage.from('avatars').remove([person.photoPath])
-      if (removed.error) console.error(`Could not remove avatar for person ${person.id}: ${removed.error.message}`)
+      await removeObjects('avatars', [person.photoPath])
     }
   }),
 )
