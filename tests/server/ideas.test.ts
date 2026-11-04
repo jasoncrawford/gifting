@@ -63,7 +63,7 @@ describe('the viewer-shaped event view', () => {
     for (const make of [christmasFixture, birthdayFixture, mothersDayFixture] as (() => Promise<Any>)[]) {
       const f = await make()
       const t = await tokens(f)
-      const members = await sql`select person_id, gets_gifts, participates from event_members where event_id = ${f.eventId}`
+      const members = await sql`select person_id, gets_gifts, participates from event_members where event_id = ${f.eventId} order by created_at, id`
       const all = Object.values(f.ideas)
       for (const m of members.filter((m) => m.participates)) {
         const key = Object.keys(f.people).find((k) => f.people[k].id === m.person_id)!
