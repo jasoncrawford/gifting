@@ -1,13 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { app } from '../../server/app.js'
 import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { clearTestMail, setMailerForTest } from '../../server/email/mailer.js'
 import { RateLimit } from '../../server/models/rate-limit.js'
 import { bearer, tokenFor } from './helpers/auth.js'
-
-vi.setConfig({ testTimeout: 30_000 })
 
 const NOW = new Date('2026-11-04T12:00:00Z')
 const uniq = () => randomUUID().slice(0, 8)
@@ -106,7 +104,8 @@ describe('creating an event', () => {
   it('needs a date for a birthday, repeating yearly, and refuses a past one', async () => {
     const alex = await actor('Alex')
     expect((await call(alex, 'POST', '/events', { kind: 'birthday', title: "Theo's birthday" })).status).toBe(400)
-    expect((await call(alex, 'POST', '/events', { kind: 'birthday', title: 'x', date: '2026-11-03' })).status).toBe(400)
+    expect((await call(alex, 'POST', '/events', { kind: 'one_time', title: 'x', date: '2026-11-03' })).status).toBe(400)
+    expect((await call(alex, 'POST', '/events', { kind: 'birthday', title: 'x', date: '2026-11-03', recurrence: { type: 'none' } })).status).toBe(400)
     expect((await call(alex, 'POST', '/events', { kind: 'birthday', title: 'x', date: '2027-02-30' })).status).toBe(400)
     const ok = await call(alex, 'POST', '/events', { kind: 'birthday', title: "Theo's birthday", date: '2027-03-14' })
     expect(ok.status).toBe(201)
@@ -167,6 +166,51 @@ describe('creating an event', () => {
   })
 })
 
+describe('a yearly event whose date has passed this year', () => {
+  it('starts at the next one', async () => {
+    const alex = await actor('Alex')
+    const res = await call(alex, 'POST', '/events', { kind: 'birthday', title: 'March', date: '2026-03-14' })
+    expect(res.status).toBe(201)
+    expect((await sql`select date from occurrences where event_id = ${res.json.id}`)[0].date).toBe('2027-03-14')
+    const today = await call(alex, 'POST', '/events', { kind: 'anniversary', title: 'Today', date: '2026-11-04' })
+    expect((await sql`select date from occurrences where event_id = ${today.json.id}`)[0].date).toBe('2026-11-04')
+    const feb = await call(alex, 'POST', '/events', { kind: 'birthday', title: 'Leap', date: '2024-02-29' })
+    expect((await sql`select date from occurrences where event_id = ${feb.json.id}`)[0].date).toBe('2027-02-28')
+  })
+
+  it('rejects a repeat rule that does not fall on the date, and ignores one for a one-time event', async () => {
+    const alex = await actor('Alex')
+    const mismatch = await call(alex, 'POST', '/events', {
+      kind: 'birthday', title: 'x', date: '2027-03-14', recurrence: { type: 'fixed', month: 4, day: 14 },
+    })
+    expect(mismatch.status).toBe(400)
+    const match = await call(alex, 'POST', '/events', {
+      kind: 'other_annual', title: 'Mum', date: '2027-05-09', recurrence: { type: 'nth_weekday', month: 5, weekday: 0, n: 2 },
+    })
+    expect(match.status).toBe(201)
+    const one = await call(alex, 'POST', '/events', {
+      kind: 'one_time', title: 'Party', date: '2027-03-14', recurrence: { type: 'fixed', month: 4, day: 14 },
+    })
+    expect(one.status).toBe(201)
+    expect((await sql`select recurrence from events where id = ${one.json.id}`)[0].recurrence).toEqual({ type: 'none' })
+  })
+
+  it('counts today as the date in New York, not UTC', async () => {
+    const alex = await actor('Alex')
+    // 02:00 UTC on the 5th is 21:00 on the 4th in New York.
+    setClockForTest(() => new Date('2026-11-05T02:00:00Z'))
+    const res = await call(alex, 'POST', '/events', { kind: 'one_time', title: 'Tonight', date: '2026-11-04' })
+    expect(res.status).toBe(201)
+    expect((await call(alex, 'GET', '/events')).json.events.map((e: any) => e.title)).toEqual(['Tonight'])
+    expect((await call(alex, 'GET', '/events?scope=past')).json.events).toEqual([])
+    expect((await call(alex, 'POST', '/events', { kind: 'one_time', title: 'Yesterday', date: '2026-11-03' })).status).toBe(400)
+    // Just after midnight in New York it is the 5th.
+    setClockForTest(() => new Date('2026-11-05T05:30:00Z'))
+    expect((await call(alex, 'GET', '/events')).json.events).toEqual([])
+    expect((await call(alex, 'GET', '/events?scope=past')).json.events.map((e: any) => e.title)).toEqual(['Tonight'])
+  })
+})
+
 describe('inviting', () => {
   it('stops at 50 people a day with a 429, and adds nobody', async () => {
     const alex = await actor('Alex')
@@ -193,19 +237,68 @@ describe('inviting', () => {
     expect(count).toBe(2)
   })
 
-  it('refuses a viewer whose email is not confirmed, but lets them add people who only get gifts', async () => {
+  it('refuses a viewer whose email is not confirmed any request that submits an address, but not name-only people', async () => {
     const alex = await actor('Alex')
     await sql`update auth.users set email_confirmed_at = null where lower(email) = lower(${alex.email})`
     const title = `Unconfirmed ${uniq()}`
-    const res = await call(alex, 'POST', '/events', {
-      kind: 'one_time', title, date: '2027-03-14', people: [{ name: 'A', email: addr(), participates: true }],
-    })
-    expect(res.status).toBe(403)
+    const body = (people: unknown[]) => ({ kind: 'one_time', title, date: '2027-03-14', people })
+    for (const person of [
+      { name: 'A', email: addr(), participates: true },
+      { name: 'A', email: addr(), getsGifts: true },
+    ]) {
+      expect((await call(alex, 'POST', '/events', body([person]))).status).toBe(403)
+    }
     expect(await sql`select 1 from events where title = ${title}`).toHaveLength(0)
-    const solo = await call(alex, 'POST', '/events', {
-      kind: 'one_time', title, date: '2027-03-14', people: [{ name: 'Zoe', getsGifts: true }],
-    })
+    const solo = await call(alex, 'POST', '/events', body([{ name: 'Zoe', getsGifts: true }]))
     expect(solo.status).toBe(201)
+    const id = solo.json.id
+    expect((await call(alex, 'POST', `/events/${id}/members`, { name: 'B', email: addr(), getsGifts: true })).status).toBe(403)
+    expect((await call(alex, 'POST', `/events/${id}/members`, { name: 'C', getsGifts: true })).status).toBe(201)
+    const [zoe] = await sql`select person_id from event_members m join people p on p.id = m.person_id where m.event_id = ${id} and p.name = 'Zoe'`
+    expect((await call(alex, 'PATCH', `/events/${id}/members/${zoe.person_id}`, { email: addr() })).status).toBe(403)
+  })
+
+  it('spends the daily limit on every address submitted, once per person, and never on name-only people', async () => {
+    const alex = await actor('Alex')
+    const count = async () => (await sql`select count from rate_limits where key = ${`invite:${alex.id}`}`)[0]?.count ?? 0
+    const ben = await actor('Ben')
+    // Ben is both submitted by address and invited: one count.
+    const made = await call(alex, 'POST', '/events', {
+      kind: 'christmas',
+      people: [{ name: 'Ben', email: ben.email, participates: true }, { name: 'Zoe', getsGifts: true }],
+    })
+    expect(await count()).toBe(1)
+    const id = made.json.id
+    const zoe = (await sql`select person_id from event_members m join people p on p.id = m.person_id where m.event_id = ${id} and p.name = 'Zoe'`)[0].person_id
+    // An address for a gifts-only person counts, and so does inviting them in the same request, once.
+    await call(alex, 'PATCH', `/events/${id}/members/${zoe}`, { email: addr(), participates: true })
+    expect(await count()).toBe(2)
+    // Off and on again: the invitation was already queued and no address is submitted.
+    await call(alex, 'PATCH', `/events/${id}/members/${zoe}`, { participates: false })
+    await call(alex, 'PATCH', `/events/${id}/members/${zoe}`, { participates: true })
+    expect(await count()).toBe(2)
+    // Gifts-only with an address counts too.
+    await call(alex, 'POST', `/events/${id}/members`, { name: 'G', email: addr(), getsGifts: true })
+    expect(await count()).toBe(3)
+    await call(alex, 'POST', `/events/${id}/members`, { name: 'H', getsGifts: true })
+    expect(await count()).toBe(3)
+
+    // At the limit, an address is refused whether or not the person would be invited.
+    for (let i = 0; i < 47; i++) await RateLimit.hit(`invite:${alex.id}`, 50, 86400, NOW)
+    expect((await call(alex, 'POST', `/events/${id}/members`, { name: 'I', email: addr(), getsGifts: true })).status).toBe(429)
+    expect((await call(alex, 'PATCH', `/events/${id}/members/${zoe}`, { digestOn: false })).status).toBe(403)
+    expect((await call(alex, 'POST', `/events/${id}/members`, { name: 'J', getsGifts: true })).status).toBe(201)
+    const bare = (await call(alex, 'POST', `/events/${id}/members`, { name: 'K', getsGifts: true })).json.member.person.id
+    expect((await call(alex, 'PATCH', `/events/${id}/members/${bare}`, { email: addr() })).status).toBe(429)
+    expect((await sql`select email from people where id = ${bare}`)[0].email).toBeNull()
+  })
+
+  it('does not let one request carry 100 addresses past the limit', async () => {
+    const alex = await actor('Alex')
+    const people = Array.from({ length: 60 }, (_, i) => ({ name: `P${i}`, email: addr(), getsGifts: true }))
+    const title = `Many ${uniq()}`
+    expect((await call(alex, 'POST', '/events', { kind: 'one_time', title, date: '2027-03-14', people })).status).toBe(429)
+    expect(await sql`select 1 from events where title = ${title}`).toHaveLength(0)
   })
 })
 
@@ -295,6 +388,9 @@ describe('hidden events', () => {
       ['GET', ''], ['PATCH', '', { title: 'x' }], ['DELETE', ''],
       ['POST', '/members', { name: 'X', getsGifts: true }],
       ['PATCH', `/members/${alex.id}`, { getsGifts: true }], ['DELETE', `/members/${alex.id}`],
+      // A malformed body is answered after the membership check, so it can't tell a non-member apart.
+      ['PATCH', '', { title: '' }], ['PATCH', '', { date: 'nope' }], ['POST', '/members', { name: '' }],
+      ['POST', '/members', { personId: 'junk' }], ['PATCH', `/members/${alex.id}`, { email: 'nope' }],
     ]
     const bodies = new Set<string>()
     for (const who of [stranger, zoe, ben]) {
@@ -307,6 +403,16 @@ describe('hidden events', () => {
       }
     }
     expect(bodies.size).toBe(1)
+    const unknownRoute = await call(stranger, 'GET', '/no/such/route')
+    expect(unknownRoute.status).toBe(404)
+    expect([...bodies][0]).toBe(unknownRoute.text)
+    for (const raw of ['not json', '[]']) {
+      const res = await app.request(`/api/events/${eventId}/members`, {
+        method: 'POST', headers: { 'content-type': 'application/json', ...bearer(stranger.token) }, body: raw,
+      })
+      expect(res.status).toBe(404)
+      expect(await res.text()).toBe(unknownRoute.text)
+    }
     expect((await call(alex, 'GET', `/events/not-a-uuid`)).status).toBe(404)
   })
 
@@ -345,11 +451,31 @@ describe('editing an event', () => {
 
   it('rejects bad input and a date that clashes with another occurrence', async () => {
     const { alex, eventId } = await christmas()
-    await sql`insert into occurrences (event_id, date) values (${eventId}, '2025-12-25')`
+    await sql`insert into occurrences (event_id, date) values (${eventId}, '2027-12-25')`
     expect((await call(alex, 'PATCH', `/events/${eventId}`, { title: '  ' })).status).toBe(400)
     expect((await call(alex, 'PATCH', `/events/${eventId}`, { date: 'tomorrow' })).status).toBe(400)
     expect((await call(alex, 'PATCH', `/events/${eventId}`, { recurrence: { type: 'fixed', month: 2, day: 31 } })).status).toBe(400)
-    expect((await call(alex, 'PATCH', `/events/${eventId}`, { date: '2025-12-25' })).status).toBe(409)
+    expect((await call(alex, 'PATCH', `/events/${eventId}`, { date: '2027-12-25' })).status).toBe(409)
+  })
+
+  it('does not let a date edit rewrite the past', async () => {
+    const { alex, eventId } = await christmas()
+    expect((await call(alex, 'PATCH', `/events/${eventId}`, { date: '2026-11-03' })).status).toBe(400)
+    expect((await call(alex, 'PATCH', `/events/${eventId}`, { date: '2026-11-04' })).status).toBe(200)
+    // Once the event has passed (rollover not run yet) its date is fixed.
+    setClockForTest(() => new Date('2026-12-01T12:00:00Z'))
+    await sql`update occurrences set date = '2026-11-20' where event_id = ${eventId}`
+    expect((await call(alex, 'PATCH', `/events/${eventId}`, { date: '2026-12-25' })).status).toBe(400)
+    expect((await sql`select date from occurrences where event_id = ${eventId}`)[0].date).toBe('2026-11-20')
+    expect((await call(alex, 'PATCH', `/events/${eventId}`, { title: 'Still editable' })).status).toBe(200)
+  })
+
+  it('does not log or signal an edit that changes nothing', async () => {
+    const { alex, eventId } = await christmas()
+    const logs = async () => (await sql`select 1 from activity_log where event_id = ${eventId}`).length
+    const before = await logs()
+    expect((await call(alex, 'PATCH', `/events/${eventId}`, {})).status).toBe(200)
+    expect(await logs()).toBe(before)
   })
 
   it('lets only the creator delete', async () => {
@@ -525,11 +651,38 @@ describe('changing a person on an event', () => {
     expect(detail.json.members.map((m: any) => m.person.name)).not.toContain('Ben')
   })
 
-  it('keeps the creator taking part', async () => {
-    const { alex, eventId } = await christmas()
-    expect((await call(alex, 'PATCH', `/events/${eventId}/members/${alex.id}`, { participates: false })).status).toBe(400)
-    expect((await call(alex, 'PATCH', `/events/${eventId}/members/${alex.id}`, { getsGifts: true, participates: false })).status).toBe(400)
-    expect((await call(alex, 'DELETE', `/events/${eventId}/members/${alex.id}`)).status).toBe(400)
+  it('hands the event to the earliest-added participant when the creator leaves', async () => {
+    const { alex, ben, eventId } = await christmas()
+    const carla = await actor('Carla')
+    await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Carla', email: carla.email, participates: true })
+    const creator = async () => (await sql`select creator_id from events where id = ${eventId}`)[0].creator_id
+
+    const left = await call(alex, 'PATCH', `/events/${eventId}/members/${alex.id}`, { participates: false })
+    expect(left.status).toBe(200)
+    expect(left.json).toEqual({ left: true })
+    expect(await creator()).toBe(ben.id)
+    expect((await memberRow(eventId, alex.id)).removed_at).not.toBeNull()
+    expect((await call(alex, 'GET', `/events/${eventId}`)).status).toBe(404)
+    expect((await call(ben, 'GET', `/events/${eventId}`)).json.viewerIsCreator).toBe(true)
+    expect((await call(ben, 'DELETE', `/events/${eventId}/members/${carla.id}`)).status).toBe(200)
+  })
+
+  it('hands over when the creator stops taking part but still gets gifts, and keeps them as a recipient', async () => {
+    const { alex, ben, eventId } = await christmas()
+    const res = await call(alex, 'PATCH', `/events/${eventId}/members/${alex.id}`, { getsGifts: true, participates: false })
+    expect(res.status).toBe(200)
+    expect(await memberRow(eventId, alex.id)).toMatchObject({ gets_gifts: true, participates: false, removed_at: null })
+    expect((await sql`select creator_id from events where id = ${eventId}`)[0].creator_id).toBe(ben.id)
+  })
+
+  it('tells a creator with nobody to hand over to to delete the event instead', async () => {
+    const alex = await actor('Alex')
+    const made = await call(alex, 'POST', '/events', { kind: 'christmas', people: [{ name: 'Zoe', getsGifts: true }] })
+    const res = await call(alex, 'PATCH', `/events/${made.json.id}/members/${alex.id}`, { participates: false })
+    expect(res.status).toBe(400)
+    expect(res.json.error).toMatch(/delete/i)
+    expect(await memberRow(made.json.id, alex.id)).toMatchObject({ participates: true, removed_at: null })
+    expect((await call(alex, 'DELETE', `/events/${made.json.id}/members/${alex.id}`)).status).toBe(400)
   })
 
   it('lets only the creator remove a person; they lose access and their comments stay', async () => {
@@ -545,7 +698,7 @@ describe('changing a person on an event', () => {
     expect((await call(ben, 'GET', `/events/${eventId}`)).status).toBe(404)
     expect(await sql`select 1 from comments where author_id = ${ben.id}`).toHaveLength(1)
 
-    // Removing the recipient takes their ideas out of view: nobody is active for them.
+    // The recipient's ideas stay in the table; who can see them is the idea routes' business.
     expect((await call(alex, 'DELETE', `/events/${eventId}/members/${zoeId}`)).status).toBe(200)
     expect((await call(alex, 'DELETE', `/events/${eventId}/members/${zoeId}`)).status).toBe(404)
     expect(await sql`select 1 from ideas where id = ${idea.id}`).toHaveLength(1)
@@ -560,6 +713,35 @@ describe('changing a person on an event', () => {
     expect((await call(ben, 'GET', `/events/${eventId}`)).json.viewerDigestOn).toBe(false)
     expect((await call(alex, 'GET', `/events/${eventId}`)).json.viewerDigestOn).toBe(true)
     expect((await call(ben, 'PATCH', `/events/${eventId}/members/${ben.id}`, { digestOn: 'no' })).status).toBe(400)
+  })
+
+  it('does not log a digest-only or empty change', async () => {
+    const { ben, eventId } = await christmas()
+    const logs = async () => (await sql`select 1 from activity_log where event_id = ${eventId}`).length
+    const before = await logs()
+    expect((await call(ben, 'PATCH', `/events/${eventId}/members/${ben.id}`, { digestOn: false })).status).toBe(200)
+    const none = await call(ben, 'PATCH', `/events/${eventId}/members/${ben.id}`, {})
+    expect(none.status).toBe(200)
+    expect(none.json.member.person.name).toBe('Ben')
+    expect(await logs()).toBe(before)
+  })
+
+  it('lists removed people and lets a participant bring one back by id', async () => {
+    const { alex, ben, eventId, zoeId } = await christmas()
+    await call(alex, 'DELETE', `/events/${eventId}/members/${zoeId}`)
+    const detail = await call(ben, 'GET', `/events/${eventId}`)
+    expect(detail.json.removedMembers).toEqual([{ person: { id: zoeId, name: 'Zoe', photoUrl: null } }])
+    expect(detail.json.members.map((m: any) => m.person.id)).not.toContain(zoeId)
+    // Zoe has no email and is no longer a contact, but the event's own list can offer her back.
+    const back = await call(ben, 'POST', `/events/${eventId}/members`, { personId: zoeId, getsGifts: true, participates: false })
+    expect(back.status).toBe(201)
+    expect(await memberRow(eventId, zoeId)).toMatchObject({ removed_at: null, gets_gifts: true })
+    expect((await call(ben, 'GET', `/events/${eventId}`)).json.removedMembers).toEqual([])
+    // Someone removed from another event can't be named here.
+    const other = await call(alex, 'POST', '/events', { kind: 'valentines', people: [{ name: 'Y', getsGifts: true }] })
+    const yId = (await sql`select person_id from event_members m join people p on p.id = m.person_id where m.event_id = ${other.json.id} and p.name = 'Y'`)[0].person_id
+    await call(alex, 'DELETE', `/events/${other.json.id}/members/${yId}`)
+    expect((await call(ben, 'POST', `/events/${eventId}/members`, { personId: yId, getsGifts: true })).status).toBe(404)
   })
 
   it('lets any participant correct the name of someone who has never signed in, and nobody rename one who has', async () => {

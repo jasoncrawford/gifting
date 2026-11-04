@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addDays, nextDate, parseRecurrence, type Recurrence } from '../../server/calendar/dates.js'
+import { addDays, nextDate, occursOn, parseRecurrence, today, type Recurrence } from '../../server/calendar/dates.js'
 import { OCCASIONS, suggestOccasions } from '../../server/calendar/occasions.js'
 
 const rule = (kind: string): Recurrence => OCCASIONS.find((o) => o.kind === kind)!.recurrence
@@ -31,6 +31,26 @@ describe('nextDate', () => {
 
   it('refuses a one-time event', () => {
     expect(() => nextDate({ type: 'none' }, '2026-01-01')).toThrow()
+  })
+})
+
+describe('today', () => {
+  it('is the date in New York', () => {
+    expect(today(new Date('2026-11-05T02:00:00Z'))).toBe('2026-11-04')
+    expect(today(new Date('2026-11-05T05:00:00Z'))).toBe('2026-11-05')
+    // Daylight saving: UTC-4 in July.
+    expect(today(new Date('2026-07-05T03:59:00Z'))).toBe('2026-07-04')
+    expect(today(new Date('2026-07-05T04:00:00Z'))).toBe('2026-07-05')
+  })
+})
+
+describe('occursOn', () => {
+  it('says whether a rule gives a date', () => {
+    expect(occursOn({ type: 'fixed', month: 3, day: 14 }, '2027-03-14')).toBe(true)
+    expect(occursOn({ type: 'fixed', month: 3, day: 14 }, '2027-03-15')).toBe(false)
+    expect(occursOn({ type: 'fixed', month: 2, day: 29 }, '2027-02-28')).toBe(true)
+    expect(occursOn({ type: 'nth_weekday', month: 5, weekday: 0, n: 2 }, '2027-05-09')).toBe(true)
+    expect(occursOn({ type: 'none' }, '2027-05-09')).toBe(false)
   })
 })
 

@@ -56,6 +56,10 @@ export class Event {
     await tx`update events set ${tx(set as Record<string, never>)} where id = ${this.id}`
   }
 
+  async setCreator(personId: string, at: Date, tx: Db = sql): Promise<void> {
+    await tx`update events set creator_id = ${personId}, updated_at = ${at} where id = ${this.id}`
+  }
+
   async softDelete(at: Date, tx: Db = sql): Promise<void> {
     await tx`update events set deleted_at = ${at}, updated_at = ${at} where id = ${this.id}`
   }

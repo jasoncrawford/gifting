@@ -44,8 +44,8 @@ export class Member {
     tx: Db = sql,
   ): Promise<Member | null> {
     const [row] = await tx<Row[]>`
-      insert into event_members (event_id, person_id, gets_gifts, participates)
-      values (${eventId}, ${personId}, ${toggles.getsGifts}, ${toggles.participates})
+      insert into event_members (event_id, person_id, gets_gifts, participates, created_at)
+      values (${eventId}, ${personId}, ${toggles.getsGifts}, ${toggles.participates}, clock_timestamp())
       on conflict (event_id, person_id) do update set
         gets_gifts = excluded.gets_gifts, participates = excluded.participates,
         removed_at = null, updated_at = ${at}
@@ -73,6 +73,16 @@ export class Member {
   async remove(at: Date, tx: Db = sql): Promise<void> {
     await tx`update event_members set removed_at = ${at}, updated_at = ${at}
              where event_id = ${this.eventId} and person_id = ${this.personId}`
+  }
+
+  // The earliest-added current participant other than `exceptPersonId`: who takes over
+  // an event when its creator goes.
+  static async heir(eventId: string, exceptPersonId: string, tx: Db = sql): Promise<string | null> {
+    const [row] = await tx`
+      select person_id from event_members
+      where event_id = ${eventId} and person_id <> ${exceptPersonId} and participates and removed_at is null
+      order by created_at, id limit 1`
+    return row ? (row.person_id as string) : null
   }
 
   // People currently on the list, in the order they were added.

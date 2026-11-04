@@ -7,6 +7,15 @@ export type Recurrence =
   // weekday: 0 is Sunday. n: 1 to 4, or 5 for the last one of the month.
   | { type: 'nth_weekday'; month: number; weekday: number; n: number }
 
+const ZONE = 'America/New_York'
+const eastern = new Intl.DateTimeFormat('en-CA', { timeZone: ZONE, year: 'numeric', month: '2-digit', day: '2-digit' })
+
+// The one definition of "today": the calendar date in New York. Events and the daily
+// digest both follow it, so an evening event doesn't turn into yesterday at 7pm.
+export function today(now: Date): string {
+  return eastern.format(now)
+}
+
 const DATE = /^(\d{4})-(\d{2})-(\d{2})$/
 
 export function parseDate(date: string): { y: number; m: number; d: number } | null {
@@ -54,6 +63,12 @@ function inYear(rule: Exclude<Recurrence, { type: 'none' }>, y: number): string 
   // A 5th weekday that the month doesn't have means the last one.
   if (day > daysInMonth(y, rule.month)) day -= 7
   return format(y, rule.month, day)
+}
+
+// True when the rule gives exactly this date.
+export function occursOn(rule: Recurrence, date: string): boolean {
+  const p = parseDate(date)
+  return rule.type !== 'none' && p !== null && inYear(rule, p.y) === date
 }
 
 // The first date the rule gives that is strictly after `after`.

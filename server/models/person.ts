@@ -1,5 +1,7 @@
 import type { TransactionSql } from 'postgres'
 import { sql, type Db } from '../db.js'
+import { service } from '../supabase.js'
+import { Member } from './member.js'
 
 type Row = {
   id: string
@@ -64,6 +66,14 @@ export class Person {
   static async createGiftsOnly(name: string, tx: Db = sql): Promise<Person> {
     const [row] = await tx<Row[]>`insert into people (name) values (${name}) returning *`
     return Person.fromRow(row)
+  }
+
+  // A stored photo is an object in the avatars bucket; a Google one is already a URL.
+  get photoUrl(): string | null {
+    if (!this.photoPath) return null
+    return /^https?:\/\//.test(this.photoPath)
+      ? this.photoPath
+      : service.storage.from('avatars').getPublicUrl(this.photoPath).data.publicUrl
   }
 
   // Signing in is what creates the login, so until then anyone on an event can correct the name.
@@ -163,12 +173,9 @@ export class Person {
     ).map((r) => r.event_id as string)
     const handedOver: string[] = []
     for (const { id } of await tx`select id from events where creator_id = ${this.id}`) {
-      const [heir] = await tx`
-        select person_id from event_members
-        where event_id = ${id} and person_id <> ${this.id} and participates and removed_at is null
-        order by created_at, id limit 1`
+      const heir = await Member.heir(id, this.id, tx)
       if (!heir) continue
-      await tx`update events set creator_id = ${heir.person_id}, updated_at = ${at} where id = ${id}`
+      await tx`update events set creator_id = ${heir}, updated_at = ${at} where id = ${id}`
       handedOver.push(id)
     }
     await tx`update event_members set removed_at = ${at}, updated_at = ${at}

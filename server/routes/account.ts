@@ -9,7 +9,6 @@ import { LoginToken } from '../models/login-token.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { service } from '../supabase.js'
-import { photoUrl } from './people.js'
 import '../email/templates/sign-in.js'
 
 export const accountRoutes = new Hono()
@@ -35,7 +34,7 @@ accountRoutes.get('/', async (c) => {
   return c.json({
     name: person.name,
     email: person.email,
-    photoUrl: photoUrl(person.photoPath),
+    photoUrl: person.photoUrl,
     emailPreferences: { allEmailOff: person.allEmailOff },
     hasPassword: person.passwordHash !== null,
     googleConnected: !!auth?.identities?.some((i) => i.provider === 'google'),

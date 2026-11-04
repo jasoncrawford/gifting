@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { requireViewer } from '../auth/session.js'
-import { isDate, parseDate, parseRecurrence, type Recurrence } from '../calendar/dates.js'
+import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../calendar/dates.js'
 import { OCCASIONS, occasionFor, upcomingDate } from '../calendar/occasions.js'
 import { now } from '../clock.js'
 import { HttpError, NOT_FOUND_BODY, parseEmail, readJson } from '../http.js'
@@ -11,7 +11,7 @@ import { Occurrence } from '../models/occurrence.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { service } from '../supabase.js'
-import { personRef, today } from './people.js'
+import { personRef } from './people.js'
 
 export const eventRoutes = new Hono()
 
@@ -30,6 +30,8 @@ type Toggles = { getsGifts: boolean; participates: boolean }
 
 // The viewer must be a current participant of a live event. Everyone else, including a
 // recipient who doesn't participate and someone who was removed, gets the standard 404.
+// Routes call this before they look at the request body, so a bad body can't tell a
+// non-member from a member.
 async function gate(viewerId: string, eventId: string, tx?: MutationCtx['tx']) {
   if (!UUID.test(eventId)) throw hidden()
   const event = await Event.getLive(eventId, tx)
@@ -69,18 +71,32 @@ function parseEntry(raw: unknown): Entry {
   }
   const name = typeof body.name === 'string' ? body.name.trim() : ''
   if (!name || name.length > 100) throw bad('Enter a name.')
-  const email = typeof body.email === 'string' && body.email.trim() === '' ? null : body.email == null ? null : parseEmail(body.email)
-  return { name, email, toggles: { getsGifts: getsGifts ?? false, participates: participates ?? false } }
+  const blank = body.email === undefined || body.email === null || (typeof body.email === 'string' && body.email.trim() === '')
+  return { name, email: blank ? null : parseEmail(body.email), toggles: { getsGifts: getsGifts ?? false, participates: participates ?? false } }
+}
+
+// Whether handling the entry could send an invitation or look an address up.
+function mayCharge(entry: Entry): boolean {
+  if ('personId' in entry) return entry.toggles?.participates ?? true
+  return entry.email !== null || entry.toggles.participates
 }
 
 // Turns an entry into a person. A name with an address that already belongs to someone
 // gives that person, with their own name: the response never says whether they have an account.
-async function resolve(entry: Entry, viewer: Person, tx: MutationCtx['tx']): Promise<{ person: Person } & Toggles> {
+// A contact by id is accepted only for people the viewer shares an event with, or, when adding to
+// an event, people removed from that same event.
+async function resolve(
+  entry: Entry,
+  viewer: Person,
+  tx: MutationCtx['tx'],
+  eventId?: string,
+): Promise<{ person: Person; submittedAddress: boolean } & Toggles> {
   let person: Person
   let toggles: Toggles
+  let submittedAddress = false
   if ('personId' in entry) {
-    // Only people the viewer already shares an event with, or the viewer. Anyone else is "not found".
-    const known = entry.personId === viewer.id || (await Person.isContactOf(viewer.id, entry.personId, tx))
+    let known = entry.personId === viewer.id || (await Person.isContactOf(viewer.id, entry.personId, tx))
+    if (!known && eventId) known = (await Member.get(eventId, entry.personId, tx))?.removedAt != null
     const found = known ? await Person.get(entry.personId, tx) : null
     if (!found) throw hidden()
     person = found
@@ -89,35 +105,51 @@ async function resolve(entry: Entry, viewer: Person, tx: MutationCtx['tx']): Pro
     toggles = entry.toggles
     if (!toggles.getsGifts && !toggles.participates) throw bad('Turn on gets gifts or participates.')
     if (!entry.email && toggles.participates) throw bad('Someone who takes part needs an email address.')
+    submittedAddress = entry.email !== null
     person = entry.email ? await Person.ensure({ name: entry.name, email: entry.email }, tx) : await Person.createGiftsOnly(entry.name, tx)
   }
   if (!toggles.getsGifts && !toggles.participates) throw bad('Turn on gets gifts or participates.')
   if (toggles.participates && !person.email) throw bad('Someone who takes part needs an email address.')
-  return { person, ...toggles }
+  return { person, submittedAddress, ...toggles }
 }
 
-// Invitations are limited, and only a viewer with a confirmed email may send them.
-function inviter(viewer: Person, eventId: string, ctx: MutationCtx) {
-  let confirmed: boolean | undefined
-  return async (person: Person) => {
-    if (person.id === viewer.id) return
-    if (confirmed === undefined) {
-      const user = viewer.authUserId ? (await service.auth.admin.getUserById(viewer.authUserId)).data.user : null
-      confirmed = !!user?.email_confirmed_at
-    }
+async function emailConfirmed(viewer: Person): Promise<boolean> {
+  if (!viewer.authUserId) return false
+  const { data, error } = await service.auth.admin.getUserById(viewer.authUserId)
+  if (error) throw new Error(`Looking up the signed-in user failed: ${error.message}`)
+  return !!data.user?.email_confirmed_at
+}
+
+// Submitting an email address looks someone up, and an invitation mails them, so both need a
+// viewer with a confirmed email and spend the daily limit: one count for each person, however
+// many ways they were named. Adding someone by name alone costs nothing. `confirmed` is looked up
+// before the transaction, so a failure there is an error, not a refusal. The count is taken inside
+// the transaction, so a refused request leaves nothing behind.
+function limiter(viewer: Person, ctx: MutationCtx, confirmed: boolean) {
+  const counted = new Set<string>()
+  const charge = async (person: Person) => {
+    if (person.id === viewer.id || counted.has(person.id)) return
     if (!confirmed) throw forbidden('Confirm your email address before inviting people.')
-    // Inside the transaction, so a refused request leaves nothing behind, including the count.
     if (!(await RateLimit.hit(`invite:${viewer.id}`, INVITES_PER_DAY, 86400, ctx.now, ctx.tx))) {
       throw new HttpError(429, { error: 'You can invite up to 50 people a day. Try again tomorrow.' })
     }
+    counted.add(person.id)
+  }
+  const invite = async (eventId: string, person: Person) => {
+    if (person.id === viewer.id) return
+    const dedupeKey = `invitation:${eventId}:${person.id}`
+    // Already invited to this event: no new mail, so no new count.
+    if ((await ctx.tx`select 1 from email_outbox where dedupe_key = ${dedupeKey}`).length > 0) return
+    await charge(person)
     await ctx.queueEmail({
       personId: person.id,
       kind: 'invitation',
-      dedupeKey: `invitation:${eventId}:${person.id}`,
+      dedupeKey,
       payload: { eventId, personId: person.id, inviterId: viewer.id },
       sendNow: true,
     })
   }
+  return { charge, invite }
 }
 
 function memberView(event: Event, member: Member, person: Person) {
@@ -142,15 +174,23 @@ function parseNewEvent(body: Record<string, unknown>, at: Date) {
 
   if (!DATED_KINDS.includes(kind)) throw bad('Pick an occasion.')
   if (!isDate(body.date)) throw bad('Pick a date.')
-  if (body.date < day) throw bad("Pick a date that hasn't passed.")
-  const p = parseDate(body.date)!
-  let recurrence: Recurrence = kind === 'one_time' ? { type: 'none' } : { type: 'fixed', month: p.m, day: p.d }
-  if (kind !== 'one_time' && body.recurrence !== undefined) {
-    const given = parseRecurrence(body.recurrence)
+  const date = body.date
+  const noRepeat = (): never => {
+    throw bad("Pick a date that hasn't passed.")
+  }
+  // A one-time event ignores any repeat rule sent with it.
+  let recurrence: Recurrence = { type: 'none' }
+  if (kind !== 'one_time') {
+    const p = parseDate(date)!
+    const given = body.recurrence === undefined ? { type: 'fixed' as const, month: p.m, day: p.d } : parseRecurrence(body.recurrence)
     if (!given) throw bad('That repeat rule is not valid.')
+    if (given.type !== 'none' && !occursOn(given, date)) throw bad('That repeat rule does not fall on the date you picked.')
     recurrence = given
   }
-  return { kind, title, recurrence, date: body.date }
+  if (date >= day) return { kind, title, recurrence, date }
+  // A repeating event whose date has passed this year starts at its next one.
+  if (recurrence.type === 'none') return noRepeat()
+  return { kind, title, recurrence, date: upcomingDate(recurrence, day) }
 }
 
 eventRoutes.get('/', async (c) => {
@@ -173,10 +213,12 @@ eventRoutes.post('/', async (c) => {
   const raw = body.people ?? []
   if (!Array.isArray(raw) || raw.length > MAX_PEOPLE) throw bad(`Add up to ${MAX_PEOPLE} people.`)
   const entries = raw.map(parseEntry)
+  const confirmed = entries.some(mayCharge) ? await emailConfirmed(viewer) : false
 
   const created = await mutate(async (ctx) => {
     const event = await Event.create({ creatorId: viewer.id, title: spec.title, kind: spec.kind, recurrence: spec.recurrence }, ctx.tx)
     const occurrence = await Occurrence.create(event.id, spec.date, ctx.tx)
+    const limit = limiter(viewer, ctx, confirmed)
 
     // One row for each person, however many times they were listed. The creator always participates.
     const wanted = new Map<string, { person: Person } & Toggles>([
@@ -184,15 +226,15 @@ eventRoutes.post('/', async (c) => {
     ])
     for (const entry of entries) {
       const r = await resolve(entry, viewer, ctx.tx)
+      if (r.submittedAddress) await limit.charge(r.person)
       const have = wanted.get(r.person.id)
       wanted.set(r.person.id, have
         ? { person: have.person, getsGifts: have.getsGifts || r.getsGifts, participates: have.participates || r.participates }
         : r)
     }
-    const invite = inviter(viewer, event.id, ctx)
     for (const { person, getsGifts, participates } of wanted.values()) {
       await Member.join(event.id, person.id, { getsGifts, participates }, ctx.now, ctx.tx)
-      if (participates) await invite(person)
+      if (participates) await limit.invite(event.id, person)
     }
     await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'event_created', details: { kind: spec.kind } })
     ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
@@ -207,8 +249,10 @@ eventRoutes.get('/:id', async (c) => {
   const at = now()
   const occurrences = await Occurrence.forEvent(event.id)
   const current = Occurrence.current(occurrences, today(at))
-  const members = await Member.current(event.id)
-  const people = new Map((await Person.getMany(members.map((m) => m.personId))).map((p) => [p.id, p]))
+  const all = await Member.forEvent(event.id)
+  const members = all.filter((m) => m.removedAt === null)
+  const removed = all.filter((m) => m.removedAt !== null)
+  const people = new Map((await Person.getMany(all.map((m) => m.personId))).map((p) => [p.id, p]))
   return c.json({
     id: event.id,
     title: event.title,
@@ -223,13 +267,18 @@ eventRoutes.get('/:id', async (c) => {
     viewerIsCreator: viewer.id === event.creatorId,
     viewerDigestOn: member.digestOn,
     members: members.map((m) => memberView(event, m, people.get(m.personId)!)),
+    // Offered so a participant can bring someone back by id, as they may have no email to type.
+    removedMembers: removed.map((m) => ({ person: personRef(people.get(m.personId)!) })),
   })
 })
 
 eventRoutes.patch('/:id', async (c) => {
   const viewer = await requireViewer(c)
+  const eventId = c.req.param('id')
+  await gate(viewer.id, eventId)
   const body = await readJson(c)
   const at = now()
+  const day = today(at)
   const title = 'title' in body ? parseTitle(body.title) : undefined
   const date = 'date' in body ? body.date : undefined
   if (date !== undefined && !isDate(date)) throw bad('Pick a date.')
@@ -241,23 +290,32 @@ eventRoutes.patch('/:id', async (c) => {
   }
 
   await mutate(async (ctx) => {
-    const { event } = await gate(viewer.id, c.req.param('id'), ctx.tx)
+    const { event } = await gate(viewer.id, eventId, ctx.tx)
+    const current = Occurrence.current(await Occurrence.forEvent(event.id, ctx.tx), day)
+    const newDate = typeof date === 'string' && date !== current?.date ? date : undefined
+    const changed =
+      (title !== undefined && title !== event.title) ||
+      (recurrence !== undefined && JSON.stringify(recurrence) !== JSON.stringify(event.recurrence)) ||
+      newDate !== undefined
+    if (!changed) return
+
     // Any participant edits an event, but only its creator can stop it repeating.
     const stops = recurrence?.type === 'none' && (event.recurrence as Recurrence).type !== 'none'
     if (stops && event.creatorId !== viewer.id) throw forbidden('Only the person who made this event can stop it repeating.')
+    if (newDate !== undefined) {
+      if (newDate < day) throw bad("Pick a date that hasn't passed.")
+      if (current && current.date < day) throw bad('This occurrence has already passed, so its date is fixed.')
+    }
     await event.update({ title, recurrence }, at, ctx.tx)
-    if (date !== undefined) {
-      const current = Occurrence.current(await Occurrence.forEvent(event.id, ctx.tx), today(at))
-      if (current && current.date !== date) {
-        try {
-          // A savepoint, so the clash doesn't abort the whole transaction before we answer.
-          await ctx.tx.savepoint((sp) => current.setDate(date as string, at, sp))
-        } catch (err) {
-          if (err instanceof Error && 'code' in err && err.code === '23505') {
-            throw new HttpError(409, { error: 'This event already has an occurrence on that date.' })
-          }
-          throw err
+    if (current && newDate !== undefined) {
+      try {
+        // A savepoint, so the clash doesn't abort the whole transaction before we answer.
+        await ctx.tx.savepoint((sp) => current.setDate(newDate, at, sp))
+      } catch (err) {
+        if (err instanceof Error && 'code' in err && err.code === '23505') {
+          throw new HttpError(409, { error: 'This event already has an occurrence on that date.' })
         }
+        throw err
       }
     }
     await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'event_updated' })
@@ -281,14 +339,19 @@ eventRoutes.delete('/:id', async (c) => {
 
 eventRoutes.post('/:id/members', async (c) => {
   const viewer = await requireViewer(c)
+  const eventId = c.req.param('id')
+  await gate(viewer.id, eventId)
   const entry = parseEntry(await readJson(c))
+  const confirmed = mayCharge(entry) ? await emailConfirmed(viewer) : false
   const at = now()
   const view = await mutate(async (ctx) => {
-    const { event } = await gate(viewer.id, c.req.param('id'), ctx.tx)
-    const { person, getsGifts, participates } = await resolve(entry, viewer, ctx.tx)
+    const { event } = await gate(viewer.id, eventId, ctx.tx)
+    const limit = limiter(viewer, ctx, confirmed)
+    const { person, getsGifts, participates, submittedAddress } = await resolve(entry, viewer, ctx.tx, event.id)
+    if (submittedAddress) await limit.charge(person)
     const member = await Member.join(event.id, person.id, { getsGifts, participates }, at, ctx.tx)
     if (!member) throw new HttpError(409, { error: `${person.name} is already on this event.` })
-    if (participates) await inviter(viewer, event.id, ctx)(person)
+    if (participates) await limit.invite(event.id, person)
     await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'member_added', details: { personId: person.id } })
     ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
     return memberView(event, member, person)
@@ -298,6 +361,8 @@ eventRoutes.post('/:id/members', async (c) => {
 
 eventRoutes.patch('/:id/members/:personId', async (c) => {
   const viewer = await requireViewer(c)
+  const eventId = c.req.param('id')
+  await gate(viewer.id, eventId)
   const body = await readJson(c)
   const at = now()
   const targetId = c.req.param('personId')
@@ -307,31 +372,37 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
   const name = 'name' in body ? (typeof body.name === 'string' ? body.name.trim() : '') : undefined
   if (name !== undefined && (!name || name.length > 100)) throw bad('Enter a name.')
   const email = 'email' in body ? parseEmail(body.email) : undefined
+  const confirmed = email !== undefined || participates === true ? await emailConfirmed(viewer) : false
 
   const result = await mutate(async (ctx) => {
-    const { event } = await gate(viewer.id, c.req.param('id'), ctx.tx)
+    const { event } = await gate(viewer.id, eventId, ctx.tx)
+    const limit = limiter(viewer, ctx, confirmed)
     const isViewer = targetId === viewer.id
     const isCreator = event.creatorId === viewer.id
     if (!UUID.test(targetId)) throw hidden()
     let member = await Member.get(event.id, targetId, ctx.tx)
     let person = member && member.removedAt === null ? await Person.get(targetId, ctx.tx) : null
     if (!member || !person) throw hidden()
+    // Digest changes are private to the person and stay out of the activity log and signals.
+    let changed = false
 
     if (digestOn !== undefined) {
       if (!isViewer) throw forbidden('You can only change your own digest.')
-      await member.update({ digestOn }, at, ctx.tx)
+      if (digestOn !== member.digestOn) await member.update({ digestOn }, at, ctx.tx)
     }
 
-    if (name !== undefined) {
+    if (name !== undefined && name !== person.name) {
       if (person.hasSignedIn) throw forbidden('Only they can change their name, in their account settings.')
       await person.update({ name }, at, ctx.tx)
       person = (await Person.get(person.id, ctx.tx))!
+      changed = true
     }
 
     if (email !== undefined) {
       if (person.email !== null) throw bad('This person already has an email address.')
       if (person.hasSignedIn) throw forbidden('This person has already signed in.')
       const holder = await Person.findByEmail(email, ctx.tx)
+      await limit.charge(holder ?? person)
       if (holder) {
         // The address has an account (or a person): the two become one, and the existing name is shown.
         await person.mergeInto(holder, ctx.tx)
@@ -341,6 +412,7 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
         person = (await Person.get(person.id, ctx.tx))!
       }
       member = (await Member.get(event.id, person.id, ctx.tx))!
+      changed = true
     }
 
     const nextGets = getsGifts ?? member.getsGifts
@@ -348,12 +420,19 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     const turnsOff = member.participates && !nextParticipates
     const turnsOn = !member.participates && nextParticipates
     if (turnsOff && !isViewer && !isCreator) throw forbidden("Only the person who made this event can turn off someone else's participation.")
-    if (turnsOff && person.id === event.creatorId) throw bad('The person who made this event has to keep taking part.')
     if (turnsOn && !person.email) throw bad('Someone who takes part needs an email address.')
 
-    // A person leaving (their own participation off, nothing else on) is removed.
-    if (!nextGets && !nextParticipates) {
-      if (!(turnsOff && isViewer)) throw bad('Keep gets gifts or participates on. To take someone off the event, remove them.')
+    const leaving = !nextGets && !nextParticipates
+    // Nobody else's last toggle can go; removing someone is the creator's separate action.
+    if (leaving && !(turnsOff && isViewer)) throw bad('Keep gets gifts or participates on. To take someone off the event, remove them.')
+    // The creator stepping back hands the event to whoever has been taking part longest.
+    if (turnsOff && person.id === event.creatorId) {
+      const heir = await Member.heir(event.id, person.id, ctx.tx)
+      if (!heir) throw bad("You're the only one taking part. Delete the event instead.")
+      await event.setCreator(heir, at, ctx.tx)
+    }
+
+    if (leaving) {
       await member.remove(at, ctx.tx)
       await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'member_left', details: { personId: person.id } })
       ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
@@ -362,12 +441,14 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
 
     if (nextGets !== member.getsGifts || nextParticipates !== member.participates) {
       await member.update({ getsGifts: nextGets, participates: nextParticipates }, at, ctx.tx)
-      if (turnsOn) await inviter(viewer, event.id, ctx)(person)
+      if (turnsOn) await limit.invite(event.id, person)
+      changed = true
     }
-    const fresh = (await Member.get(event.id, person.id, ctx.tx))!
-    await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'member_changed', details: { personId: person.id } })
-    ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
-    return memberView(event, fresh, person)
+    if (changed) {
+      await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'member_changed', details: { personId: person.id } })
+      ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
+    }
+    return memberView((await Event.get(event.id, ctx.tx))!, (await Member.get(event.id, person.id, ctx.tx))!, person)
   }, { now: at })
   return c.json(result ? { member: result } : { left: true })
 })
@@ -381,7 +462,7 @@ eventRoutes.delete('/:id/members/:personId', async (c) => {
     if (event.creatorId !== viewer.id) throw forbidden('Only the person who made this event can remove people.')
     const member = UUID.test(targetId) ? await Member.get(event.id, targetId, ctx.tx) : null
     if (!member || member.removedAt !== null) throw hidden()
-    if (targetId === event.creatorId) throw bad("The person who made this event can't be removed.")
+    if (targetId === event.creatorId) throw bad("You can't remove yourself. Stop taking part to hand the event over.")
     await member.remove(at, ctx.tx)
     await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'member_removed', details: { personId: targetId } })
     ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
