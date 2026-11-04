@@ -1,4 +1,5 @@
-import { sql, withTx, type Db } from '../db.js'
+import type { TransactionSql } from 'postgres'
+import { sql, type Db } from '../db.js'
 
 type Row = {
   id: string
@@ -74,20 +75,25 @@ export class Person {
   }
 
   // Folds this person into `target` and deletes this person. Where both are
-  // members of one event, the rows combine (toggles ORed). Ideas this person
-  // suggested for the target become the target's own ideas, by the data.
-  async mergeInto(target: Person, tx?: Db): Promise<void> {
-    if (!tx) return withTx((t) => this.mergeInto(target, t))
+  // members of one event, the rows combine: toggles are ORed when both are
+  // active or both removed, and a removed row contributes nothing to an active
+  // one. Ideas this person suggested for the target become the target's own
+  // ideas, by the data. Needs a transaction so a merge is atomic.
+  async mergeInto(target: Person, tx: TransactionSql): Promise<void> {
     const from = this.id
     const to = target.id
     if (from === to) return
 
     // Event memberships: combine where both exist, move the rest.
+    // Both active or both removed: OR the toggles. Otherwise the active row's win.
     await tx`
       update event_members t set
-        gets_gifts = t.gets_gifts or s.gets_gifts,
-        participates = t.participates or s.participates,
-        digest_on = t.digest_on or s.digest_on,
+        gets_gifts = case when (t.removed_at is null) = (s.removed_at is null) then t.gets_gifts or s.gets_gifts
+                          when t.removed_at is null then t.gets_gifts else s.gets_gifts end,
+        participates = case when (t.removed_at is null) = (s.removed_at is null) then t.participates or s.participates
+                            when t.removed_at is null then t.participates else s.participates end,
+        digest_on = case when (t.removed_at is null) = (s.removed_at is null) then t.digest_on or s.digest_on
+                         when t.removed_at is null then t.digest_on else s.digest_on end,
         last_digest_at = greatest(t.last_digest_at, s.last_digest_at),
         removed_at = case when t.removed_at is null or s.removed_at is null then null
                           else greatest(t.removed_at, s.removed_at) end,
@@ -121,12 +127,33 @@ export class Person {
     await tx`update email_outbox set person_id = ${to} where person_id = ${from}`
     await tx`update activity_log set actor_id = ${to} where actor_id = ${from}`
 
+    // Ideas that were the merged person's own, or suggested by them for the
+    // target, are now the target's own ideas: give any without a position one,
+    // after the recipient's existing own ideas in that occurrence.
+    await tx`
+      with fresh as (
+        select id, occurrence_id,
+               row_number() over (partition by occurrence_id order by group_position, created_at, id) as rn
+        from ideas
+        where recipient_id = ${to} and suggested_by = ${to} and recipient_position is null)
+      update ideas i set
+        recipient_position = coalesce((select max(x.recipient_position) from ideas x
+                                       where x.occurrence_id = i.occurrence_id and x.recipient_id = ${to}), 0) + fresh.rn
+      from fresh where i.id = fresh.id`
+
     // The target is now the recipient of some ideas they had subscriptions to,
-    // or were givers of. Recipients don't follow or give their own gifts.
+    // were givers of, or were tagged on. Recipients don't follow or give their own gifts.
     await tx`delete from idea_subscriptions where person_id = ${to}
              and idea_id in (select id from ideas where recipient_id = ${to})`
     await tx`delete from idea_givers where person_id = ${to}
              and idea_id in (select id from ideas where recipient_id = ${to})`
+    await tx`delete from comment_tags where person_id = ${to}
+             and comment_id in (select c.id from comments c join ideas i on i.id = c.idea_id
+                                where i.recipient_id = ${to})`
+    // Reply addresses for ideas now hidden from the target must stop working.
+    await tx`update reply_tokens set revoked_at = now()
+             where person_id = ${to} and revoked_at is null
+             and idea_id in (select id from ideas where recipient_id = ${to} and suggested_by <> ${to})`
 
     // Unique auth link: free it before handing it over.
     if (this.authUserId && !target.authUserId) {

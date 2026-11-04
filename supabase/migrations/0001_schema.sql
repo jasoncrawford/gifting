@@ -21,7 +21,8 @@ create table events (
   id uuid primary key default gen_random_uuid(),
   creator_id uuid not null references people (id),
   title text not null,
-  kind text not null,
+  kind text not null check (kind in
+    ('christmas', 'valentines', 'mothers_day', 'fathers_day', 'birthday', 'anniversary', 'other_annual', 'one_time')),
   image text,
   recurrence jsonb not null default '{"type":"none"}'::jsonb,
   deleted_at timestamptz,
@@ -133,7 +134,8 @@ create table login_tokens (
   purpose text not null check (purpose in ('email_link', 'sensitive')),
   expires_at timestamptz not null,
   used_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 create index login_tokens_person_idx on login_tokens (person_id);
 
@@ -146,7 +148,8 @@ create table reply_tokens (
   kind text not null default 'idea' check (kind in ('idea', 'digest')),
   token text not null unique,
   revoked_at timestamptz,
-  created_at timestamptz not null default now()
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
 );
 create index reply_tokens_person_idx on reply_tokens (person_id);
 create index reply_tokens_idea_idx on reply_tokens (idea_id);

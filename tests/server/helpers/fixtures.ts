@@ -106,8 +106,9 @@ async function build<P extends string, I extends string>(spec: Spec<P, I>): Prom
   return { people, eventId: event.id, occurrenceId: occurrence.id, ideas }
 }
 
-// Christmas: everyone is a recipient and a participant, except 4-year-old Zoe,
-// who is a recipient only and has no email.
+// Christmas: me, my wife, my brother and sister-in-law, my parents and my
+// wife's parents are all recipients and participants. 4-year-old Zoe is a
+// recipient only and has no email.
 export function christmasFixture() {
   return build({
     title: 'Christmas',
@@ -121,6 +122,8 @@ export function christmasFixture() {
       dana: { name: 'Dana', getsGifts: true, participates: true },
       ruth: { name: 'Ruth', getsGifts: true, participates: true },
       walt: { name: 'Walt', getsGifts: true, participates: true },
+      mei: { name: 'Mei', getsGifts: true, participates: true },
+      raj: { name: 'Raj', getsGifts: true, participates: true },
       zoe: { name: 'Zoe', getsGifts: true, participates: false, email: false },
     },
     ideas: {
@@ -150,7 +153,7 @@ export function christmasFixture() {
           { by: 'alex', body: 'Checking the sales.' },
           { by: 'sam', body: 'I will get these.' },
         ],
-        subscribers: ['priya', 'alex'],
+        subscribers: ['alex'],
       },
       // Zoe doesn't participate: only the others ever see her ideas.
       dollhouseForZoe: {
@@ -178,6 +181,7 @@ export function birthdayFixture() {
       carla: { name: 'Carla', getsGifts: false, participates: true },
       priya: { name: 'Priya', getsGifts: false, participates: true },
       ruth: { name: 'Ruth', getsGifts: false, participates: true },
+      walt: { name: 'Walt', getsGifts: false, participates: true },
     },
     ideas: {
       legoForTheo: {

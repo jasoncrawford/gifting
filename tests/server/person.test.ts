@@ -64,7 +64,7 @@ describe('Event, Occurrence and Member', () => {
     expect((await Occurrence.get(f.occurrenceId))?.eventId).toBe(f.eventId)
 
     const members = await Member.forEvent(f.eventId)
-    expect(members).toHaveLength(7)
+    expect(members).toHaveLength(9)
     const zoe = await Member.get(f.eventId, f.people.zoe.id)
     expect(zoe?.getsGifts).toBe(true)
     expect(zoe?.participates).toBe(false)
@@ -146,11 +146,35 @@ describe('person.mergeInto', () => {
     expect(rows).toHaveLength(7)
   })
 
-  it('un-removes the combined membership if either side was active', async () => {
-    const f = await mothersDayFixture()
-    await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.sam.id}`
-    await merge(f.people.sam, f.people.walt)
-    expect((await Member.get(f.eventId, f.people.walt.id))?.removedAt).toBeNull()
+  describe('removed members', () => {
+    const setup = async (targetRemoved: boolean, sourceRemoved: boolean) => {
+      const f = await mothersDayFixture()
+      // Walt (target) participates only; Mei (source) gets gifts only.
+      const set = (id: string, gets: boolean, part: boolean, removed: boolean) =>
+        sql`update event_members set gets_gifts = ${gets}, participates = ${part},
+              removed_at = ${removed ? sql`now()` : null}
+            where event_id = ${f.eventId} and person_id = ${id}`
+      await set(f.people.walt.id, false, true, targetRemoved)
+      await set(f.people.mei.id, true, false, sourceRemoved)
+      await merge(f.people.mei, f.people.walt)
+      return (await Member.get(f.eventId, f.people.walt.id))!
+    }
+
+    it('target removed, source active: only the source toggles survive', async () => {
+      const m = await setup(true, false)
+      expect([m.removedAt, m.getsGifts, m.participates]).toEqual([null, true, false])
+    })
+
+    it('target active, source removed: only the target toggles survive', async () => {
+      const m = await setup(false, true)
+      expect([m.removedAt, m.getsGifts, m.participates]).toEqual([null, false, true])
+    })
+
+    it('both removed: stays removed, toggles ORed', async () => {
+      const m = await setup(true, true)
+      expect(m.removedAt).not.toBeNull()
+      expect([m.getsGifts, m.participates]).toEqual([true, true])
+    })
   })
 
   it('turns an idea the merged person suggested for the target into an own idea', async () => {
@@ -162,15 +186,74 @@ describe('person.mergeInto', () => {
     expect(idea.recipient_id).toBe(f.people.mei.id)
   })
 
-  it('drops subscriptions to ideas whose recipient is now the target', async () => {
+  it('gives newly own ideas a recipient position after the existing ones', async () => {
+    const f = await mothersDayFixture()
+    await sql`update ideas set recipient_position = 7 where id = ${f.ideas.bookForRuth.id}`
+    // Alex suggested the spa day for Ruth; merging Alex into Ruth makes it hers.
+    await merge(f.people.alex, f.people.ruth)
+    const [spa] = await sql`select recipient_position p from ideas where id = ${f.ideas.spaForRuth.id}`
+    expect(spa.p).toBe(8)
+    const [book] = await sql`select recipient_position p from ideas where id = ${f.ideas.bookForRuth.id}`
+    expect(book.p).toBe(7)
+  })
+
+  it('drops subscriptions to ideas whose recipient is now the target, keeping others', async () => {
     const f = await christmasFixture()
-    // Sam subscribed to the scarf for Priya. Merging Sam into Priya makes Priya its recipient.
+    // Sam also follows the boots for Priya and Ruth's puzzle. Merging Sam into Priya
+    // makes Priya the recipient of the scarf and boots, but not the puzzle.
+    await sql`insert into idea_subscriptions (idea_id, person_id, state)
+              values (${f.ideas.bootsForPriya.id}, ${f.people.sam.id}, 'on'),
+                     (${f.ideas.puzzleForRuth.id}, ${f.people.sam.id}, 'on')`
     await merge(f.people.sam, f.people.priya)
-    const subs = await sql`select person_id from idea_subscriptions where idea_id = ${f.ideas.scarfForPriya.id}`
-    expect(subs.map((s) => s.person_id)).toEqual([f.people.alex.id])
-    // Subscriptions on other people's ideas are kept.
-    const own = await sql`select person_id from idea_subscriptions where idea_id = ${f.ideas.bootsForPriya.id}`
-    expect(own.map((s) => s.person_id).sort()).toEqual([f.people.alex.id].sort())
+    const subs = (id: string) =>
+      sql`select person_id from idea_subscriptions where idea_id = ${id}`.then((r) => r.map((x) => x.person_id))
+    expect(await subs(f.ideas.scarfForPriya.id)).toEqual([f.people.alex.id])
+    expect(await subs(f.ideas.bootsForPriya.id)).toEqual([f.people.alex.id])
+    expect(await subs(f.ideas.puzzleForRuth.id)).toEqual([f.people.priya.id])
+  })
+
+  it('reverse direction: drops the target\'s own subscription, giving and tags on the merged person\'s ideas', async () => {
+    const f = await christmasFixture()
+    const idea = f.ideas.puzzleForRuth
+    const comment = (await sql`insert into comments (idea_id, author_id, body)
+                               values (${idea.id}, ${f.people.walt.id}, 'x') returning id`)[0]
+    const priya = f.people.priya.id
+    await sql`insert into idea_subscriptions (idea_id, person_id, state) values (${idea.id}, ${priya}, 'on')`
+    await sql`insert into idea_givers (idea_id, person_id) values (${idea.id}, ${priya})`
+    await sql`insert into comment_tags (comment_id, person_id) values (${comment.id}, ${priya})`
+    // Priya already follows, gives on and is tagged on Ruth's puzzle; merge Ruth into Priya.
+    await merge(f.people.ruth, f.people.priya)
+    const n = async (q: Promise<{ n: number }[]>) => (await q)[0].n
+    expect(await n(sql`select count(*)::int n from idea_subscriptions where idea_id = ${idea.id}`)).toBe(0)
+    expect(await n(sql`select count(*)::int n from idea_givers where idea_id = ${idea.id}`)).toBe(0)
+    expect(await n(sql`select count(*)::int n from comment_tags where comment_id = ${comment.id}`)).toBe(0)
+  })
+
+  it('revokes reply addresses for ideas now hidden from the target, but not for own ideas', async () => {
+    const f = await christmasFixture()
+    const priya = f.people.priya.id
+    const add = async (ideaId: string, personId: string) =>
+      (await sql`insert into reply_tokens (person_id, idea_id, token) values (${personId}, ${ideaId}, ${randomUUID()})
+                 returning id`)[0].id as string
+    const hidden = await add(f.ideas.scarfForPriya.id, f.people.sam.id) // moves to Priya
+    const own = await add(f.ideas.bootsForPriya.id, f.people.sam.id) // Priya's own idea
+    const existing = await add(f.ideas.puzzleForRuth.id, priya) // unrelated: stays live
+    const existingHidden = await add(f.ideas.scarfForPriya.id, priya) // Priya already had one
+    await merge(f.people.sam, f.people.priya)
+    const revoked = async (id: string) => (await sql`select revoked_at from reply_tokens where id = ${id}`)[0].revoked_at
+    expect(await revoked(hidden)).not.toBeNull()
+    expect(await revoked(existingHidden)).not.toBeNull()
+    expect(await revoked(own)).toBeNull()
+    expect(await revoked(existing)).toBeNull()
+  })
+
+  it('removes the target from comment tags on ideas they now receive', async () => {
+    const f = await christmasFixture()
+    // Sam is tagged on a comment on the scarf for Priya; merging Sam into Priya must drop it.
+    await sql`insert into comment_tags (comment_id, person_id) values (${f.ideas.scarfForPriya.commentIds[0]}, ${f.people.sam.id})`
+    await merge(f.people.sam, f.people.priya)
+    const rows = await sql`select 1 from comment_tags where comment_id = ${f.ideas.scarfForPriya.commentIds[0]}`
+    expect(rows).toHaveLength(0)
   })
 
   it('removes the target from the givers of their own ideas', async () => {

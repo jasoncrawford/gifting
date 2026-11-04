@@ -26,8 +26,8 @@ const COLUMNS: Record<string, string[]> = {
   comment_images: ['id', 'comment_id', 'storage_path', 'content_type', 'created_at'],
   comment_tags: ['comment_id', 'person_id', 'created_at'],
   idea_subscriptions: ['idea_id', 'person_id', 'state', 'created_at', 'updated_at'],
-  login_tokens: ['id', 'person_id', 'token_hash', 'purpose', 'expires_at', 'used_at', 'created_at'],
-  reply_tokens: ['id', 'person_id', 'idea_id', 'kind', 'token', 'revoked_at', 'created_at'],
+  login_tokens: ['id', 'person_id', 'token_hash', 'purpose', 'expires_at', 'used_at', 'created_at', 'updated_at'],
+  reply_tokens: ['id', 'person_id', 'idea_id', 'kind', 'token', 'revoked_at', 'created_at', 'updated_at'],
   email_outbox: ['id', 'person_id', 'kind', 'dedupe_key', 'payload', 'sent_at', 'attempts', 'created_at', 'updated_at'],
   activity_log: ['id', 'event_id', 'idea_id', 'actor_id', 'kind', 'details', 'created_at'],
 }
@@ -52,6 +52,13 @@ describe('tables and columns', () => {
 })
 
 describe('constraints', () => {
+  it('rejects an unknown event kind', async () => {
+    const [p] = await sql`insert into people (name) values ('K') returning id`
+    await expect(
+      sql`insert into events (creator_id, title, kind) values (${p.id}, 't', 'party')`,
+    ).rejects.toThrow(/check constraint/)
+  })
+
   it('people.email is unique ignoring case', async () => {
     const email = `ruth-${randomUUID().slice(0, 8)}@x.com`
     await sql`insert into people (name, email) values ('Ruth', ${email})`
@@ -233,6 +240,20 @@ describe('row level security', () => {
   it('the anon key cannot write to a public table', async () => {
     const res = await anon.from('people').insert({ name: marker })
     expect(res.error).not.toBeNull()
+  })
+})
+
+describe('storage buckets and realtime policy', () => {
+  it('comment-images is private and avatars is public', async () => {
+    const rows = await sql`select id, public from storage.buckets where id in ('comment-images', 'avatars')`
+    expect(Object.fromEntries(rows.map((r) => [r.id, r.public]))).toEqual({ 'comment-images': false, avatars: true })
+  })
+
+  it('realtime.messages has no insert policy', async () => {
+    const rows = await sql`
+      select policyname, cmd from pg_policies
+      where schemaname = 'realtime' and tablename = 'messages' and cmd in ('INSERT', 'ALL')`
+    expect(rows).toEqual([])
   })
 })
 
