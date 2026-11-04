@@ -3,32 +3,23 @@ import { Hono } from 'hono'
 import { afterResponse, atLeast } from '../background.js'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
-import { HttpError, NOT_FOUND_BODY, isUuid, notFound, readJson } from '../http.js'
+import { HttpError, badRequest as bad, hiddenError as hidden, notFound, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
-import { Comment, cleanBody, IMAGE_BUCKET } from '../models/comment.js'
+import { Comment, IMAGE_BUCKET, IMAGE_EXTENSIONS, cleanBody } from '../models/comment.js'
 import { Idea } from '../models/idea.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { Subscription } from '../models/subscription.js'
-import { canComment } from '../policy/visibility.js'
+import { canComment, canSubscribe } from '../policy/visibility.js'
 import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
 
 export const commentRoutes = new Hono()
-
-const hidden = () => new HttpError(404, NOT_FOUND_BODY)
-const bad = (error: string) => new HttpError(400, { error })
 
 // A recipient acting on their own idea always takes at least this long: who gets mail, and how
 // many, depends on subscribers they can't see, and the response time mustn't show it.
 const OWN_ACTION_FLOOR_MS = 200
 const MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 const UPLOADS_PER_HOUR = 60
-const EXTENSIONS: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-}
 
 function idList(value: unknown, what: string): string[] {
   if (value === undefined) return []
@@ -52,15 +43,11 @@ commentRoutes.post('/ideas/:id/comments', async (c) => {
   const imagePaths = idList(body.imagePaths, 'Photos')
   const taggedIds = idList(body.taggedIds, 'Tags')
   const at = now()
-  const run = () =>
-    mutate(
-      async (ctx) => {
-        const found = await Idea.resolve(viewer, id, ctx.tx)
-        if (!found) throw hidden()
-        return Comment.post(ctx, { idea: found.idea, author: viewer, body: text, imagePaths, taggedIds, source: 'web' })
-      },
-      { now: at },
-    )
+  const run = async () => {
+    // Storage is asked before the transaction opens; post re-checks the author's access inside it.
+    const images = await Comment.verifyImages(id, viewer.id, imagePaths)
+    return mutate((ctx) => Comment.post(ctx, { idea: first.idea, author: viewer, body: text, images, taggedIds, source: 'web' }), { now: at })
+  }
   const made = await (first.access === 'own' ? atLeast(OWN_ACTION_FLOOR_MS, run) : run())
   return c.json({ id: made.id }, 201)
 })
@@ -131,7 +118,7 @@ commentRoutes.post('/uploads', async (c) => {
   const body = await readJson(c)
   const found = typeof body.ideaId === 'string' ? await Idea.resolve(viewer, body.ideaId) : null
   if (!found || !canComment(viewer.id, found.facts)) return notFound(c)
-  const ext = typeof body.contentType === 'string' ? EXTENSIONS[body.contentType] : undefined
+  const ext = typeof body.contentType === 'string' ? IMAGE_EXTENSIONS[body.contentType] : undefined
   if (!ext) throw bad('Photos can be JPEG, PNG, WebP or GIF.')
   const { size } = body
   if (typeof size !== 'number' || !Number.isInteger(size) || size < 1 || size > MAX_UPLOAD_BYTES) {
@@ -153,17 +140,25 @@ commentRoutes.get('/ideas/:id/taggable', async (c) => {
   return c.json({ people: await Comment.taggable(viewer, found.idea, found.facts) })
 })
 
+// Switching email about an idea on or off. A recipient has nothing to subscribe to, even on their
+// own idea: the toggle would imply there is, so both routes give them the standard 404.
+commentRoutes.get('/ideas/:id/subscription', async (c) => {
+  const viewer = await requireViewer(c)
+  const found = await Idea.resolve(viewer, c.req.param('id'))
+  if (!found || !canSubscribe(viewer.id, found.facts)) return notFound(c)
+  return c.json({ on: await Subscription.isOn(found.idea.id, viewer.id) })
+})
+
 commentRoutes.put('/ideas/:id/subscription', async (c) => {
   const viewer = await requireViewer(c)
   const id = c.req.param('id')
   const found = await Idea.resolve(viewer, id)
-  // A recipient has nothing to subscribe to, even on their own idea: a toggle would imply there is.
-  if (!found || found.access !== 'group') return notFound(c)
+  if (!found || !canSubscribe(viewer.id, found.facts)) return notFound(c)
   const body = await readJson(c)
   if (typeof body.on !== 'boolean') throw bad('Say whether you want email about this idea.')
   await mutate(async (ctx) => {
     const current = await Idea.resolve(viewer, id, ctx.tx)
-    if (!current || current.access !== 'group') throw hidden()
+    if (!current || !canSubscribe(viewer.id, current.facts)) throw hidden()
     await (body.on ? Subscription.on : Subscription.off)(ctx, id, viewer.id)
   }, { now: now() })
   return c.json({ on: body.on })

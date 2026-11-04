@@ -6,6 +6,7 @@ import {
   canRename,
   canReorderGroup,
   canSeeComment,
+  canSubscribe,
   canTag,
   canWithdraw,
   ideaAccess,
@@ -80,6 +81,19 @@ describe('canDecide', () => {
     ['O, recipient inactive (own)', O, inactiveOwn, false],
   ] as const)('%s', (_n, viewer, idea, expected) => {
     expect(canDecide(viewer, idea)).toBe(expected)
+  })
+})
+
+describe('canSubscribe', () => {
+  it.each([
+    ['O, other-suggested', O, others, true],
+    ['O, own idea', O, ownIdea, true],
+    ['R, other-suggested', R, others, false],
+    ['R, own idea', R, ownIdea, false],
+    ['O, recipient inactive', O, inactiveOthers, false],
+    ['O, recipient inactive (own)', O, inactiveOwn, false],
+  ] as const)('%s', (_n, viewer, idea, expected) => {
+    expect(canSubscribe(viewer, idea)).toBe(expected)
   })
 })
 

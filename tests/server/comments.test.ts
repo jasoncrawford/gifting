@@ -86,7 +86,7 @@ async function uploadFor(token: string, idea: { id: string }, personId: string, 
 describe('Comment.visibleFor', () => {
   it('shows each viewer exactly what the secrecy table allows, and never leaks hidden bodies', async () => {
     const f: Any = await christmasFixture()
-    const [alexNote, sam] = [f.ideas.bootsForPriya.commentIds, f.ideas.scarfForPriya.commentIds]
+    const [boots, scarf] = [f.ideas.bootsForPriya.commentIds, f.ideas.scarfForPriya.commentIds]
     const bodies = {
       note: 'Size 8, any dark colour is fine.',
       alexBoots: 'Checking the sales.',
@@ -97,8 +97,8 @@ describe('Comment.visibleFor', () => {
     }
     const ids = (r: { notes: { body: string }[]; comments: { body: string }[] } | null) =>
       r && { notes: r.notes.map((c) => c.body), comments: r.comments.map((c) => c.body) }
-    expect(alexNote).toHaveLength(3)
-    expect(sam).toHaveLength(2)
+    expect(boots).toHaveLength(3)
+    expect(scarf).toHaveLength(2)
 
     const others = ['alex', 'sam', 'dana', 'ruth', 'walt', 'mei', 'raj']
     for (const key of others) {
@@ -231,7 +231,7 @@ describe('POST /api/ideas/:id/comments', () => {
       expect(await post(t.priya, f.ideas.scarfForPriya.id, body)).toEqual(unknown)
     }
     expect((await sql`select 1 from comments where idea_id = ${f.ideas.scarfForPriya.id}`).length).toBe(2)
-    // A non-participant gets the same.
+    // Zoe is only a recipient, but others can still comment on her idea.
     expect(await post(t.alex, f.ideas.dollhouseForZoe.id, { body: 'ok' })).toMatchObject({ status: 201 })
   })
 
@@ -295,7 +295,7 @@ describe('POST /api/ideas/:id/comments', () => {
     const res = await post(t.alex, live.id, { body: 'raced' })
     expect(res).toEqual(unknown)
     await expect(
-      mutate((ctx) => Comment.post(ctx, { idea: live, author: alex, body: 'raced', imagePaths: [], taggedIds: [], source: 'web' })),
+      mutate((ctx) => Comment.post(ctx, { idea: live, author: alex, body: 'raced', images: [], taggedIds: [], source: 'web' })),
     ).rejects.toMatchObject({ status: 404, body: { error: 'not_found' } })
   })
 
@@ -362,19 +362,23 @@ describe('POST /api/ideas/:id/comments', () => {
     const t = await tokens(f)
     const idea = f.ideas.scarfForPriya
     const before = (await sql`select count(*)::int as n from comments`)[0].n
-    const recipient = await post(t.alex, idea.id, { body: 'x', taggedIds: [f.people.priya.id] })
-    expect(recipient.status).toBe(400)
-    expect(recipient.json.error).toContain("can't see")
+    // One message for every failure, so none of them says why (or who can't see what).
     const messages = new Set<string>()
-    for (const id of [f.people.alex.id, f.people.zoe.id, randomUUID(), 'nope']) {
-      const res = await post(t.alex, idea.id, { body: 'x', taggedIds: [id] })
+    const attempts: [string, string, string][] = [
+      [t.alex, idea.id, f.people.priya.id],
+      [t.alex, idea.id, f.people.alex.id],
+      [t.alex, idea.id, f.people.zoe.id],
+      [t.alex, idea.id, randomUUID()],
+      [t.alex, idea.id, 'nope'],
+      [t.priya, f.ideas.bootsForPriya.id, f.people.priya.id],
+    ]
+    for (const [token, ideaId, id] of attempts) {
+      const res = await post(token, ideaId, { body: 'x', taggedIds: [id] })
       expect(res.status).toBe(400)
       messages.add(res.json.error)
     }
-    expect(messages.size).toBe(1)
-    expect(messages.has(recipient.json.error)).toBe(false)
-    // R can't tag themselves in their own notes either; others are fine.
-    expect((await post(t.priya, f.ideas.bootsForPriya.id, { body: 'x', taggedIds: [f.people.priya.id] })).status).toBe(400)
+    expect([...messages]).toEqual(['Tag only people taking part in this event.'])
+    expect((await post(t.alex, idea.id, { body: 'x', taggedIds: Array.from({ length: 51 }, () => randomUUID()) })).status).toBe(400)
     expect((await sql`select count(*)::int as n from comments`)[0].n).toBe(before)
     // A removed member can't be tagged.
     await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.mei.id}`
@@ -677,7 +681,7 @@ describe('Comment.post for email', () => {
     const idea = (await Idea.find(f.ideas.scarfForPriya.id))!
     const messageId = `<${randomUUID()}@mail.test>`
     const made = await mutate((ctx) =>
-      Comment.post(ctx, { idea, author: alex, body: 'By email', imagePaths: [], taggedIds: [], source: 'email', emailMessageId: messageId }),
+      Comment.post(ctx, { idea, author: alex, body: 'By email', images: [], taggedIds: [], source: 'email', emailMessageId: messageId }),
     )
     await backgroundSettled()
     const [row] = await sql`select source, email_message_id from comments where id = ${made.id}`
@@ -692,7 +696,115 @@ describe('Comment.post for email', () => {
     const priya = await personOf(f, 'priya')
     const idea = (await Idea.find(f.ideas.scarfForPriya.id))!
     await expect(
-      mutate((ctx) => Comment.post(ctx, { idea, author: priya, body: 'hi', imagePaths: [], taggedIds: [], source: 'web' })),
+      mutate((ctx) => Comment.post(ctx, { idea, author: priya, body: 'hi', images: [], taggedIds: [], source: 'web' })),
     ).rejects.toMatchObject({ status: 404 })
+  })
+})
+
+describe('review fixes', () => {
+  it('lets a person opt out of an idea, be tagged, get one mail, and stay opted out', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    await sql`update idea_subscriptions set state = 'off' where idea_id = ${idea.id} and person_id = ${f.people.sam.id}`
+    const mail = captureMail()
+    const res = await post(t.dana, idea.id, { body: 'Sam, look', taggedIds: [f.people.sam.id] })
+    expect(res.status).toBe(201)
+    expect((await emailsFor(res.json.id)).filter((r) => r.person_id === f.people.sam.id)).toHaveLength(1)
+    expect(mail.filter((m) => m.to === f.people.sam.email)).toHaveLength(1)
+    expect(await sub(idea.id, f.people.sam.id)).toBe('off')
+  })
+
+  it('refuses the recipient another person’s photo path, and shows their own photo note as theirs', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.bootsForPriya
+    const alexPath = await uploadFor(t.alex, idea, f.people.alex.id)
+    expect((await post(t.priya, idea.id, { body: 'mine', imagePaths: [alexPath] })).status).toBe(400)
+    const mine = await uploadFor(t.priya, idea, f.people.priya.id)
+    const res = await post(t.priya, idea.id, { body: 'with a photo', imagePaths: [mine] })
+    expect(res.status).toBe(201)
+    const view = await list(t.priya, idea.id)
+    const note = view.json.notes.find((n: any) => n.id === res.json.id)
+    expect(note.mine).toBe(true)
+    expect(note.images).toHaveLength(1)
+    expect((await fetch(note.images[0].url)).status).toBe(200)
+    expect(view.json.comments).toEqual([])
+  })
+
+  it('accepts exactly 10 photos and refuses 11', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const paths = await Promise.all(Array.from({ length: 11 }, () => uploadFor(t.alex, idea, f.people.alex.id)))
+    expect((await post(t.alex, idea.id, { body: 'x', imagePaths: paths })).status).toBe(400)
+    const ok = await post(t.alex, idea.id, { body: 'x', imagePaths: paths.slice(0, 10) })
+    expect(ok.status).toBe(201)
+    expect((await sql`select count(*)::int as n from comment_images where comment_id = ${ok.json.id}`)[0].n).toBe(10)
+  })
+
+  it('makes a photo path usable once, even by two requests at the same moment', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const path = await uploadFor(t.alex, idea, f.people.alex.id)
+    const [a, b] = await Promise.all([
+      post(t.alex, idea.id, { body: 'one', imagePaths: [path] }),
+      post(t.alex, idea.id, { body: 'two', imagePaths: [path] }),
+    ])
+    expect([a.status, b.status].sort()).toEqual([201, 400])
+    expect([a, b].find((r) => r.status === 400)!.json.error).toBe('Upload the photo again, then post.')
+    expect((await sql`select count(*)::int as n from comment_images where storage_path = ${path}`)[0].n).toBe(1)
+  })
+
+  it('reports a storage outage as a server error, not as a bad upload', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const path = await uploadFor(t.alex, idea, f.people.alex.id)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bucket = service.storage.from('comment-images')
+    vi.spyOn(service.storage, 'from').mockReturnValue({ ...bucket, info: async () => ({ data: null, error: Object.assign(new Error('down'), { status: 503 }) }) } as never)
+    expect((await post(t.alex, idea.id, { body: 'x', imagePaths: [path] })).status).toBe(500)
+  })
+
+  it('costs the recipient the same number of queries however many hidden comments there are', async () => {
+    const f: Any = await christmasFixture()
+    const priya = await personOf(f, 'priya')
+    const idea = f.ideas.bootsForPriya
+    const counted = async () => {
+      let n = 0
+      const db = new Proxy(sql, {
+        apply(target, thisArg, args) {
+          if (Array.isArray(args[0]) && 'raw' in args[0]) n++
+          return Reflect.apply(target as never, thisArg, args)
+        },
+      })
+      await Comment.visibleFor(priya, idea.id, db)
+      return n
+    }
+    const few = await counted()
+    for (let i = 0; i < 15; i++) {
+      await sql`insert into comments (idea_id, author_id, body) values (${idea.id}, ${f.people[i % 2 ? 'alex' : 'sam'].id}, ${`hidden ${i}`})`
+    }
+    expect(few).toBeGreaterThan(0)
+    expect(await counted()).toBe(few)
+  })
+})
+
+describe('GET /api/ideas/:id/subscription', () => {
+  it('reports the viewer’s state, and gives the recipient the standard 404 even on their own idea', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const get = (token: string | null, id: string) => call(token, 'GET', `/ideas/${id}/subscription`)
+    expect((await get(t.alex, idea.id)).json).toEqual({ on: true })
+    expect((await get(t.dana, idea.id)).json).toEqual({ on: false })
+    await subscribe(t.dana, idea.id, { on: true })
+    expect((await get(t.dana, idea.id)).json).toEqual({ on: true })
+    const unknown = await get(t.priya, randomUUID())
+    expect(unknown.status).toBe(404)
+    for (const id of [f.ideas.bootsForPriya.id, idea.id]) expect(await get(t.priya, id)).toEqual(unknown)
+    expect((await get(null, idea.id)).status).toBe(401)
   })
 })

@@ -38,3 +38,6 @@ export function parseEmail(value: unknown): string {
   }
   return value.trim()
 }
+
+export const badRequest = (error: string) => new HttpError(400, { error })
+export const hiddenError = () => new HttpError(404, NOT_FOUND_BODY)

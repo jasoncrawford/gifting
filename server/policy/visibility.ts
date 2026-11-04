@@ -38,6 +38,11 @@ export function canComment(viewerId: string, idea: IdeaFacts): boolean {
   return ideaAccess(viewerId, idea) !== 'none'
 }
 
+// The recipient has nothing to subscribe to, even on their own idea.
+export function canSubscribe(viewerId: string, idea: IdeaFacts): boolean {
+  return ideaAccess(viewerId, idea) === 'group'
+}
+
 export function canDecide(viewerId: string, idea: IdeaFacts): boolean {
   return ideaAccess(viewerId, idea) === 'group'
 }

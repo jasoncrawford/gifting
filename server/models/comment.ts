@@ -1,5 +1,5 @@
 import { sql, type Db } from '../db.js'
-import { HttpError, NOT_FOUND_BODY, UUID_PATTERN, isUuid } from '../http.js'
+import { UUID_PATTERN, badRequest as bad, hiddenError as hidden, isUuid } from '../http.js'
 import type { MutationCtx } from '../mutate.js'
 import { canComment, canSeeComment, canTag, type IdeaFacts } from '../policy/visibility.js'
 import { service } from '../supabase.js'
@@ -12,13 +12,21 @@ export const BODY_MAX = 10_000
 export const IMAGES_MAX = 10
 export const IMAGE_BUCKET = 'comment-images'
 const READ_URL_SECONDS = 3600
-const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
+export const IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
+export const TAGS_MAX = 50
+const UNIQUE_VIOLATION = '23505'
 // A path the upload route handed out for this idea and author, and nothing else.
 const imagePath = (ideaId: string, authorId: string) =>
-  new RegExp(`^${ideaId}/${authorId}/${UUID_PATTERN}\\.(png|jpg|webp|gif)$`)
+  new RegExp(`^${ideaId}/${authorId}/${UUID_PATTERN}\\.(${Object.values(IMAGE_EXTENSIONS).join('|')})$`)
 // Used when a comment id is unknown, so an unknown id costs the same lookups as a hidden one.
 const NO_IDEA = '00000000-0000-0000-0000-000000000000'
 const FOREIGN_KEY_VIOLATION = '23503'
+const reupload = () => bad('Upload the photo again, then post.')
 
 export type CommentView = {
   id: string
@@ -44,18 +52,18 @@ type Row = {
   created_at: Date
 }
 
+export type VerifiedImage = { path: string; contentType: string }
+
 export type PostInput = {
   idea: Idea
   author: Person
   body: string
-  imagePaths: string[]
+  // From Comment.verifyImages, which runs before the transaction opens.
+  images: VerifiedImage[]
   taggedIds: string[]
   source: 'web' | 'email'
   emailMessageId?: string
 }
-
-const bad = (error: string) => new HttpError(400, { error })
-const hidden = () => new HttpError(404, NOT_FOUND_BODY)
 
 // Plain text, trimmed. NUL can't be stored, so it goes.
 export function cleanBody(value: unknown): string {
@@ -170,39 +178,38 @@ export class Comment {
   }
 
   // Checks each path was issued for this author on this idea and was uploaded. The stored object's
-  // own metadata decides the content type, never the client's claim.
-  private static async verifiedImages(idea: Idea, author: Person, paths: string[], tx: Db) {
+  // own metadata decides the content type, never the client's claim. Call it before opening the
+  // transaction: it talks to storage, and a connection mustn't wait on that. A storage outage throws.
+  static async verifyImages(ideaId: string, authorId: string, paths: string[]): Promise<VerifiedImage[]> {
     if (paths.length === 0) return []
-    const unique = [...new Set(paths)]
     if (paths.length > IMAGES_MAX) throw bad(`Add up to ${IMAGES_MAX} photos to a comment.`)
-    const shape = imagePath(idea.id, author.id)
-    const retry = () => bad('Upload the photo again, then post.')
-    if (!unique.every((p) => typeof p === 'string' && shape.test(p))) throw retry()
-    const used = await tx`select 1 from comment_images where storage_path in ${tx(unique)}`
-    if (used.length > 0) throw retry()
+    const unique = [...new Set(paths)]
+    if (!unique.every((p) => imagePath(ideaId, authorId).test(p))) throw reupload()
     return Promise.all(
       unique.map(async (path) => {
-        const { data } = await service.storage.from(IMAGE_BUCKET).info(path)
-        if (!data?.contentType || !IMAGE_TYPES.includes(data.contentType)) throw retry()
+        const { data, error } = await service.storage.from(IMAGE_BUCKET).info(path)
+        const status = (error as { status?: number; statusCode?: number | string } | null)
+        // Only "no such object" means the upload didn't happen; anything else is storage failing.
+        if (error && Number(status?.status ?? status?.statusCode) !== 404 && !/not.?found/i.test(error.message)) {
+          throw new Error(`storage info failed: ${error.message}`)
+        }
+        if (!data?.contentType || !(data.contentType in IMAGE_EXTENSIONS)) throw reupload()
         return { path, contentType: data.contentType }
       }),
     )
   }
 
-  // Tagged people must be current participants the policy lets this author tag.
+  // Tagged people must be current participants the policy lets this author tag. Every failure
+  // reads the same, so no message says who can or can't see the thread.
   private static async checkedTags(idea: Idea, author: Person, facts: IdeaFacts, taggedIds: string[], tx: Db): Promise<string[]> {
     const ids = [...new Set(taggedIds)]
     if (ids.length === 0) return []
-    if (!ids.every(isUuid)) throw bad('Tag only people taking part in this event.')
-    const members = await Promise.all(ids.map((id) => Member.get(idea.eventId, id, tx)))
-    const names = new Map((await Person.getMany(ids.filter((id) => id === idea.recipientId), tx)).map((p) => [p.id, p.name]))
-    for (const [i, id] of ids.entries()) {
-      const member = members[i]
-      const participates = !!member?.isParticipant
-      if (id === idea.recipientId && participates) {
-        throw bad(`${names.get(id) ?? 'They'} can't see these comments, so you can't tag them here.`)
-      }
-      if (!member || !canTag(author.id, { id, participates }, facts)) throw bad('Tag only people taking part in this event.')
+    const refused = () => bad('Tag only people taking part in this event.')
+    if (ids.length > TAGS_MAX || !ids.every(isUuid)) throw refused()
+    const members = new Map((await Member.current(idea.eventId, tx)).map((m) => [m.personId, m]))
+    for (const id of ids) {
+      const participates = !!members.get(id)?.isParticipant
+      if (!participates || !canTag(author.id, { id, participates }, facts)) throw refused()
     }
     return ids
   }
@@ -215,7 +222,7 @@ export class Comment {
     if (!found || !canComment(author.id, found.facts)) throw hidden()
     const { idea, facts } = found
     const body = cleanBody(input.body)
-    const images = await Comment.verifiedImages(idea, author, input.imagePaths, ctx.tx)
+    const { images } = input
     if (!body && images.length === 0) throw bad('Write a comment or add a photo.')
     const taggedIds = await Comment.checkedTags(idea, author, facts, input.taggedIds, ctx.tx)
 
@@ -234,9 +241,15 @@ export class Comment {
     }
     const comment = Comment.fromRow(row)
     for (const image of images) {
-      await ctx.tx`
-        insert into comment_images (comment_id, storage_path, content_type, created_at)
-        values (${comment.id}, ${image.path}, ${image.contentType}, ${ctx.now})`
+      try {
+        await ctx.tx`
+          insert into comment_images (comment_id, storage_path, content_type, created_at)
+          values (${comment.id}, ${image.path}, ${image.contentType}, ${ctx.now})`
+      } catch (err) {
+        // Already attached to another comment: a photo belongs to one.
+        if ((err as { code?: string }).code === UNIQUE_VIOLATION) throw reupload()
+        throw err
+      }
     }
     for (const personId of taggedIds) {
       await ctx.tx`insert into comment_tags (comment_id, person_id, created_at) values (${comment.id}, ${personId}, ${ctx.now})`
