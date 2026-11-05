@@ -247,8 +247,9 @@ test.describe('what the person is not allowed to see never reaches their browser
     await signInAs(page, f.people.priya, path(f))
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
     await subscribed(page)
-    // Let the first load and any catch-up finish.
-    await page.waitForTimeout(1000)
+    // Let the first load and any catch-up finish. Some requests start only once an earlier one answers:
+    // an idea page's comment box mounts after its event loads, then fetches who can be tagged.
+    await page.waitForLoadState('networkidle')
     requests.since()
     const sam = await openAs(browser, f.people.sam, `/events/${f.eventId}`)
     return { f, page, frames, requests, sam: sam.page }

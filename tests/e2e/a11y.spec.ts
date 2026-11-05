@@ -234,11 +234,11 @@ test.describe('idea page', () => {
     await signInAs(page, f.people.sam)
     await atBothSizes(page, "idea, as the group (another's idea)", async () => {
       await page.goto(`/ideas/${f.ideas.scarfForPriya.id}`)
-      await expect(page.getByRole('region', { name: 'Decision' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Considering' })).toBeVisible()
     })
     await atBothSizes(page, "idea, as the group (the recipient's own idea)", async () => {
       await page.goto(`/ideas/${own}`)
-      await expect(page.getByRole('region', { name: 'Decision' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Considering' })).toBeVisible()
     })
     await atBothSizes(page, 'mention menu', async () => {
       await page.goto(`/ideas/${own}`)
@@ -345,7 +345,8 @@ test.describe('keyboard', () => {
     await signInAs(page, f.people.sam)
     for (const [path, ready, minimum] of [
       ['/', page.getByRole('region', { name: 'Upcoming events' }), 4],
-      [`/ideas/${f.ideas.bootsForPriya.id}`, page.getByRole('region', { name: 'Decision' }), 8],
+      // Not the Decision panel: it shows from the first paint, read-only until the event has loaded.
+      [`/ideas/${f.ideas.bootsForPriya.id}`, page.getByLabel('Add a comment'), 8],
       ['/events/new', page.getByLabel('Occasion'), 6],
       ['/settings', page.getByRole('heading', { level: 1, name: 'Settings' }), 4],
     ] as const) {
