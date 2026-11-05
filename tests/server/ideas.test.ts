@@ -700,7 +700,7 @@ describe('review fixes', () => {
       values (${f.occurrenceId}, ${gran.id}, ${gran.id}, 'Gran wants a kettle', 'Gift idea for Gran: kettle', 50)
       returning id`)[0].id
     const sam = (await Person.get(f.people.sam.id))!
-    await withTx((tx) => gran.mergeInto(sam, tx))
+    await withTx((tx) => gran.mergeInto(sam, new Date(), tx))
     const v = await view(f, t.sam)
     expect(v.json.wishList.map((i: any) => i.title)).toEqual(['Gran wants a kettle'])
     expect(v.text).not.toContain('Shawl from Alex')

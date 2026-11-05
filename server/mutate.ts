@@ -1,7 +1,7 @@
 import type postgres from 'postgres'
 import { afterResponse } from './background.js'
 import { withTx } from './db.js'
-import { flushOutbox, queueOutbox, type QueuedEmail } from './email/outbox.js'
+import { flushOutbox, queueOutbox, queueOutboxBatch, type QueuedEmail } from './email/outbox.js'
 import type { EmailKind } from './email/templates/index.js'
 import { Member } from './models/member.js'
 import { sendSignals, type SignalMessage } from './realtime/signal.js'
@@ -23,6 +23,8 @@ export type MutationCtx = {
   // Returns the new activity row's id, for later dedupe keys.
   log(a: { eventId: string; ideaId?: string; actorId: string; kind: string; details?: object }): Promise<string>
   queueEmail(e: QueuedEmail & { kind: EmailKind; sendNow?: boolean }): Promise<void>
+  // For a list of recipients: one statement, so the request's time doesn't depend on their number.
+  queueEmails(emails: (QueuedEmail & { kind: EmailKind })[], opts: { sendNow: boolean }): Promise<void>
   signal(s: SignalRequest): void
 }
 
@@ -85,6 +87,10 @@ export async function mutate<T>(fn: (ctx: MutationCtx) => Promise<T>, opts: { no
       async queueEmail({ sendNow, ...e }) {
         const id = await queueOutbox(tx, e)
         if (id && sendNow) emailIds.push(id)
+      },
+      async queueEmails(emails, { sendNow }) {
+        const ids = await queueOutboxBatch(tx, emails, now)
+        if (sendNow) emailIds.push(...ids.values())
       },
       signal(s) {
         signals.push(s)

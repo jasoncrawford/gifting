@@ -9,6 +9,7 @@ import { Event } from '../models/event.js'
 import { Idea, TITLE_MAX, type Decision, type MoveList, type Neighbors } from '../models/idea.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
+import { Outbox } from '../models/outbox.js'
 import { Person } from '../models/person.js'
 import { Subscription } from '../models/subscription.js'
 import { canDecide, canDelete, canRename, canReorderGroup, canWithdraw, isOwnIdea } from '../policy/visibility.js'
@@ -169,6 +170,10 @@ ideaRoutes.put('/ideas/:id/decision', async (c) => {
   return c.json({ ok: true })
 })
 
+// Toggling an idea back and forth must not become a way to send someone unlimited mail.
+const CHANGE_OF_MIND_PER_HOUR = 5
+const CHANGE_OF_MIND_WINDOW_MS = 3_600_000
+
 // Withdrawing and restoring are the same act in two directions.
 function changeOfMind(restored: boolean) {
   return async (c: Context) => {
@@ -187,15 +192,21 @@ function changeOfMind(restored: boolean) {
       const activityId = await ctx.log({
         eventId, ideaId: id, actorId: viewer.id, kind: restored ? 'restored' : 'withdrawn',
       })
-      for (const person of await found.idea.noticeAudience([viewer.id], ctx.tx)) {
-        await ctx.queueEmail({
-          personId: person.id,
-          kind: 'change_of_mind',
-          dedupeKey: `change_of_mind:${activityId}:${person.id}`,
-          payload: { ideaId: id, activityId, restored },
-          sendNow: true,
-        })
-      }
+      // Past the limit a person just gets no mail for this change; the next digest reports it. The
+      // recipient's answer is the same either way, so it says nothing about who was mailed.
+      const audience = (await found.idea.noticeAudience([viewer.id], ctx.tx)).map((p) => p.id)
+      const recent = await Outbox.changeOfMindCounts(id, audience, new Date(at.getTime() - CHANGE_OF_MIND_WINDOW_MS), ctx.tx)
+      await ctx.queueEmails(
+        audience
+          .filter((personId) => (recent.get(personId) ?? 0) < CHANGE_OF_MIND_PER_HOUR)
+          .map((personId) => ({
+            personId,
+            kind: 'change_of_mind' as const,
+            dedupeKey: `change_of_mind:${activityId}:${personId}`,
+            payload: { ideaId: id, activityId, restored },
+          })),
+        { sendNow: true },
+      )
       ctx.signal({ kind: 'withdrawn', eventId, ideaId: id, actorId: viewer.id, idea: found.facts })
     }, { now: at })
     // Only the recipient's own ideas get the floor; anyone else already knows how many people it reaches.
@@ -225,20 +236,21 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
     const givers = await idea.validGivers(await idea.giverIds(ctx.tx), facts, ctx.tx)
     const paths = await idea.photoPaths(ctx.tx)
     if (!(await idea.remove(ctx.tx))) throw hiddenError()
-    // The log row can't point at the idea it describes, so it carries what a digest needs to filter it.
+    // The log row can't point at the idea it describes, so it carries what a digest needs to filter
+    // it, and not the title: a deleted idea is removed completely.
     await ctx.log({
       eventId: idea.eventId, actorId: viewer.id, kind: 'deleted',
-      details: { title: idea.title, recipientId: idea.recipientId, suggestedBy: idea.suggestedBy },
+      details: { recipientId: idea.recipientId, suggestedBy: idea.suggestedBy },
     })
-    for (const personId of givers.filter((g) => g !== viewer.id)) {
-      await ctx.queueEmail({
+    await ctx.queueEmails(
+      givers.filter((g) => g !== viewer.id).map((personId) => ({
         personId,
-        kind: 'deleted_gift',
+        kind: 'deleted_gift' as const,
         dedupeKey: `deleted_gift:${id}:${personId}`,
         payload: { title: idea.title, recipientId: idea.recipientId, eventId: idea.eventId, own: isOwnIdea(facts) },
-        sendNow: true,
-      })
-    }
+      })),
+      { sendNow: true },
+    )
     ctx.signal({ kind: 'deleted', eventId: idea.eventId, ideaId: id, actorId: viewer.id, idea: facts })
     return paths
   }, { now: at })

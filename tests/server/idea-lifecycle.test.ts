@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
+import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest } from '../../server/email/mailer.js'
 import { Idea } from '../../server/models/idea.js'
@@ -256,6 +257,112 @@ describe('change of mind', () => {
   })
 })
 
+describe('change of mind mail limit', () => {
+  const HOUR = 3_600_000
+  const mailTo = async (id: string, personId: string) =>
+    (await outbox('change_of_mind', id)).filter((m) => m.person_id === personId).length
+
+  afterEach(() => setClockForTest())
+
+  it('sends each person at most 5 per idea per hour; past that the idea still changes, with the same answer and signal', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.bootsForPriya.id // subscriber: alex; giver: sam
+    const sent = capture()
+    const answers = []
+    for (let i = 0; i < 8; i++) {
+      answers.push(await (i % 2 === 0 ? withdraw(t.priya, id) : restore(t.priya, id)))
+      const withdrawn = (await sql`select withdrawn_at from ideas where id = ${id}`)[0].withdrawn_at !== null
+      expect(withdrawn).toBe(i % 2 === 0)
+    }
+    expect(await mailTo(id, f.people.alex.id)).toBe(5)
+    expect(await mailTo(id, f.people.sam.id)).toBe(5)
+    for (const a of answers) expect({ status: a.status, text: a.text }).toEqual({ status: 200, text: answers[0].text })
+    expect(await sql`select 1 from activity_log where idea_id = ${id} and kind in ('withdrawn', 'restored')`).toHaveLength(8)
+    // Group members still hear about every change live.
+    const topic = await topicOf(f.people.alex.id)
+    expect(sent.filter((m) => m.topic === topic)).toHaveLength(8)
+  })
+
+  it('counts per person and per idea, and starts again after an hour', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.bootsForPriya.id
+    const start = new Date()
+    setClockForTest(() => start)
+    for (let i = 0; i < 6; i++) await (i % 2 === 0 ? withdraw(t.priya, id) : restore(t.priya, id))
+    expect(await mailTo(id, f.people.alex.id)).toBe(5)
+
+    // Someone who joins the audience now has their own count, and the others stay limited.
+    await sql`insert into idea_subscriptions (idea_id, person_id, state) values (${id}, ${f.people.dana.id}, 'on')`
+    await withdraw(t.priya, id)
+    expect(await mailTo(id, f.people.dana.id)).toBe(1)
+    expect(await mailTo(id, f.people.alex.id)).toBe(5)
+
+    // Another idea isn't affected.
+    const other = (await addIdea(f, t.priya, f.people.priya.id, 'Tea set')).json.id as string
+    await sql`insert into idea_subscriptions (idea_id, person_id, state) values (${other}, ${f.people.alex.id}, 'on')`
+    await withdraw(t.priya, other)
+    expect(await mailTo(other, f.people.alex.id)).toBe(1)
+
+    setClockForTest(() => new Date(start.getTime() + HOUR + 1000))
+    await restore(t.priya, id)
+    expect(await mailTo(id, f.people.alex.id)).toBe(6)
+  })
+})
+
+describe('recipient-count timing', () => {
+  // Records the rows of each insert statement on the outbox, whatever happens to the rows afterwards.
+  beforeAll(async () => {
+    await sql.unsafe(`
+      create table outbox_statements (kind text, n int);
+      create function record_outbox_statement() returns trigger language plpgsql as $$
+        begin
+          insert into outbox_statements select kind, count(*) from new_rows group by kind;
+          return null;
+        end $$;
+      create trigger record_outbox_statement after insert on email_outbox
+        referencing new table as new_rows for each statement execute function record_outbox_statement();`)
+  })
+  afterAll(async () => {
+    await sql.unsafe(`
+      drop trigger record_outbox_statement on email_outbox;
+      drop function record_outbox_statement();
+      drop table outbox_statements;`)
+  })
+  beforeEach(() => sql`delete from outbox_statements`.then(() => undefined))
+  const statements = async (kind: string) =>
+    (await sql`select n from outbox_statements where kind = ${kind}`).map((r) => r.n)
+
+  it('queues all of a change of mind in one statement', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.bootsForPriya.id
+    await sql`insert into idea_subscriptions (idea_id, person_id, state) values (${id}, ${f.people.dana.id}, 'on'), (${id}, ${f.people.ruth.id}, 'on')`
+    await withdraw(t.priya, id)
+    expect(await statements('change_of_mind')).toEqual([4])
+  })
+
+  it('queues all of a deleted gift in one statement', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.bootsForPriya.id
+    await sql`insert into idea_givers (idea_id, person_id) values (${id}, ${f.people.dana.id}), (${id}, ${f.people.ruth.id})`
+    await remove(t.priya, id)
+    expect(await statements('deleted_gift')).toEqual([3])
+  })
+
+  it('queues all of a recipient note in one statement', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.bootsForPriya.id
+    await sql`insert into idea_subscriptions (idea_id, person_id, state) values (${id}, ${f.people.dana.id}, 'on'), (${id}, ${f.people.ruth.id}, 'on')`
+    const res = await call(t.priya, 'POST', `/ideas/${id}/comments`, { body: 'One more thing' })
+    expect(res.status).toBe(201)
+    expect(await statements('comment')).toEqual([3])
+  })
+})
+
 describe('delete', () => {
   it('removes an own yes idea and everything under it, removes stored photos after commit, and emails givers', async () => {
     const f = await christmasFixture()
@@ -296,7 +403,8 @@ describe('delete', () => {
     const [log] = await sql`select idea_id, actor_id, details from activity_log where event_id = ${f.eventId} and kind = 'deleted'`
     expect(log.idea_id).toBeNull()
     expect(log.actor_id).toBe(f.people.priya.id)
-    expect(log.details).toEqual({ title: 'Waterproof boots', recipientId: f.people.priya.id, suggestedBy: f.people.priya.id })
+    // Removed completely: the log keeps only what a digest needs to filter it, never the title.
+    expect(log.details).toEqual({ recipientId: f.people.priya.id, suggestedBy: f.people.priya.id })
 
     expect(sent.length).toBeGreaterThan(0)
     for (const m of sent) expect(m.payload).toEqual({ eventId: f.eventId, ideaId: idea.id })

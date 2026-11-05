@@ -39,6 +39,9 @@ const factsFor = (f: Christmas, idea: keyof Christmas['ideas']): IdeaFacts => ({
   recipientActive: true,
 })
 
+// Far enough apart that each flush finds the row due again.
+const afterBackoff = (i: number) => new Date(Date.now() + i * 48 * 3_600_000)
+
 const outboxRow = async (dedupeKey: string) =>
   (await sql`select * from email_outbox where dedupe_key = ${dedupeKey}`)[0]
 
@@ -387,13 +390,57 @@ describe('flushOutbox', () => {
     expect(await readTestMail()).toHaveLength(6)
   })
 
+  it('spreads attempts over at least 24 hours, and a 5-minute cron can\'t use them up sooner', async () => {
+    const f = await christmasFixture()
+    const tried: Date[] = []
+    let at = new Date('2082-01-01T00:00:00Z')
+    setMailerForTest(async () => {
+      tried.push(at)
+      throw new Error('429')
+    })
+    await mutate((ctx) => ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: 'r:span', payload: {} }))
+    const { id } = await outboxRow('r:span')
+    // Every 5 minutes for 2 days.
+    for (let tick = 0; tick < 2 * 24 * 12; tick++) {
+      await flushOutbox(10, at, { ids: [id] })
+      at = new Date(at.getTime() + 5 * 60_000)
+    }
+    expect(tried).toHaveLength(MAX_ATTEMPTS)
+    const hours = (tried.at(-1)!.getTime() - tried[0].getTime()) / 3_600_000
+    expect(hours).toBeGreaterThanOrEqual(24)
+    // Early attempts stay close together, so a blip costs little.
+    expect(tried[1].getTime() - tried[0].getTime()).toBeLessThanOrEqual(15 * 60_000)
+    const row = await outboxRow('r:span')
+    expect(row.attempts).toBe(MAX_ATTEMPTS)
+    expect(row.sent_at).toBeNull()
+  }, 60_000)
+
+  it('sends on a later attempt once the provider is back', async () => {
+    const f = await christmasFixture()
+    let up = false
+    const t0 = new Date('2082-01-01T00:00:00Z')
+    setMailerForTest(async () => {
+      if (!up) throw new Error('down')
+      return { id: randomUUID() }
+    })
+    await mutate((ctx) => ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: 'r:back', payload: {} }))
+    const { id } = await outboxRow('r:back')
+    await flushOutbox(10, t0, { ids: [id] })
+    up = true
+    // Not yet due: the row waits, even with the provider back.
+    await flushOutbox(10, new Date(t0.getTime() + 60_000), { ids: [id] })
+    expect((await outboxRow('r:back')).attempts).toBe(1)
+    await flushOutbox(10, new Date(t0.getTime() + 3_600_000), { ids: [id] })
+    expect((await outboxRow('r:back')).sent_at).not.toBeNull()
+  })
+
   it('stops retrying after the maximum attempts, and does not drop on failure', async () => {
     const f = await christmasFixture()
     setMailerForTest(async () => {
       throw new Error('down')
     })
     await mutate((ctx) => ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: 'r:1', payload: {} }))
-    for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await flushOutbox(10, new Date())
+    for (let i = 0; i < MAX_ATTEMPTS + 2; i++) await flushOutbox(10, afterBackoff(i))
     const row = await outboxRow('r:1')
     expect(row.attempts).toBe(MAX_ATTEMPTS)
     expect(row.dropped_at).toBeNull()
@@ -407,7 +454,7 @@ describe('flushOutbox', () => {
     })
     await mutate((ctx) => ctx.queueEmail({ personId: f.people.alex.id, kind: 'sign_in', dedupeKey: 'r:2', payload: {}, sendNow: true }))
     setMailerForTest(null)
-    expect(await flushOutbox(10, new Date())).toMatchObject({ sent: 1 })
+    expect(await flushOutbox(10, new Date(Date.now() + 3_600_000))).toMatchObject({ sent: 1 })
     expect((await outboxRow('r:2')).sent_at).not.toBeNull()
   })
 
@@ -493,7 +540,9 @@ describe('outbox leases and sending', () => {
     expect(row.claimed_at).not.toBeNull()
     setMailerForTest(null)
     expect(await flushOutbox(10, now)).toMatchObject({ sent: 0 })
-    expect(await flushOutbox(10, new Date(now.getTime() + 3 * 60_000))).toMatchObject({ sent: 1 })
+    // The lease has gone by now, but the wait after an attempt is longer.
+    expect(await flushOutbox(10, new Date(now.getTime() + 3 * 60_000))).toMatchObject({ sent: 0 })
+    expect(await flushOutbox(10, new Date(now.getTime() + 6 * 60_000))).toMatchObject({ sent: 1 })
   })
 
   it('starts no send after the deadline and gives the rows back without counting an attempt', async () => {
@@ -523,7 +572,7 @@ describe('outbox leases and sending', () => {
     setMailerForTest(async () => {
       throw new Error('down')
     })
-    for (let i = 0; i < MAX_ATTEMPTS; i++) await flushOutbox(10, new Date())
+    for (let i = 0; i < MAX_ATTEMPTS; i++) await flushOutbox(10, afterBackoff(i))
     expect(errors).toHaveBeenCalledWith(expect.stringContaining('giving up'), expect.anything())
   })
 })

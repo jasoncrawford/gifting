@@ -286,15 +286,15 @@ export class Comment {
     })
     const audience = await Subscription.audienceFor(idea, [author.id], ctx.tx)
     const recipients = new Set([...audience.map((p) => p.id), ...taggedIds])
-    for (const personId of recipients) {
-      await ctx.queueEmail({
+    await ctx.queueEmails(
+      [...recipients].map((personId) => ({
         personId,
-        kind: 'comment',
+        kind: 'comment' as const,
         dedupeKey: `comment:${comment.id}:${personId}`,
         payload: { ideaId: idea.id, commentId: comment.id },
-        sendNow: true,
-      })
-    }
+      })),
+      { sendNow: true },
+    )
     ctx.signal({ kind: 'comment_added', eventId: idea.eventId, ideaId: idea.id, actorId: author.id, idea: facts })
     return comment
   }

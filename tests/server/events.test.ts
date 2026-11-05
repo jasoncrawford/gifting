@@ -6,6 +6,7 @@ import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { clearTestMail, setMailerForTest } from '../../server/email/mailer.js'
 import { withTx } from '../../server/db.js'
+import { MAX_ATTEMPTS } from '../../server/models/outbox.js'
 import { Person } from '../../server/models/person.js'
 import { RateLimit } from '../../server/models/rate-limit.js'
 import { bearer, tokenFor } from './helpers/auth.js'
@@ -77,6 +78,41 @@ afterEach(() => {
 })
 
 describe('creating an event', () => {
+  describe('naming the same contact twice', () => {
+    // A contact with no address, from an earlier event.
+    const contact = async () => {
+      const { alex, zoeId } = await christmas()
+      return { alex, zoeId }
+    }
+    const create = (who: Actor, people: unknown[]) =>
+      call(who, 'POST', '/events', { kind: 'one_time', title: 'Picnic', date: '2082-06-01', people })
+
+    it('merges once and lists the person once, whichever entry carries the address', async () => {
+      for (const order of ['address last', 'address first', 'address twice'] as const) {
+        const { alex, zoeId } = await contact()
+        const holder = await actor('Holder')
+        const plain = { personId: zoeId, getsGifts: true }
+        const withAddress = { personId: zoeId, email: holder.email, participates: true }
+        const people = order === 'address last' ? [plain, withAddress]
+          : order === 'address first' ? [withAddress, plain]
+            : [withAddress, { ...withAddress, email: holder.email.toUpperCase() }]
+        const res = await create(alex, people)
+        expect(res.status, order).toBe(201)
+        const rows = await sql`select person_id, gets_gifts, participates from event_members where event_id = ${res.json.id} and person_id <> ${alex.id}`
+        expect(rows.map((r) => r.person_id), order).toEqual([holder.id])
+        expect(rows[0].participates, order).toBe(true)
+        expect(await Person.get(zoeId), order).toBeNull()
+      }
+    })
+
+    it('refuses two different addresses for one person instead of dropping one', async () => {
+      const { alex, zoeId } = await contact()
+      const res = await create(alex, [{ personId: zoeId, email: addr('one') }, { personId: zoeId, email: addr('two') }])
+      expect(res.status).toBe(400)
+      expect(res.json.error).toContain('two different email addresses')
+    })
+  })
+
   it('adds the creator, makes the first occurrence and invites each other participant once', async () => {
     const { alex, ben, eventId, occurrenceId, zoeId } = await christmas()
 
@@ -520,6 +556,106 @@ describe('adding people', () => {
     expect(withAccount.text).not.toContain(carla.email)
     expect((await invitations(eventId)).map((r) => r.email).sort()).toEqual([ben.email, carla.email, fresh].sort())
     expect((await call(alex, 'GET', `/events/${eventId}`)).json.members).toHaveLength(5)
+  })
+
+  describe('correcting a bounced address to one that already has an account', () => {
+    const bounced = async (alex: Actor, eventId: string) => {
+      const added = await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Dana', email: addr('dana'), getsGifts: false, participates: true })
+      expect(added.status).toBe(201)
+      await backgroundSettled()
+      const dana = added.json.member.person.id as string
+      await sql`update people set email_status = 'bounced' where id = ${dana}`
+      return dana
+    }
+    const capture = () => {
+      const sent: string[] = []
+      setMailerForTest(async (m) => {
+        sent.push(m.to)
+        return { id: randomUUID() }
+      })
+      return sent
+    }
+
+    it('invites them to this event, once, when they are newly taking part', async () => {
+      const { alex, eventId } = await christmas()
+      const dana = await bounced(alex, eventId)
+      const holder = await actor('Holder')
+      const sent = capture()
+      const res = await call(alex, 'PATCH', `/events/${eventId}/members/${dana}`, { email: holder.email })
+      expect(res.status).toBe(200)
+      await backgroundSettled()
+      expect(res.json.member.person.id).toBe(holder.id)
+      expect(sent).toEqual([holder.email])
+      expect((await invitations(eventId)).filter((r) => r.dedupe_key === `invitation:${eventId}:${holder.id}`)).toHaveLength(1)
+    })
+
+    it('sends nothing to someone already taking part in the event', async () => {
+      const { alex, ben, eventId } = await christmas()
+      const dana = await bounced(alex, eventId)
+      await backgroundSettled()
+      const sent = capture()
+      const res = await call(alex, 'PATCH', `/events/${eventId}/members/${dana}`, { email: ben.email })
+      expect(res.status).toBe(200)
+      await backgroundSettled()
+      expect(res.json.member.person.id).toBe(ben.id)
+      expect(sent).toEqual([])
+    })
+
+    it('sends nothing when the merged person only gets gifts here', async () => {
+      const { alex, eventId } = await christmas()
+      const dana = await bounced(alex, eventId)
+      await sql`update event_members set participates = false, gets_gifts = true where event_id = ${eventId} and person_id = ${dana}`
+      const holder = await actor('Holder')
+      const sent = capture()
+      const res = await call(alex, 'PATCH', `/events/${eventId}/members/${dana}`, { email: holder.email })
+      expect(res.status).toBe(200)
+      await backgroundSettled()
+      expect(sent).toEqual([])
+    })
+  })
+
+  describe('an invitation that ran out of attempts', () => {
+    const lost = async (alex: Actor, eventId: string) => {
+      const dana = (await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Dana', email: addr('dana'), participates: true })).json.member.person.id as string
+      await backgroundSettled()
+      await sql`update email_outbox set sent_at = null, attempts = ${MAX_ATTEMPTS} where dedupe_key = ${`invitation:${eventId}:${dana}`}`
+      return dana
+    }
+
+    it('is replaced when the person is invited again, and sends', async () => {
+      const { alex, eventId } = await christmas()
+      const dana = await lost(alex, eventId)
+      const sent: string[] = []
+      setMailerForTest(async (m) => {
+        sent.push(m.to)
+        return { id: randomUUID() }
+      })
+      expect((await call(alex, 'DELETE', `/events/${eventId}/members/${dana}`)).status).toBe(200)
+      expect((await call(alex, 'POST', `/events/${eventId}/members`, { personId: dana, getsGifts: false, participates: true })).status).toBe(201)
+      await backgroundSettled()
+      expect(sent).toHaveLength(1)
+      const rows = (await invitations(eventId)).filter((r) => r.person_id === dana)
+      expect(rows).toHaveLength(1)
+      expect(rows[0].attempts).toBe(1)
+      expect(rows[0].sent_at).not.toBeNull()
+    })
+
+    it('still dedupes one that is on its way or has gone', async () => {
+      const { alex, eventId } = await christmas()
+      const dana = await lost(alex, eventId)
+      // Still has attempts left: it can yet send, so no second row and no second mail.
+      await sql`update email_outbox set attempts = 1 where dedupe_key = ${`invitation:${eventId}:${dana}`}`
+      const sent: string[] = []
+      setMailerForTest(async (m) => {
+        sent.push(m.to)
+        return { id: randomUUID() }
+      })
+      await call(alex, 'DELETE', `/events/${eventId}/members/${dana}`)
+      await call(alex, 'POST', `/events/${eventId}/members`, { personId: dana, getsGifts: false, participates: true })
+      await backgroundSettled()
+      expect(sent).toEqual([])
+      expect((await invitations(eventId)).filter((r) => r.person_id === dana)).toHaveLength(1)
+    })
   })
 
   it('sends a fresh invitation to a corrected address, once per address, and not for other events', async () => {

@@ -7,7 +7,7 @@ import { env } from '../../server/env.js'
 import { sql } from '../../server/db.js'
 import { christmasFixture } from './helpers/fixtures.js'
 
-// Node 20 has no WebSocket of its own, so Realtime needs one passed in.
+// The same WebSocket transport the server passes to Realtime.
 const makeClient = (key: string) =>
   createClient(env.SUPABASE_URL, key, { auth: { persistSession: false }, realtime: { transport: ws as never } })
 
@@ -28,7 +28,7 @@ const COLUMNS: Record<string, string[]> = {
   idea_subscriptions: ['idea_id', 'person_id', 'state', 'created_at', 'updated_at'],
   login_tokens: ['id', 'person_id', 'token_hash', 'purpose', 'next', 'new_email', 'expires_at', 'used_at', 'created_at', 'updated_at'],
   reply_tokens: ['id', 'person_id', 'idea_id', 'event_id', 'kind', 'token', 'revoked_at', 'created_at', 'updated_at'],
-  email_outbox: ['id', 'person_id', 'kind', 'dedupe_key', 'payload', 'sent_at', 'dropped_at', 'claimed_at', 'attempts', 'created_at', 'updated_at'],
+  email_outbox: ['id', 'person_id', 'kind', 'dedupe_key', 'payload', 'sent_at', 'dropped_at', 'claimed_at', 'next_attempt_at', 'attempts', 'created_at', 'updated_at'],
   rate_limits: ['key', 'window_start', 'count'],
   activity_log: ['id', 'event_id', 'idea_id', 'actor_id', 'kind', 'details', 'created_at'],
 }

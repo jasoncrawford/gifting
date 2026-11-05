@@ -12,6 +12,7 @@ import { oneClickUrl } from '../../server/email/unsubscribe.js'
 import { runDigests } from '../../server/jobs/digests.js'
 import { runRollover } from '../../server/jobs/rollover.js'
 import { Event } from '../../server/models/event.js'
+import { MAX_ATTEMPTS } from '../../server/models/outbox.js'
 import { Person } from '../../server/models/person.js'
 import { ReplyToken } from '../../server/models/reply-token.js'
 import { setSignalerForTest } from '../../server/realtime/signal.js'
@@ -63,7 +64,7 @@ const digests = (w: W, now: Date, opts: { deadline?: number } = {}) => runDigest
 // Sends this world's unsent mail, and nothing else.
 async function flush(w: W, now: Date) {
   const rows = await sql`
-    select id from email_outbox where sent_at is null and dropped_at is null and attempts < 5
+    select id from email_outbox where sent_at is null and dropped_at is null and attempts < ${MAX_ATTEMPTS}
       and person_id in ${sql(Object.values(w.f.people).map((p) => p.id))}`
   if (rows.length > 0) await flushOutbox(rows.length, now, { ids: rows.map((r) => r.id) })
 }
@@ -221,7 +222,7 @@ describe('what a digest lists', () => {
     expect(m.text).toContain('Alex changed their mind about Bike')
     expect(m.text).not.toContain('put Bike back')
     // A row that ran out of attempts will never send, so it doesn't count as received.
-    await sql`update email_outbox set dropped_at = null, attempts = 5 where dedupe_key = ${restore.dedupe_key}`
+    await sql`update email_outbox set dropped_at = null, attempts = ${MAX_ATTEMPTS} where dedupe_key = ${restore.dedupe_key}`
     expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('Alex put Bike back on their list')
   })
 
@@ -253,8 +254,8 @@ describe('what a digest lists', () => {
     expect(m.text).not.toContain('Old name')
     expect(m.text).not.toContain('Doomed gift')
     expect(m.text).not.toContain('doomed')
-    // The deletion is in the log, with the title, and still isn't a digest.
-    expect((await sql`select details from activity_log where kind = 'deleted' and event_id = ${w.f.eventId}`)[0].details.title).toBe('Doomed gift')
+    // The deletion is in the log, without the title, and still isn't a digest.
+    expect((await sql`select details from activity_log where kind = 'deleted' and event_id = ${w.f.eventId}`)[0].details.title).toBeUndefined()
     // Only the deletion, by someone else, for someone else: Walt has nothing to read.
     const c = await addIdea(w, 'sam', 'alex', 'Short lived', at(10))
     await act(w, 'sam', 'DELETE', `/ideas/${c}`, undefined, at(11))
@@ -498,8 +499,11 @@ describe('sending', () => {
       throw new MailError('provider down', 'internal_server_error')
     })
     await digests(w, RUN(10))
-    for (let i = 0; i < 6; i++) await flush(w, RUN(10))
-    expect((await outboxOf(w, 'walt'))[0].attempts).toBe(5)
+    for (let i = 0; i <= MAX_ATTEMPTS; i++) {
+      await flush(w, RUN(10))
+      await sql`update email_outbox set next_attempt_at = null where kind = 'digest'`
+    }
+    expect((await outboxOf(w, 'walt'))[0].attempts).toBe(MAX_ATTEMPTS)
     setMailerForTest(async (m) => {
       sent.push(m)
       return { id: randomUUID() }
@@ -733,7 +737,7 @@ describe('what a digest says', () => {
     const [pia] = await sql`insert into people (name) values ('Pia') returning id`
     const priya = (await Person.get(w.p('priya')))!
     const target = (await Person.get(pia.id))!
-    await withTx((tx) => priya.mergeInto(target, tx))
+    await withTx((tx) => priya.mergeInto(target, new Date(), tx))
     const m = await digestMail(w, 'walt', SINCE0, at(9))
     expect(m.text).toContain('Giving: Sam.')
     expect(m.text).not.toContain('Someone')
@@ -765,7 +769,7 @@ describe('what a digest says', () => {
     await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
     const old = (await Person.get(w.p('walt')))!
     const target = (await Person.get(w.p('priya')))!
-    await withTx((tx) => old.mergeInto(target, tx))
+    await withTx((tx) => old.mergeInto(target, new Date(), tx))
     await digests(w, RUN(10))
     expect(await outboxOf(w, 'priya')).toHaveLength(1)
     expect(await outboxOf(w, 'walt')).toHaveLength(0)

@@ -12,7 +12,7 @@ const email = (tag: string) => `${tag}-${randomUUID().slice(0, 8)}@example.test`
 async function merge(from: { id: string }, into: { id: string }) {
   const source = await Person.get(from.id)
   const target = await Person.get(into.id)
-  await withTx((tx) => source!.mergeInto(target!, tx))
+  await withTx((tx) => source!.mergeInto(target!, new Date(), tx))
 }
 
 describe('Person finders', () => {
@@ -109,7 +109,7 @@ describe('person.mergeInto', () => {
     await sql`insert into comment_tags (comment_id, person_id) values (${f.ideas.scarfForPriya.commentIds[0]}, ${walt})`
     await sql`insert into reply_tokens (person_id, token) values (${walt}, ${randomUUID()})`
     await sql`insert into login_tokens (person_id, token_hash, purpose, expires_at)
-              values (${walt}, ${randomUUID()}, 'email_link', now())`
+              values (${walt}, ${randomUUID()}, 'email_link', now() + interval '30 days')`
     await sql`insert into email_outbox (person_id, kind, dedupe_key) values (${walt}, 'digest', ${randomUUID()})`
     await sql`insert into activity_log (event_id, actor_id, kind) values (${f.eventId}, ${walt}, 'idea_added')`
     await sql`update events set creator_id = ${walt} where id = ${f.eventId}`
@@ -119,8 +119,9 @@ describe('person.mergeInto', () => {
     const one = async (q: Promise<{ n: number }[]>) => (await q)[0].n
     expect(await one(sql`select count(*)::int n from ideas where suggested_by = ${target.id} and title = 'Jigsaw puzzle'`)).toBe(1)
     expect(await one(sql`select count(*)::int n from comment_tags where person_id = ${target.id}`)).toBe(1)
-    expect(await one(sql`select count(*)::int n from reply_tokens where person_id = ${target.id}`)).toBe(1)
-    expect(await one(sql`select count(*)::int n from login_tokens where person_id = ${target.id}`)).toBe(1)
+    // Links the merged person held end with them: anyone holding one must not become the target.
+    expect(await one(sql`select count(*)::int n from reply_tokens where person_id = ${target.id} and revoked_at is null`)).toBe(0)
+    expect(await one(sql`select count(*)::int n from login_tokens where person_id = ${target.id} and expires_at > now()`)).toBe(0)
     expect(await one(sql`select count(*)::int n from email_outbox where person_id = ${target.id}`)).toBe(1)
     expect(await one(sql`select count(*)::int n from activity_log where actor_id = ${target.id}`)).toBe(1)
     expect((await Event.get(f.eventId))?.creatorId).toBe(target.id)
@@ -229,19 +230,21 @@ describe('person.mergeInto', () => {
     expect(await n(sql`select count(*)::int n from comment_tags where comment_id = ${comment.id}`)).toBe(0)
   })
 
-  it('revokes reply addresses for ideas now hidden from the target, but not for own ideas', async () => {
+  it('revokes every reply address the merged person held, and the target\'s for ideas now hidden from them', async () => {
     const f = await christmasFixture()
     const priya = f.people.priya.id
     const add = async (ideaId: string, personId: string) =>
       (await sql`insert into reply_tokens (person_id, idea_id, token) values (${personId}, ${ideaId}, ${randomUUID()})
                  returning id`)[0].id as string
     const hidden = await add(f.ideas.scarfForPriya.id, f.people.sam.id) // moves to Priya
-    const own = await add(f.ideas.bootsForPriya.id, f.people.sam.id) // Priya's own idea
+    const merged = await add(f.ideas.puzzleForRuth.id, f.people.sam.id) // Sam's: visible to Priya, but it was Sam's
+    const own = await add(f.ideas.bootsForPriya.id, priya) // Priya's own idea
     const existing = await add(f.ideas.puzzleForRuth.id, priya) // unrelated: stays live
     const existingHidden = await add(f.ideas.scarfForPriya.id, priya) // Priya already had one
     await merge(f.people.sam, f.people.priya)
     const revoked = async (id: string) => (await sql`select revoked_at from reply_tokens where id = ${id}`)[0].revoked_at
     expect(await revoked(hidden)).not.toBeNull()
+    expect(await revoked(merged)).not.toBeNull()
     expect(await revoked(existingHidden)).not.toBeNull()
     expect(await revoked(own)).toBeNull()
     expect(await revoked(existing)).toBeNull()

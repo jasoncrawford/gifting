@@ -8,6 +8,7 @@ import { mutate, type MutationCtx } from '../mutate.js'
 import { Event } from '../models/event.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
+import { Outbox } from '../models/outbox.js'
 import { Person, personRef } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { service } from '../supabase.js'
@@ -82,6 +83,37 @@ function parseEntry(raw: unknown): Entry {
   return { name, email: isBlank(body.email) ? null : parseEntryEmail(body.email, name), toggles: { getsGifts: getsGifts ?? false, participates: participates ?? false } }
 }
 
+// Naming a contact twice means naming them once, with both entries' details. Resolving them apart would
+// fail, since an address on one entry can merge that person away before the other is reached. Two
+// different addresses can't both be right, so that is refused rather than one being dropped.
+function oneEntryPerContact(entries: Entry[]): Entry[] {
+  const byContact = new Map<string, Extract<Entry, { personId: string }>>()
+  const result: Entry[] = []
+  const on = (toggles: Toggles | null): Toggles => toggles ?? { getsGifts: false, participates: true }
+  for (const entry of entries) {
+    if (!('personId' in entry)) {
+      result.push(entry)
+      continue
+    }
+    const have = byContact.get(entry.personId)
+    if (!have) {
+      const copy = { ...entry }
+      byContact.set(entry.personId, copy)
+      result.push(copy)
+      continue
+    }
+    if (have.email !== null && entry.email !== null && String(have.email).trim().toLowerCase() !== String(entry.email).trim().toLowerCase()) {
+      throw badRequest('The same person is listed with two different email addresses. Keep the right one.')
+    }
+    have.email ??= entry.email
+    if (have.toggles !== null || entry.toggles !== null) {
+      const [a, b] = [on(have.toggles), on(entry.toggles)]
+      have.toggles = { getsGifts: a.getsGifts || b.getsGifts, participates: a.participates || b.participates }
+    }
+  }
+  return result
+}
+
 // Whether handling the entry could send an invitation or look an address up.
 function mayCharge(entry: Entry): boolean {
   if ('personId' in entry) return entry.email !== null || (entry.toggles?.participates ?? true)
@@ -118,10 +150,10 @@ async function resolve(
       submittedAddress = true
       const holder = await Person.findByEmail(email, tx)
       if (holder) {
-        await person.mergeInto(holder, tx)
+        await person.mergeInto(holder, at, tx)
         person = holder
       } else {
-        await person.changeEmail(email, at, tx)
+        await person.correctEmail(email, at, tx)
         person = (await Person.get(person.id, tx))!
       }
     }
@@ -162,6 +194,8 @@ function limiter(viewer: Person, ctx: MutationCtx, confirmed: boolean) {
   const invite = async (eventId: string, person: Person) => {
     if (person.id === viewer.id) return
     const dedupeKey = `invitation:${eventId}:${person.id}`
+    // An invitation that will never send doesn't count as having been invited.
+    await Outbox.removeDead(dedupeKey, ctx.tx)
     // Already invited to this event: no new mail, so no new count.
     if ((await ctx.tx`select 1 from email_outbox where dedupe_key = ${dedupeKey}`).length > 0) return
     await charge(person)
@@ -178,6 +212,7 @@ function limiter(viewer: Person, ctx: MutationCtx, confirmed: boolean) {
   const reinvite = async (eventId: string, person: Person) => {
     if (person.id === viewer.id || !person.email) return
     const dedupeKey = `invitation:${eventId}:${person.id}:${person.email.toLowerCase()}`
+    await Outbox.removeDead(dedupeKey, ctx.tx)
     if ((await ctx.tx`select 1 from email_outbox where dedupe_key = ${dedupeKey}`).length > 0) return
     await charge(person)
     await ctx.queueEmail({
@@ -257,7 +292,7 @@ eventRoutes.post('/', async (c) => {
   const spec = parseNewEvent(body, at)
   const raw = body.people ?? []
   if (!Array.isArray(raw) || raw.length > MAX_PEOPLE) throw badRequest(`Add up to ${MAX_PEOPLE} people.`)
-  const entries = raw.map(parseEntry)
+  const entries = oneEntryPerContact(raw.map(parseEntry))
   const confirmed = entries.some(mayCharge) ? await emailConfirmed(viewer) : false
 
   const created = await mutate(async (ctx) => {
@@ -455,13 +490,17 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
       // Giving back the same address is a correction too (the mailbox may have been full): not a merge.
       const holder = found?.id === person.id ? null : found
       await limit.charge(holder ?? person)
+      const corrected = person.email !== null
       if (holder) {
         // The address has an account (or a person): the two become one, and the existing name is shown.
-        await person.mergeInto(holder, ctx.tx)
+        // Someone already taking part here knows about the event; anyone else now in it needs telling.
+        const before = await Member.get(event.id, holder.id, ctx.tx)
+        await person.mergeInto(holder, at, ctx.tx)
         person = holder
+        const merged = (await Member.get(event.id, person.id, ctx.tx))!
+        if (corrected && merged.participates && !before?.isParticipant) await limit.invite(event.id, person)
       } else {
-        const corrected = person.email !== null
-        await person.changeEmail(email, at, ctx.tx)
+        await person.correctEmail(email, at, ctx.tx)
         person = (await Person.get(person.id, ctx.tx))!
         const current = (await Member.get(event.id, person.id, ctx.tx))!
         if (corrected && current.participates) await limit.reinvite(event.id, person)

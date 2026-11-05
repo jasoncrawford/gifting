@@ -1,6 +1,7 @@
 import type { TransactionSql } from 'postgres'
 import { sql, type Db } from '../db.js'
 import { service } from '../supabase.js'
+import { LoginToken } from './login-token.js'
 import { Member } from './member.js'
 
 type Row = {
@@ -172,6 +173,20 @@ export class Person {
     await tx`update people set email = ${email}, email_status = 'ok', updated_at = ${at} where id = ${this.id}`
   }
 
+  // Someone else gives this person an address, or corrects one that bounced. Links already sent belong
+  // to whoever held the old address, who must not get in once the account answers to a new one.
+  async correctEmail(email: string, at: Date, tx: Db): Promise<void> {
+    await this.endLinks(at, tx)
+    await this.changeEmail(email, at, tx)
+  }
+
+  // Ends every sign-in link and reply address this person still holds.
+  private async endLinks(at: Date, tx: Db): Promise<void> {
+    await LoginToken.expireOpen(this.id, at, tx)
+    await tx`update reply_tokens set revoked_at = ${at}, updated_at = ${at}
+             where person_id = ${this.id} and revoked_at is null`
+  }
+
   // A provider's report that mail to an address can't be delivered. Matches the person who holds
   // the address now, ignoring case. Idempotent and safe in any order: a complaint is never
   // replaced by a bounce, and only a change returns the person (so only a change is announced).
@@ -205,10 +220,7 @@ export class Person {
     }
     await tx`update event_members set removed_at = ${at}, updated_at = ${at}
              where person_id = ${this.id} and removed_at is null`
-    await tx`update reply_tokens set revoked_at = ${at}, updated_at = ${at}
-             where person_id = ${this.id} and revoked_at is null`
-    await tx`update login_tokens set expires_at = ${at}, updated_at = ${at}
-             where person_id = ${this.id} and used_at is null and expires_at > ${at}`
+    await this.endLinks(at, tx)
     await tx`update people set name = 'Former member', email = null, photo_path = null, auth_user_id = null,
                password_hash = null, all_email_off = true, photo_prompted_at = null,
                event_photo_prompted_at = null, deleted_at = ${at}, updated_at = ${at}
@@ -221,10 +233,14 @@ export class Person {
   // active or both removed, and a removed row contributes nothing to an active
   // one. Ideas this person suggested for the target become the target's own
   // ideas, by the data. Needs a transaction so a merge is atomic.
-  async mergeInto(target: Person, tx: TransactionSql): Promise<void> {
+  // Links this person held die here, and their rows go with the target only because a token needs
+  // an owner: whoever holds one must never get in as the target.
+  async mergeInto(target: Person, at: Date, tx: TransactionSql): Promise<void> {
     const from = this.id
     const to = target.id
     if (from === to) return
+
+    await this.endLinks(at, tx)
 
     // Event memberships: combine where both exist, move the rest.
     // Both active or both removed: OR the toggles. Otherwise the active row's win.

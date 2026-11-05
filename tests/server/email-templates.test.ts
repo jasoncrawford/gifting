@@ -549,7 +549,7 @@ describe('outbox: preferences and withheld mail', () => {
       try {
         expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 0, failed: 1 })
         expect((await rowOf(id)).sent_at).toBeNull()
-        expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 1, failed: 0 })
+        expect(await flushOutbox(5, new Date(NOW.getTime() + 3_600_000), { ids: [id] })).toMatchObject({ sent: 1, failed: 0 })
       } finally {
         err.mockRestore()
       }

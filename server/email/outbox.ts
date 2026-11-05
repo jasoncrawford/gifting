@@ -5,7 +5,7 @@ import { Event } from '../models/event.js'
 import { Idea } from '../models/idea.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
-import { MAX_ATTEMPTS } from '../models/outbox.js'
+import { MAX_ATTEMPTS, nextAttemptAt } from '../models/outbox.js'
 import { canSeeComment, ideaAccess } from '../policy/visibility.js'
 import { MailError, mailer } from './mailer.js'
 import './templates/all.js'
@@ -134,7 +134,33 @@ export async function queueOutbox(tx: Db, e: QueuedEmail): Promise<string | null
   return row ? row.id : null
 }
 
-type Claimed = { id: string; person_id: string; kind: EmailKind; dedupe_key: string; payload: Record<string, unknown> }
+// Queues many mails in one statement, so the time it takes doesn't grow with how many people get
+// mail: that count can be hidden from whoever is waiting on the request. Returns the new rows' dedupe
+// keys and ids; a key that was already queued is absent.
+export async function queueOutboxBatch(tx: Db, emails: QueuedEmail[], now: Date): Promise<Map<string, string>> {
+  if (emails.length === 0) return new Map()
+  const rows = await tx<{ id: string; dedupe_key: string }[]>`
+    insert into email_outbox (person_id, kind, dedupe_key, payload, created_at)
+    select person_id, kind, dedupe_key, payload::jsonb, ${now}
+    from unnest(
+      ${emails.map((e) => e.personId)}::uuid[],
+      ${emails.map((e) => e.kind)}::text[],
+      ${emails.map((e) => e.dedupeKey)}::text[],
+      ${emails.map((e) => JSON.stringify(e.payload))}::text[]
+    ) as t(person_id, kind, dedupe_key, payload)
+    on conflict (dedupe_key) do nothing
+    returning id, dedupe_key`
+  return new Map(rows.map((r) => [r.dedupe_key, r.id]))
+}
+
+type Claimed = {
+  id: string
+  person_id: string
+  kind: EmailKind
+  dedupe_key: string
+  payload: Record<string, unknown>
+  attempts: number
+}
 
 class SendTimeout extends Error {}
 
@@ -157,9 +183,10 @@ async function claim(limit: number, now: Date, ids?: string[]): Promise<Claimed[
   const leaseCutoff = new Date(now.getTime() - LEASE_MS)
   return sql.begin(async (tx) => {
     const rows = await tx<Claimed[]>`
-      select id, person_id, kind, dedupe_key, payload from email_outbox
+      select id, person_id, kind, dedupe_key, payload, attempts from email_outbox
       where sent_at is null and dropped_at is null and attempts < ${MAX_ATTEMPTS}
         and (claimed_at is null or claimed_at < ${leaseCutoff})
+        and (next_attempt_at is null or next_attempt_at <= ${now})
         and (${ids ?? null}::uuid[] is null or id = any(${ids ?? null}::uuid[]))
       order by created_at, id
       limit ${limit}
@@ -178,9 +205,10 @@ const release = (row: Claimed, now: Date) =>
       where id = ${row.id} and claimed_at = ${now}`.then(() => undefined)
 
 async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<'sent' | 'dropped' | 'skipped'> {
-  // Count the attempt as this row starts, and only while the lease is still ours.
+  // Count the attempt as this row starts, and only while the lease is still ours. The next try is
+  // set now, not on failure, so a function frozen mid-send waits like any other failed attempt.
   const [started] = await sql`
-    update email_outbox set attempts = attempts + 1, updated_at = ${now}
+    update email_outbox set attempts = attempts + 1, next_attempt_at = ${nextAttemptAt(row.attempts + 1, now)}, updated_at = ${now}
     where id = ${row.id} and claimed_at = ${now} returning attempts`
   if (!started) return 'skipped'
 
@@ -232,8 +260,8 @@ export type FlushOptions = {
   sendTimeoutMs?: number
 }
 
-// Sends unsent outbox rows. A failure leaves the row unsent for a later flush, up
-// to MAX_ATTEMPTS, and never throws. A timed-out send keeps its lease, since the
+// Sends unsent outbox rows that are due. A failure leaves the row unsent for a later
+// flush once its wait is over, up to MAX_ATTEMPTS, and never throws. A timed-out send keeps its lease, since the
 // mail may have gone out; the retry after the lease expires reuses the dedupe key
 // as the provider's idempotency key.
 export async function flushOutbox(
