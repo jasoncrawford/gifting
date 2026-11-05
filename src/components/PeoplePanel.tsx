@@ -1,9 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
 import type { EventDetail, Member } from '../lib/events'
 import { Button } from './Button'
 import { FormError } from './FormError'
+import { Modal } from './Modal'
 import './PeoplePanel.css'
 
 type Props = {
@@ -27,8 +29,21 @@ function togglesFor(m: Member, isSelf: boolean, viewerIsCreator: boolean) {
 // Who is on the event: a short list, with the changes the viewer is allowed to make.
 export function PeoplePanel({ event, viewerId }: Props) {
   const queryClient = useQueryClient()
+  const root = useRef<HTMLElement>(null)
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [leaving, setLeaving] = useState(false)
+  // Where focus goes once the list has changed: the control that took the place of the one used.
+  const [focusKey, setFocusKey] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!focusKey) return
+    const el = root.current?.querySelector<HTMLElement>(`[data-focus-key="${focusKey}"]`)
+    if (el) {
+      el.focus()
+      setFocusKey(null)
+    }
+  }, [focusKey, event])
 
   async function run(work: () => Promise<unknown>) {
     setError(null)
@@ -45,8 +60,18 @@ export function PeoplePanel({ event, viewerId }: Props) {
 
   const patch = (personId: string, json: object) => run(() => api(`/api/events/${event.id}/members/${personId}`, { method: 'PATCH', json }))
 
+  async function remove(personId: string) {
+    if (await run(() => api(`/api/events/${event.id}/members/${personId}`, { method: 'DELETE' }))) setFocusKey(`add-back-${personId}`)
+  }
+
+  async function addBack({ person, getsGifts, participates }: EventDetail['removedMembers'][number]) {
+    // As they were when they left.
+    if (await run(() => api(`/api/events/${event.id}/members`, { method: 'POST', json: { personId: person.id, getsGifts, participates } })))
+      setFocusKey(`person-${person.id}`)
+  }
+
   return (
-    <section className="people-panel" aria-label="People">
+    <section ref={root} className="people-panel" aria-label="People">
       <details>
         <summary>People ({event.members.length})</summary>
         <div className="people-panel-body">
@@ -62,7 +87,10 @@ export function PeoplePanel({ event, viewerId }: Props) {
                       className="people-panel-rename"
                       onSubmit={async (e) => {
                         e.preventDefault()
-                        if (renaming.name.trim() && (await patch(m.person.id, { name: renaming.name.trim() }))) setRenaming(null)
+                        if (renaming.name.trim() && (await patch(m.person.id, { name: renaming.name.trim() }))) {
+                          setRenaming(null)
+                          setFocusKey(`correct-${m.person.id}`)
+                        }
                       }}
                     >
                       <label>
@@ -78,7 +106,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
                     </form>
                   ) : (
                     <>
-                      <span className="people-panel-name">
+                      <span className="people-panel-name" tabIndex={-1} data-focus-key={`person-${m.person.id}`}>
                         {name}
                         {isSelf && ' (you)'}
                       </span>
@@ -106,17 +134,18 @@ export function PeoplePanel({ event, viewerId }: Props) {
                           </label>
                         )}
                         {m.canCorrectName && (
-                          <Button variant="quiet" aria-label={`Correct name for ${name}`} onClick={() => setRenaming({ id: m.person.id, name })}>
+                          <Button variant="quiet" aria-label={`Correct name for ${name}`} data-focus-key={`correct-${m.person.id}`} onClick={() => setRenaming({ id: m.person.id, name })}>
                             Correct name
                           </Button>
                         )}
                         {event.viewerIsCreator && !isSelf && (
-                          <Button
-                            variant="quiet"
-                            aria-label={`Remove ${name}`}
-                            onClick={() => void run(() => api(`/api/events/${event.id}/members/${m.person.id}`, { method: 'DELETE' }))}
-                          >
+                          <Button variant="quiet" aria-label={`Remove ${name}`} onClick={() => void remove(m.person.id)}>
                             Remove
+                          </Button>
+                        )}
+                        {isSelf && (
+                          <Button variant="quiet" data-focus-key="leave" onClick={() => setLeaving(true)}>
+                            Leave this event
                           </Button>
                         )}
                       </div>
@@ -131,13 +160,14 @@ export function PeoplePanel({ event, viewerId }: Props) {
             <div className="people-panel-removed">
               <h3>Removed</h3>
               <ul className="people-panel-list">
-                {event.removedMembers.map(({ person }) => (
-                  <li key={person.id} className="people-panel-row">
-                    <span className="people-panel-name">{person.name}</span>
+                {event.removedMembers.map((removed) => (
+                  <li key={removed.person.id} className="people-panel-row">
+                    <span className="people-panel-name">{removed.person.name}</span>
                     <Button
                       variant="quiet"
-                      aria-label={`Add back ${person.name}`}
-                      onClick={() => void run(() => api(`/api/events/${event.id}/members`, { method: 'POST', json: { personId: person.id } }))}
+                      aria-label={`Add back ${removed.person.name}`}
+                      data-focus-key={`add-back-${removed.person.id}`}
+                      onClick={() => void addBack(removed)}
                     >
                       Add back
                     </Button>
@@ -149,6 +179,61 @@ export function PeoplePanel({ event, viewerId }: Props) {
           <FormError>{error}</FormError>
         </div>
       </details>
+      {leaving && (
+        <LeaveDialog
+          event={event}
+          viewerId={viewerId}
+          onClose={() => {
+            setLeaving(false)
+            setFocusKey('leave')
+          }}
+        />
+      )}
     </section>
+  )
+}
+
+// Asks before the viewer steps off the event, and takes them home once they have.
+function LeaveDialog({ event, viewerId, onClose }: { event: EventDetail; viewerId: string; onClose: () => void }) {
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const title = useId()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function leave() {
+    setBusy(true)
+    setError(null)
+    try {
+      await api(`/api/events/${event.id}/members/${viewerId}`, { method: 'PATCH', json: { getsGifts: false, participates: false } })
+    } catch (err) {
+      setError(failure(err))
+      setBusy(false)
+      return
+    }
+    // What was cached about this event is no longer theirs to see.
+    queryClient.removeQueries({ queryKey: ['event', event.id] })
+    await queryClient.invalidateQueries({ queryKey: ['events'] })
+    navigate('/')
+  }
+
+  return (
+    <Modal labelledBy={title} onClose={onClose}>
+      <h2 id={title}>Leave this event?</h2>
+      <p>
+        {event.viewerIsCreator
+          ? 'You made this event, so it will be handed over to whoever has been taking part the longest. You will stop seeing it, and someone on it can add you back later.'
+          : 'You will stop seeing this event, and someone on it can add you back later.'}
+      </p>
+      <FormError>{error}</FormError>
+      <div className="modal-actions">
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button busy={busy} onClick={() => void leave()}>
+          Leave event
+        </Button>
+      </div>
+    </Modal>
   )
 }

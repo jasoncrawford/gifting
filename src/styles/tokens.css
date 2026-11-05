@@ -20,6 +20,9 @@
   /* Derived from the colors above, for secondary text and field edges. */
   --ink-muted: color-mix(in srgb, var(--ink) 80%, var(--white));
   --edge: color-mix(in srgb, var(--ink) 60%, var(--white));
+  /* Text for something set aside (a No, a changed mind), and the hairline between list rows. */
+  --ink-set-aside: #36504a;
+  --hairline: #e2eae6;
 
   --font-heading: 'Bricolage Grotesque', system-ui, sans-serif;
   --font-body: 'Figtree', system-ui, sans-serif;

@@ -289,14 +289,18 @@ eventRoutes.get('/:id', async (c) => {
     recurrence: event.recurrence,
     occurrenceId: current?.id ?? null,
     date: current?.date ?? null,
+    // Once every occurrence has passed, the last is still the current one, but it can't be changed.
+    isPast: current ? current.date < today(at) : false,
     pastOccurrences: occurrences
       .filter((o) => o.id !== current?.id && o.date < today(at))
-      .map((o) => ({ id: o.id, date: o.date })),
+      .map((o) => ({ id: o.id, date: o.date, isPast: true })),
     viewerIsCreator: viewer.id === event.creatorId,
     viewerDigestOn: member.digestOn,
     members: members.map((m) => memberView(event, m, people.get(m.personId)!)),
     // Offered so a participant can bring someone back by id, as they may have no email to type.
-    removedMembers: removed.filter((m) => !people.get(m.personId)!.isDeleted).map((m) => ({ person: personRef(people.get(m.personId)!) })),
+    removedMembers: removed
+      .filter((m) => !people.get(m.personId)!.isDeleted)
+      .map((m) => ({ person: personRef(people.get(m.personId)!), getsGifts: m.getsGifts, participates: m.participates })),
   })
 })
 

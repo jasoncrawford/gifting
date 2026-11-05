@@ -26,7 +26,13 @@
   background: transparent;
   color: var(--ink-muted);
   cursor: grab;
-  touch-action: none;
+  /* Panning is left alone until the hold has picked the row up. */
+  touch-action: manipulation;
+}
+.grip-spacer {
+  flex: none;
+  width: 44px;
+  height: 44px;
 }
 .grip:active {
   cursor: grabbing;

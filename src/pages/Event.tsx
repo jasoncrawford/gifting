@@ -61,8 +61,10 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   const [added, setAdded] = useState(false)
   const inviteButton = useRef<HTMLButtonElement>(null)
 
-  const readOnly = occurrenceId !== event.occurrenceId
-  const date = (readOnly ? event.pastOccurrences.find((o) => o.id === occurrenceId)?.date : event.date) ?? undefined
+  // An earlier occurrence, or the current one once it has passed (when all have, the last stays current).
+  const earlier = occurrenceId !== event.occurrenceId
+  const readOnly = earlier || event.isPast
+  const date = (earlier ? event.pastOccurrences.find((o) => o.id === occurrenceId)?.date : event.date) ?? undefined
   const shown = useHeldWhile<EventView | undefined>(isDragging, view.data)
   const dragging = useMemo(() => ({ isDragging, setDragging }), [isDragging])
   const justAdded = useCallback(() => setAdded(true), [])
@@ -108,17 +110,19 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
         {shown && person && (
           <div className="event-columns">
             {shown.wishList && <WishList ideas={shown.wishList} recipientId={person.id} actions={actions} readOnly={readOnly} />}
-            <section className="event-others" aria-labelledby="others-title">
-              <div className="event-others-head">
-                <h2 id="others-title">Everyone else</h2>
-                <p>People only see the ideas they added for themselves, marked in yellow. Everything else here stays hidden from the person it's for.</p>
-              </div>
-              <div className="event-cards">
-                {shown.recipients.map((r) => (
-                  <RecipientCard key={r.person.id} recipient={r} nameOf={nameOf} actions={actions} readOnly={readOnly} />
-                ))}
-              </div>
-            </section>
+            {shown.recipients.length > 0 && (
+              <section className="event-others" aria-labelledby="others-title">
+                <div className="event-others-head">
+                  <h2 id="others-title">Everyone else</h2>
+                  <p>People only see the ideas they added for themselves, marked in yellow. Everything else here stays hidden from the person it's for.</p>
+                </div>
+                <div className="event-cards">
+                  {shown.recipients.map((r) => (
+                    <RecipientCard key={r.person.id} recipient={r} nameOf={nameOf} actions={actions} readOnly={readOnly} />
+                  ))}
+                </div>
+              </section>
+            )}
           </div>
         )}
 

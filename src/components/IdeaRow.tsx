@@ -22,7 +22,7 @@ const comments = (n: number) => (n === 0 ? 'No comments yet' : n === 1 ? '1 comm
 // One idea for someone else: title, who suggested it, comments and the group's decision.
 export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onDeleted }: Props) {
   return (
-    <div className={idea.sunk ? 'idea-row idea-row-sunk' : 'idea-row'}>
+    <div className={idea.sunk ? 'idea-row idea-row-sunk' : 'idea-row'} data-idea-id={idea.id}>
       <div className="idea-row-top">
         {handle}
         <Link to={`/ideas/${idea.id}`} className="idea-row-title">

@@ -354,7 +354,21 @@ describe('reading events', () => {
     const detail = await call(alex, 'GET', `/events/${rec.id}`)
     expect(detail.json.date).toBe('2026-11-10')
     expect(detail.json.pastOccurrences.map((o: any) => o.date)).toEqual(['2024-11-10', '2025-11-10'])
+    expect(detail.json.pastOccurrences.every((o: any) => o.isPast === true)).toBe(true)
+    expect(detail.json.isPast).toBe(false)
     expect((await call(alex, 'GET', '/events?scope=nope')).status).toBe(400)
+  })
+
+  it('says when the only occurrence has passed, so the current one is not offered for editing', async () => {
+    const { alex, eventId, occurrenceId } = await christmas()
+    expect((await call(alex, 'GET', `/events/${eventId}`)).json.isPast).toBe(false)
+    // The last occurrence stays "current" once all have passed, and is marked as past.
+    await sql`update occurrences set date = '2026-11-03' where id = ${occurrenceId}`
+    const detail = await call(alex, 'GET', `/events/${eventId}`)
+    expect(detail.json).toMatchObject({ occurrenceId, date: '2026-11-03', isPast: true, pastOccurrences: [] })
+    // Today is not past.
+    await sql`update occurrences set date = '2026-11-04' where id = ${occurrenceId}`
+    expect((await call(alex, 'GET', `/events/${eventId}`)).json.isPast).toBe(false)
   })
 
   it('has no idea counts or activity fields in the list', async () => {
@@ -751,7 +765,8 @@ describe('changing a person on an event', () => {
     const { alex, ben, eventId, zoeId } = await christmas()
     await call(alex, 'DELETE', `/events/${eventId}/members/${zoeId}`)
     const detail = await call(ben, 'GET', `/events/${eventId}`)
-    expect(detail.json.removedMembers).toEqual([{ person: { id: zoeId, name: 'Zoe', photoUrl: null } }])
+    // What she had when she left comes with her, so Add back can restore it.
+    expect(detail.json.removedMembers).toEqual([{ person: { id: zoeId, name: 'Zoe', photoUrl: null }, getsGifts: true, participates: false }])
     expect(detail.json.members.map((m: any) => m.person.id)).not.toContain(zoeId)
     // Zoe has no email and is no longer a contact, but the event's own list can offer her back.
     const back = await call(ben, 'POST', `/events/${eventId}/members`, { personId: zoeId, getsGifts: true, participates: false })

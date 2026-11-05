@@ -37,6 +37,7 @@ export function DecisionPill({ title, decision, givers, onCycle }: Props) {
       type="button"
       className={`pill pill-${decision} pill-button`}
       aria-label={`Decision for ${title}: ${text}. Tap to change to ${WORD[NEXT[decision]]}.`}
+      data-focus-target
       onClick={onCycle}
     >
       {body}

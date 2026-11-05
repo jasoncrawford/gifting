@@ -45,10 +45,13 @@ export type EventDetail = {
   image: string | null
   occurrenceId: string | null
   date: string | null
-  pastOccurrences: { id: string; date: string }[]
+  // The current occurrence has passed (every one has), so nothing on it can change.
+  isPast: boolean
+  pastOccurrences: { id: string; date: string; isPast: true }[]
   viewerIsCreator: boolean
   members: Member[]
-  removedMembers: { person: PersonRef }[]
+  // What they had when they left, so adding them back restores it.
+  removedMembers: { person: PersonRef; getsGifts: boolean; participates: boolean }[]
 }
 
 export type Decision = 'considering' | 'yes' | 'no'

@@ -37,7 +37,7 @@
   align-items: center;
   gap: 0 16px;
   padding: 4px 0;
-  border-top: 1px solid #e2eae6;
+  border-top: 1px solid var(--hairline);
 }
 .people-panel-name {
   font-weight: 700;

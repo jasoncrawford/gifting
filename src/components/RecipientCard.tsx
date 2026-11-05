@@ -4,6 +4,7 @@ import type { EventView, GroupIdea } from '../lib/events'
 import type { Actions } from '../lib/ideaActions'
 import { NEXT } from '../lib/ideaActions'
 import { paperForId, ribbonFor } from '../lib/paper'
+import { useRefocus } from '../lib/refocus'
 import { Avatar } from './Avatar'
 import { IdeaRow } from './IdeaRow'
 import { InlineAdd } from './InlineAdd'
@@ -27,14 +28,17 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
   const titleId = `card-${person.id}`
   const style = { '--card-ribbon': ribbonFor(person.id).ribbon } as CSSProperties
   const focusInput = () => input.current?.focus()
+  const refocus = useRefocus()
 
   return (
     <article className="recipient-card" aria-labelledby={titleId}>
       <Paper pattern={paperForId(person.id)} className="recipient-band">
         <span className="recipient-ribbon" style={style} aria-hidden="true" />
-        <div className="recipient-name">
-          <Avatar person={person} size={44} />
-          <h3 id={titleId}>{person.name}</h3>
+        <div className="recipient-band-inner">
+          <div className="recipient-name">
+            <Avatar person={person} size={44} />
+            <h3 id={titleId}>{person.name}</h3>
+          </div>
         </div>
       </Paper>
       <div className="recipient-body">
@@ -64,7 +68,11 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
                 suggester={nameOf(idea.suggestedBy)}
                 handle={handle}
                 readOnly={readOnly}
-                onCycle={() => actions.decide(idea, NEXT[idea.decision])}
+                onCycle={() => {
+                  // The row may move; keep the keyboard on its button.
+                  refocus(`[data-idea-id="${idea.id}"] [data-focus-target]`)
+                  actions.decide(idea, NEXT[idea.decision])
+                }}
                 onDeleted={focusInput}
               />
             )}

@@ -131,7 +131,12 @@ for (const { label, size } of VIEWPORTS) {
       await expect(pill).toHaveAttribute('aria-label', /Yes.*change to No/i)
       await pill.click()
       await expect(pill).toHaveText('No')
+      // The row moved to the bottom, and the keyboard user is still on its button.
+      await expect(pill).toBeFocused()
       await expect(candle.getByRole('link', { name: 'Candle' })).toHaveCSS('text-decoration-line', 'line-through')
+      // A sunk row's title lines up with the others, where the grip would have been.
+      const left = (l: Locator) => l.evaluate((el) => el.getBoundingClientRect().left)
+      expect(await left(candle.getByRole('link', { name: 'Candle' }))).toBe(await left(boots.getByRole('link', { name: 'Waterproof boots' })))
 
       // A no from the top of the list sinks below the rest, joining the other no, in its old order.
       await scarf.getByRole('button', { name: /^Decision/ }).click() // yes -> no
@@ -144,6 +149,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect.poll(() => titlesIn(priya)).toEqual(['Waterproof boots', 'Wool scarf', 'Candle'])
       await scarf.getByRole('button', { name: /^Decision/ }).click() // no -> considering
       await expect(scarf.getByRole('button', { name: /^Decision/ })).toHaveText('Considering')
+      await expect(scarf.getByRole('button', { name: /^Decision/ })).toBeFocused()
       await expect.poll(() => titlesIn(priya)).toEqual(['Wool scarf', 'Waterproof boots', 'Candle'])
       await expect(scarf.getByRole('link')).toHaveCSS('text-decoration-line', 'none')
       await expectNoHorizontalScroll(page)
@@ -187,10 +193,31 @@ for (const { label, size } of VIEWPORTS) {
       await expect(ruth.getByRole('alert')).toHaveText(/We couldn't add that idea/)
       await expect(box).toHaveValue('Gloves')
       await ruth.getByRole('button', { name: 'Try again' }).click()
+      await expect(box).toBeFocused()
       await expect(rowIn(ruth, 'Gloves')).toBeVisible()
       await expect(box).toHaveValue('')
       await expect(ruth.getByRole('alert')).toHaveCount(0)
       expect(await titlesIn(ruth)).toEqual(['Jigsaw puzzle', 'Slippers', 'Gloves'])
+    })
+
+    test('typing the next idea while one is saving is not lost', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      const ruth = card(page, 'Ruth')
+      const box = addBox(ruth, 'Add an idea for Ruth')
+      await page.route('**/api/occurrences/*/ideas', async (route) => {
+        await new Promise((r) => setTimeout(r, 600))
+        await route.continue()
+      })
+      await box.fill('Slippers')
+      await box.press('Enter')
+      await box.pressSequentially('Gloves')
+      await expect(rowIn(ruth, 'Slippers')).toBeVisible()
+      await expect(box).toHaveValue('Gloves')
+      await box.press('Enter')
+      await expect(rowIn(ruth, 'Gloves')).toBeVisible()
+      await expect(box).toHaveValue('')
     })
 
     test('a 200-character title wraps instead of scrolling the page', async ({ page }) => {
@@ -220,7 +247,7 @@ for (const { label, size } of VIEWPORTS) {
       await wish.getByRole('button', { name: 'Reorder Gloves' }).focus()
       await page.keyboard.press('Space')
       const announced = page.locator('[id^="DndLiveRegion"]').first()
-      await expect(announced).toContainText('Gloves')
+      await expect(announced).toHaveText('Picked up Gloves. It is in position 3 of 3.')
       // dnd-kit starts listening for arrows a tick after the pick-up; a person is never that quick.
       await page.waitForTimeout(200)
       // Each step is heard before the next, as it would be by a person.
@@ -258,6 +285,52 @@ for (const { label, size } of VIEWPORTS) {
       await expect.poll(() => titlesIn(card(page, 'Priya'))).toEqual(['Waterproof boots', 'Wool scarf'])
     })
 
+    test('a touch swipe from the grip scrolls; a held touch picks the row up', async ({ browser }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      const context = await browser.newContext({ baseURL: WEB, hasTouch: true, viewport: size })
+      const page = await context.newPage()
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      const priya = card(page, 'Priya')
+      await expect.poll(() => titlesIn(priya)).toEqual(['Wool scarf', 'Waterproof boots'])
+      const cdp = await context.newCDPSession(page)
+      const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', x: number, y: number) =>
+        cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] })
+
+      await priya.getByRole('button', { name: 'Reorder Waterproof boots' }).scrollIntoViewIfNeeded()
+      const grip = (await priya.getByRole('button', { name: 'Reorder Waterproof boots' }).boundingBox())!
+      const x = grip.x + grip.width / 2
+      const y = grip.y + grip.height / 2
+
+      // A quick swipe up from the grip: no pick-up.
+      await touch('touchStart', x, y)
+      for (let i = 1; i <= 6; i++) await touch('touchMove', x, y - i * 15)
+      await touch('touchEnd', x, y - 90)
+      await page.waitForTimeout(300)
+      expect(await titlesIn(priya)).toEqual(['Wool scarf', 'Waterproof boots'])
+
+      // Held first, then moved: the row is picked up and dropped above the scarf.
+      await priya.getByRole('button', { name: 'Reorder Waterproof boots' }).scrollIntoViewIfNeeded()
+      await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))))
+      const now = (await priya.getByRole('button', { name: 'Reorder Waterproof boots' }).boundingBox())!
+      const hy = now.y + now.height / 2
+      await touch('touchStart', x, hy)
+      await page.waitForTimeout(400)
+      const goal = (await rowIn(priya, 'Wool scarf').boundingBox())!
+      for (let i = 1; i <= 10; i++) {
+        await touch('touchMove', x, hy + ((goal.y + 4 - hy) * i) / 10)
+        await page.waitForTimeout(20)
+      }
+      // A finger rests and wobbles a little before letting go; the rows settle under it.
+      for (let i = 0; i < 4; i++) {
+        await touch('touchMove', x + (i % 2), goal.y + 4)
+        await page.waitForTimeout(80)
+      }
+      await touch('touchEnd', x, goal.y + 4)
+      await expect.poll(() => titlesIn(priya)).toEqual(['Waterproof boots', 'Wool scarf'])
+      await context.close()
+    })
+
     test('"I changed my mind" and "Put it back" work, and others see the tag', async ({ page, browser }) => {
       const f = await seed('christmas')
       await quiet(f.people.priya, f.people.sam)
@@ -266,10 +339,16 @@ for (const { label, size } of VIEWPORTS) {
       await addIdea(wish, 'Add an idea for yourself', 'Hat')
       const boots = rowIn(wish, 'Waterproof boots')
       await boots.getByRole('button', { name: 'I changed my mind' }).click()
-      await expect(boots.getByRole('button', { name: 'Put it back' })).toBeVisible()
+      await expect(boots.getByRole('button', { name: 'Put it back' })).toBeFocused()
       await expect(boots.getByRole('link')).toHaveCSS('text-decoration-line', 'line-through')
+      const bootsLeft = await boots.getByRole('link').evaluate((el) => el.getBoundingClientRect().left)
+      const hatLeft = await rowIn(wish, 'Hat').getByRole('link').evaluate((el) => el.getBoundingClientRect().left)
+      expect(bootsLeft).toBe(hatLeft)
       await expect.poll(() => titlesIn(wish)).toEqual(['Hat', 'Waterproof boots'])
       await expect(wish.getByRole('button', { name: 'Reorder Waterproof boots' })).toHaveCount(0)
+      for (const link of await wish.getByRole('link').all()) {
+        expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      }
 
       const sam = await second(browser, f.people.sam, `/events/${f.eventId}`)
       const seen = rowIn(card(sam.page, 'Priya'), 'Waterproof boots')
@@ -277,7 +356,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(seen.getByRole('link')).toHaveCSS('text-decoration-line', 'line-through')
 
       await boots.getByRole('button', { name: 'Put it back' }).click()
-      await expect(boots.getByRole('button', { name: 'I changed my mind' })).toBeVisible()
+      await expect(boots.getByRole('button', { name: 'I changed my mind' })).toBeFocused()
       await expect.poll(() => titlesIn(wish)).toEqual(['Waterproof boots', 'Hat'])
       await sam.page.reload()
       await expect(rowIn(card(sam.page, 'Priya'), 'Waterproof boots')).toBeVisible()
@@ -335,6 +414,10 @@ for (const { label, size } of VIEWPORTS) {
       await expect(rowIn(card(page, 'Priya'), 'Wool scarf').getByRole('button', { name: /More actions/ })).toHaveCount(0)
       await addIdea(card(page, 'Priya'), 'Add an idea for Priya', 'Candle')
       await expect(rowIn(card(page, 'Priya'), 'Candle').getByRole('button', { name: /More actions/ })).toBeVisible()
+      // Every title is a 44px target.
+      for (const link of await card(page, 'Priya').getByRole('link').all()) {
+        expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      }
     })
 
     test('empty states: a recipient card focused by the viewer, and an empty wish list', async ({ page }) => {
@@ -381,6 +464,55 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
     })
 
+    test('an event whose only occurrence has passed is read-only', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await sql`update occurrences set date = '2025-12-25' where event_id = ${f.eventId}`
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      await expect(page.getByText(/This occasion has passed/)).toBeVisible()
+      await expect(card(page, 'Priya').getByRole('link', { name: 'Wool scarf' })).toBeVisible()
+      await expect(page.getByRole('textbox')).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Reorder/ })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /^Decision/ })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: /More actions/ })).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Invite someone' })).toHaveCount(0)
+      await expect(page.getByRole('region', { name: 'People' })).toHaveCount(0)
+      await expectNoHorizontalScroll(page)
+      await expectAccessible(page)
+
+      await open(page, f.people.priya, `/events/${f.eventId}`)
+      await expect(wishList(page).getByRole('button', { name: 'I changed my mind' })).toHaveCount(0)
+      await expect(wishList(page).getByRole('textbox')).toHaveCount(0)
+    })
+
+    test('someone who is the only one with a card sees no "Everyone else"', async ({ page }) => {
+      const f = await seed('birthday')
+      await quiet(f.people.theo, f.people.ben)
+      await open(page, f.people.theo, `/events/${f.eventId}`)
+      await expect(wishList(page)).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Everyone else' })).toHaveCount(0)
+      await expect(page.getByRole('article')).toHaveCount(0)
+      await expectNoHorizontalScroll(page)
+      await open(page, f.people.ben, `/events/${f.eventId}`)
+      await expect(card(page, 'Theo')).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Everyone else' })).toBeVisible()
+    })
+
+    test('the band ribbon runs the full height of the band, from the paper edges', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      const ruth = card(page, 'Ruth')
+      const geometry = await ruth.evaluate((el) => {
+        const band = el.querySelector('.recipient-band')!.getBoundingClientRect()
+        const ribbon = el.querySelector('.recipient-ribbon')!.getBoundingClientRect()
+        return { top: ribbon.top - band.top, bottom: band.bottom - ribbon.bottom, fromRight: band.right - ribbon.right }
+      })
+      expect(geometry.top).toBe(0)
+      expect(geometry.bottom).toBe(0)
+      expect(geometry.fromRight).toBe(28)
+    })
+
     test('the creator invites someone and manages people; others only see the list', async ({ page, browser }) => {
       const f = await seed('christmas')
       await quiet(f.people.alex, f.people.sam)
@@ -408,16 +540,29 @@ for (const { label, size } of VIEWPORTS) {
       await panel.getByRole('button', { name: 'Remove Raj' }).click()
       await expect(card(page, 'Raj')).toHaveCount(0)
       await panel.getByRole('button', { name: 'Add back Raj' }).click()
-      // Back on the list as a participant; whether he gets gifts is for the group to say again.
-      await expect(panel.getByLabel('Raj gets gifts')).not.toBeChecked()
-      await panel.getByLabel('Raj gets gifts').click()
+      // He comes back as he was: still getting gifts, still taking part.
+      await expect(panel.getByLabel('Raj gets gifts')).toBeChecked()
+      await expect(panel.getByLabel('Raj participates')).toBeChecked()
       await expect(card(page, 'Raj')).toBeVisible()
+      await expect(panel.getByText('Alex (you)')).toBeVisible()
+
+      // Zoe gets gifts but has no email address: she comes back too, with her card.
+      await panel.getByRole('button', { name: 'Remove Zoe' }).click()
+      await expect(card(page, 'Zoe')).toHaveCount(0)
+      await expect(panel.getByRole('button', { name: 'Add back Zoe' })).toBeFocused()
+      await panel.getByRole('button', { name: 'Add back Zoe' }).click()
+      await expect(card(page, 'Zoe')).toBeVisible()
+      // (Her toggle isn't offered: gets gifts is the only thing she has on.)
+      await expect(panel.getByText('Zoe', { exact: true })).toBeFocused()
+      await expect(panel.getByRole('button', { name: 'Add back Zoe' })).toHaveCount(0)
+      await expect(panel.getByRole('alert')).toHaveCount(0)
 
       // Zoe has never signed in, so anyone may correct her name.
       await panel.getByRole('button', { name: 'Correct name for Zoe' }).click()
       await panel.getByLabel('Name for Zoe').fill('Zoe B.')
       await panel.getByRole('button', { name: 'Save name' }).click()
       await expect(card(page, 'Zoe B.')).toBeVisible()
+      await expect(panel.getByRole('button', { name: 'Correct name for Zoe B.' })).toBeFocused()
       await expectAccessible(page)
 
       const sam = await second(browser, f.people.sam, `/events/${f.eventId}`)
@@ -426,6 +571,73 @@ for (const { label, size } of VIEWPORTS) {
       await expect(samPanel.getByText('Nora', { exact: true })).toBeVisible()
       await expect(samPanel.getByRole('button', { name: /^Remove / })).toHaveCount(0)
       await sam.context.close()
+    })
+
+    test('an invalid half-entered person is not dropped when inviting', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.alex)
+      await open(page, f.people.alex, `/events/${f.eventId}`)
+      await page.getByRole('button', { name: 'Invite someone' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Invite someone' })
+      await dialog.getByLabel('Name').fill('Nora')
+      await dialog.getByLabel('Email').fill('not-an-email')
+      let posted = 0
+      await page.route('**/api/events/*/members', (route) => {
+        posted++
+        return route.continue()
+      })
+      await dialog.getByRole('button', { name: 'Add to event' }).click()
+      await expect(dialog.getByText('Enter a valid email address.')).toBeVisible()
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByLabel('Name')).toHaveValue('Nora')
+      expect(posted).toBe(0)
+    })
+
+    test('leaving: a participant leaves and lands home; the creator is told about the handover', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.alex, f.people.walt)
+      await open(page, f.people.walt, `/events/${f.eventId}`)
+      const panel = page.getByRole('region', { name: 'People' })
+      await panel.getByText(/^People \(/).click()
+      await expect(panel.getByRole('button', { name: /^Leave this event/ })).toHaveCount(1)
+      await panel.getByRole('button', { name: 'Leave this event' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Leave this event?' })
+      await expect(dialog).toBeVisible()
+      await expect(dialog.getByText(/handed over/)).toHaveCount(0)
+      // Cancel changes nothing.
+      await dialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(panel.getByRole('button', { name: 'Leave this event' })).toBeFocused()
+      await panel.getByRole('button', { name: 'Leave this event' }).click()
+      await dialog.getByRole('button', { name: 'Leave event' }).click()
+      await expect(page).toHaveURL(/\/$/)
+      await page.goto(`/events/${f.eventId}`)
+      await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+
+      // The creator is told the event is handed to someone else, and it is.
+      await open(page, f.people.alex, `/events/${f.eventId}`)
+      const alexPanel = page.getByRole('region', { name: 'People' })
+      await alexPanel.getByText(/^People \(/).click()
+      await alexPanel.getByRole('button', { name: 'Leave this event' }).click()
+      await expect(page.getByRole('dialog').getByText(/handed over/)).toBeVisible()
+      await expectAccessible(page)
+      await page.getByRole('dialog').getByRole('button', { name: 'Leave event' }).click()
+      await expect(page).toHaveURL(/\/$/)
+      const [{ creator_id }] = await sql`select creator_id from events where id = ${f.eventId}`
+      expect(creator_id).not.toBe(f.people.alex.id)
+    })
+
+    test('a sole participant who tries to leave sees the reason', async ({ page }) => {
+      const f = await seed('birthday')
+      await quiet(f.people.alex)
+      await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id <> ${f.people.alex.id}`
+      await open(page, f.people.alex, `/events/${f.eventId}`)
+      const panel = page.getByRole('region', { name: 'People' })
+      await panel.getByText(/^People \(/).click()
+      await panel.getByRole('button', { name: 'Leave this event' }).click()
+      await page.getByRole('dialog').getByRole('button', { name: 'Leave event' }).click()
+      await expect(page.getByRole('dialog').getByRole('alert')).toHaveText("You're the only one taking part. Delete the event instead.")
+      await expect(page).toHaveURL(/\/events\//)
     })
 
     test('after a first idea the viewer is offered a photo once, with Skip', async ({ page }) => {

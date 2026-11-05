@@ -1,7 +1,7 @@
 import {
   DndContext,
   KeyboardSensor,
-  PointerSensor,
+  MouseSensor,
   TouchSensor,
   closestCenter,
   useSensor,
@@ -11,7 +11,7 @@ import {
 } from '@dnd-kit/core'
 import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from '@dnd-kit/sortable'
 import { CSS } from '@dnd-kit/utilities'
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { useDragging } from '../lib/dragging'
 import type { MoveTo } from '../lib/ideaActions'
 import './SortableList.css'
@@ -25,7 +25,8 @@ type Props<T extends SortableItem> = {
   readOnly: boolean
   // `order` is the new order of the rows that can move.
   onMove: (id: string, to: MoveTo, order: string[]) => void
-  // `handle` is the grip, or null when this row can't be moved.
+  // `handle` is the grip; a spacer of the same size for a row that can't be moved, so titles line
+  // up; and null in a read-only list.
   renderRow: (item: T, handle: ReactNode) => ReactNode
 }
 
@@ -70,10 +71,13 @@ function Row({ item, children }: { item: SortableItem; children: (handle: ReactN
 export function SortableList<T extends SortableItem>({ items, label, readOnly, onMove, renderRow }: Props<T>) {
   const { setDragging } = useDragging()
   const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 150, tolerance: 8 } }),
+    // A mouse drags after a few pixels. A finger has to hold first, so a swipe scrolls the page.
+    useSensor(MouseSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 200, tolerance: 8 } }),
     useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
   )
+  // Whether the row being moved has gone anywhere yet, so "picked up" isn't talked over.
+  const moved = useRef(false)
   const movable = items.filter((i) => !i.sunk)
   const sunk = items.filter((i) => i.sunk)
 
@@ -92,8 +96,17 @@ export function SortableList<T extends SortableItem>({ items, label, readOnly, o
   const titleOf = (id: string | number) => items.find((i) => i.id === id)?.title ?? 'idea'
   const place = (id: string | number) => `position ${movable.findIndex((i) => i.id === id) + 1} of ${movable.length}`
   const announcements: Announcements = {
-    onDragStart: ({ active }) => `Picked up ${titleOf(active.id)}. It is in ${place(active.id)}.`,
-    onDragOver: ({ active, over }) => (over ? `${titleOf(active.id)} is over ${titleOf(over.id)}, ${place(over.id)}.` : undefined),
+    onDragStart: ({ active }) => {
+      moved.current = false
+      return `Picked up ${titleOf(active.id)}. It is in ${place(active.id)}.`
+    },
+    onDragOver: ({ active, over }) => {
+      if (!over) return undefined
+      if (over.id !== active.id) moved.current = true
+      // Still on its own row at the start: say nothing, so the pick-up is heard.
+      if (over.id === active.id && !moved.current) return undefined
+      return `${titleOf(active.id)} is over ${titleOf(over.id)}, ${place(over.id)}.`
+    },
     onDragEnd: ({ active, over }) => `${titleOf(active.id)} was dropped${over ? ` in ${place(over.id)}` : ''}.`,
     onDragCancel: ({ active }) => `Moving ${titleOf(active.id)} was cancelled. It is back where it was.`,
   }
@@ -128,7 +141,7 @@ export function SortableList<T extends SortableItem>({ items, label, readOnly, o
         </SortableContext>
         {sunk.map((item) => (
           <li key={item.id} className="sortable-row">
-            {renderRow(item, null)}
+            {renderRow(item, <span className="grip-spacer" aria-hidden="true" />)}
           </li>
         ))}
       </ul>

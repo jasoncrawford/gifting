@@ -44,6 +44,8 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
 
       decide(idea, next) {
         fail(null)
+        // A refetch still on its way would land over the change below.
+        void queryClient.cancelQueries({ queryKey: key })
         edit((view) => ({
           ...view,
           recipients: view.recipients.map((r) =>

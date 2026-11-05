@@ -26,7 +26,7 @@ export function InviteDialog({ eventId, memberNames, onClose }: Props) {
 
   async function submit() {
     // Whoever is half-entered is added now if valid, and otherwise blocks sending.
-    const listed = people.current?.commit() ?? entries
+    const listed = people.current ? people.current.commit() : entries
     if (!listed) return
     if (listed.length === 0) {
       setError('Add at least one person.')

@@ -2,6 +2,7 @@ import { useRef } from 'react'
 import { Link } from 'react-router-dom'
 import type { OwnIdea } from '../lib/events'
 import type { Actions } from '../lib/ideaActions'
+import { useRefocus } from '../lib/refocus'
 import { Button } from './Button'
 import { DeleteMenu } from './DeleteMenu'
 import { InlineAdd } from './InlineAdd'
@@ -20,6 +21,7 @@ type Props = {
 export function WishList({ ideas, recipientId, actions, readOnly }: Props) {
   const input = useRef<HTMLInputElement>(null)
   const focusInput = () => input.current?.focus()
+  const refocus = useRefocus()
 
   return (
     <section className="wish" aria-labelledby="wish-title">
@@ -34,14 +36,22 @@ export function WishList({ ideas, recipientId, actions, readOnly }: Props) {
             readOnly={readOnly}
             onMove={(id, to, order) => actions.move('wish', id, to, order)}
             renderRow={(idea, handle) => (
-              <div className={idea.withdrawn ? 'wish-row wish-row-sunk' : 'wish-row'}>
+              <div className={idea.withdrawn ? 'wish-row wish-row-sunk' : 'wish-row'} data-idea-id={idea.id}>
                 {handle}
                 <Link to={`/ideas/${idea.id}`} className="wish-title">
                   {idea.title}
                 </Link>
                 {!readOnly && (
                   <div className="wish-actions">
-                    <Button variant="quiet" onClick={() => actions.setWithdrawn(idea.id, !idea.withdrawn)}>
+                    <Button
+                      variant="quiet"
+                      data-focus-target
+                      onClick={() => {
+                        // The row moves to the other end; keep the keyboard on its button.
+                        refocus(`[data-idea-id="${idea.id}"] [data-focus-target]`)
+                        actions.setWithdrawn(idea.id, !idea.withdrawn)
+                      }}
+                    >
                       {idea.withdrawn ? 'Put it back' : 'I changed my mind'}
                     </Button>
                     <DeleteMenu title={idea.title} variant="recipient" ideaId={idea.id} onDeleted={focusInput} />
