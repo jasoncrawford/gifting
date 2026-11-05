@@ -37,7 +37,7 @@ registerTemplate('deleted_gift', async (payload, recipient, now) => {
       notice(own === true ? `${name} can't see who was giving this.` : `${name} can't see this`),
       paragraph(`${title}, for ${name}, was deleted from ${event.title}.`),
       paragraph("You were down as a giver. It's gone for everyone, with its comments and photos. If you've already bought something for it, check with the group."),
-      button('Open the event', await linkFor(recipient.id, `/events/${event.id}`, now)),
+      button('Open the event', await linkFor(recipient, `/events/${event.id}`, now)),
     ],
     footer: footer('You\'re getting this because you were down to give this gift.', [
       { label: 'Stop all email from Under Wraps', url: unsubscribeUrl(recipient.id, { kind: 'all' }) },

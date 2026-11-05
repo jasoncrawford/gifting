@@ -40,7 +40,7 @@ async function open(page: Page, who: FixturePerson) {
 
 // A sensitive link as the mailed one would be, without waiting for mail.
 async function sensitiveLink(who: FixturePerson): Promise<string> {
-  const token = await LoginToken.create({ personId: who.id, purpose: 'sensitive', next: '/settings', now: new Date() })
+  const token = await LoginToken.create({ personId: who.id, purpose: 'sensitive', next: '/settings', now: new Date(), sentTo: who.email! })
   return `/settings?sensitive=${token}`
 }
 
@@ -253,7 +253,7 @@ test.describe('settings', () => {
   test('confirming a new email asks for sign-in first and comes back', async ({ page }) => {
     const { people } = await seed('christmas')
     const fresh = `ruth-new-${randomUUID().slice(0, 8)}@example.test`
-    const token = await LoginToken.create({ personId: people.ruth.id, purpose: 'email_change', next: '/settings', now: new Date(), newEmail: fresh })
+    const token = await LoginToken.create({ personId: people.ruth.id, purpose: 'email_change', next: '/settings', now: new Date(), newEmail: fresh, sentTo: fresh, requestedFrom: people.ruth.email! })
     await page.goto(`/settings?confirmEmail=${token}`)
     await expect(page).toHaveURL(/\/sign-in\?next=/)
     await signInAs(page, people.ruth, `/settings?confirmEmail=${token}`)
@@ -263,8 +263,9 @@ test.describe('settings', () => {
 
   test('someone else’s confirmation link is refused in plain words', async ({ page }) => {
     const { people } = await seed('christmas')
+    const elsewhere = `x-${randomUUID().slice(0, 8)}@example.test`
     const token = await LoginToken.create({
-      personId: people.ruth.id, purpose: 'email_change', next: '/settings', now: new Date(), newEmail: `x-${randomUUID().slice(0, 8)}@example.test`,
+      personId: people.ruth.id, purpose: 'email_change', next: '/settings', now: new Date(), newEmail: elsewhere, sentTo: elsewhere, requestedFrom: people.ruth.email!,
     })
     await signInAs(page, people.walt, `/settings?confirmEmail=${token}`)
     await expect(page.getByRole('alert')).toContainText('different account')

@@ -1,18 +1,23 @@
 import { createHmac, randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { env } from '../../server/env.js'
+import { hash, LoginToken } from '../../server/models/login-token.js'
 import { Person } from '../../server/models/person.js'
+import { service } from '../../server/supabase.js'
 import { bearer, tokenFor } from './helpers/auth.js'
 
 // A held sign-in link must never survive its address being replaced. Both attacks run through the
 // real routes: the attacker invents a person at an address they control, keeps the invitation's
 // 30-day link unopened, makes the next mail bounce, then "corrects" the address.
 
-afterEach(() => setMailerForTest(null))
+afterEach(() => {
+  setMailerForTest(null)
+  vi.restoreAllMocks()
+})
 
 function sign(body: string) {
   const id = `msg_${randomUUID()}`
@@ -22,10 +27,16 @@ function sign(body: string) {
   return { 'svix-id': id, 'svix-timestamp': String(timestamp), 'svix-signature': `v1,${signature}` }
 }
 
+// A different client address each time, so the per-IP limit doesn't end a long race early.
+let client = 0
 const json = (method: string, path: string, body: unknown, token?: string) =>
   app.request(path, {
     method,
-    headers: { 'content-type': 'application/json', ...(token ? bearer(token) : {}) },
+    headers: {
+      'content-type': 'application/json',
+      'x-forwarded-for': `10.8.${Math.floor(client / 250)}.${(client++ % 250) + 1}`,
+      ...(token ? bearer(token) : {}),
+    },
     body: JSON.stringify(body),
   })
 
@@ -108,5 +119,274 @@ describe('a held sign-in link after a bounced address is corrected', () => {
     const session = (await ex.json()) as { access_token: string }
     const me = await app.request('/api/account', { headers: bearer(session.access_token) })
     expect(((await me.json()) as { email: string }).email).toBe(newcomer)
+  })
+})
+
+const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms))
+
+// Waits until some query is blocked on a lock.
+async function waitBlocked() {
+  for (let i = 0; i < 200; i++) {
+    const [r] = await sql`select count(*)::int as n from pg_locks where not granted`
+    if (r.n > 0) return
+    await sleep(20)
+  }
+  throw new Error('nothing blocked')
+}
+
+// Holds a lock on its own connection until released. It only stretches a window that exists anyway.
+function hold(run: (tx: any) => Promise<unknown>) {
+  let release!: () => void
+  const gate = new Promise<void>((r) => { release = r })
+  let ready!: () => void
+  const isReady = new Promise<void>((r) => { ready = r })
+  const done = sql.begin(async (tx) => {
+    await run(tx)
+    ready()
+    await gate
+  })
+  return { isReady, release, done }
+}
+
+// Lets endLinks run while the rest of the correction waits. FOR NO KEY UPDATE doesn't block the
+// foreign key check of a token being inserted, so a link can be made in the gap.
+const holdPerson = (id: string) => hold((tx) => tx`select 1 from people where id = ${id} for no key update`)
+// The same gap in a merge, which touches event_members after ending links.
+const holdMemberships = (id: string) => hold((tx) => tx`select 1 from event_members where person_id = ${id} for update`)
+
+async function sessionFrom(res: Response) {
+  const body = (await res.clone().json()) as { access_token?: string }
+  if (!body.access_token) return null
+  const me = await app.request('/api/account', { headers: bearer(body.access_token) })
+  return me.status === 200 ? ((await me.json()) as { id: string; email: string }) : null
+}
+
+describe('a link made while an address is being replaced', () => {
+  it('correction: a sign-in link mailed to the old address during the correction gives no session', async () => {
+    const { s, attackerToken, eventId, puppet, puppetEmail, mail } = await setup()
+    const newcomer = `newcomer-${s}@example.test`
+    const h = holdPerson(puppet.id)
+    await h.isReady
+    const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)
+    await waitBlocked()
+    expect((await json('POST', '/api/auth/request-link', { email: puppetEmail })).status).toBe(200)
+    await backgroundSettled()
+    const held = mail.filter((m) => m.to === puppetEmail)
+    expect(held).toHaveLength(1)
+    h.release()
+    await h.done
+    expect((await patch).status).toBe(200)
+    await backgroundSettled()
+    const ex = await json('POST', '/api/auth/exchange', { token: linkIn(held[0]) })
+    expect(ex.status).toBe(410)
+    expect(await ex.json()).toEqual({ expired: true })
+  })
+
+  it('merge: a sign-in link mailed to the old address during the merge gives no session as the target', async () => {
+    const { s, attackerToken, eventId, puppet, puppetEmail, mail } = await setup()
+    const victim = await Person.ensure({ name: 'Victim', email: `victim-${s}@example.test` })
+    await tokenFor(victim)
+    const h = holdMemberships(puppet.id)
+    await h.isReady
+    const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
+    await waitBlocked()
+    expect((await json('POST', '/api/auth/request-link', { email: puppetEmail })).status).toBe(200)
+    await backgroundSettled()
+    const held = mail.filter((m) => m.to === puppetEmail)
+    expect(held).toHaveLength(1)
+    h.release()
+    await h.done
+    expect((await patch).status).toBe(200)
+    await backgroundSettled()
+    const ex = await json('POST', '/api/auth/exchange', { token: linkIn(held[0]) })
+    expect(ex.status).toBe(410)
+    expect(await ex.json()).toEqual({ expired: true })
+  })
+
+  it('a correction that commits while the exchange checks the bearer token still refuses the link', async () => {
+    const { s, attackerToken, eventId, link, puppet } = await setup()
+    const real = service.auth.getUser.bind(service.auth)
+    let fired = false
+    vi.spyOn(service.auth, 'getUser').mockImplementation(async (t?: string) => {
+      if (t === 'junk.junk.junk' && !fired) {
+        fired = true
+        const p = await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: `newcomer-${s}@example.test` }, attackerToken)
+        expect(p.status).toBe(200)
+      }
+      return real(t)
+    })
+    const ex = await json('POST', '/api/auth/exchange', { token: link }, 'junk.junk.junk')
+    expect(fired).toBe(true)
+    expect(ex.status).toBe(410)
+  })
+
+  it('a correction that commits after the check gives a session only for the address the link was mailed to', async () => {
+    const { s, attackerToken, eventId, link, puppet } = await setup()
+    const newcomer = `newcomer-${s}@example.test`
+    const real = service.auth.admin.createUser.bind(service.auth.admin)
+    let fired = false
+    vi.spyOn(service.auth.admin, 'createUser').mockImplementation(async (attrs) => {
+      if (!fired) {
+        fired = true
+        const p = await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)
+        expect(p.status).toBe(200)
+      }
+      return real(attrs)
+    })
+    const ex = await json('POST', '/api/auth/exchange', { token: link })
+    expect(fired).toBe(true)
+    expect(await sessionFrom(ex)).toBeNull()
+  })
+
+  it('a merge that commits after the check gives no session as the target', async () => {
+    const { s, attackerToken, eventId, link, puppet } = await setup()
+    const victim = await Person.ensure({ name: 'Victim', email: `victim-${s}@example.test` })
+    await tokenFor(victim)
+    const real = service.auth.admin.createUser.bind(service.auth.admin)
+    let fired = false
+    vi.spyOn(service.auth.admin, 'createUser').mockImplementation(async (attrs) => {
+      if (!fired) {
+        fired = true
+        const p = await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
+        expect(p.status).toBe(200)
+      }
+      return real(attrs)
+    })
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const ex = await json('POST', '/api/auth/exchange', { token: link })
+    expect(fired).toBe(true)
+    expect((await sessionFrom(ex))?.id).not.toBe(victim.id)
+  })
+
+  it('sensitive and email-change links made during a merge do nothing for the target', async () => {
+    const { s, attackerToken, eventId, puppet, puppetEmail } = await setup()
+    const victim = await Person.ensure({ name: 'Victim', email: `victim-${s}@example.test` })
+    const victimToken = await tokenFor(victim)
+    const h = holdMemberships(puppet.id)
+    await h.isReady
+    const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
+    await waitBlocked()
+    const at = new Date()
+    const sensitive = await LoginToken.create({ personId: puppet.id, purpose: 'sensitive', next: '/settings', now: at, sentTo: puppetEmail })
+    const change = await LoginToken.create({
+      personId: puppet.id, purpose: 'email_change', next: '/settings', now: at,
+      newEmail: `evil-${s}@evil.example.test`, sentTo: `evil-${s}@evil.example.test`, requestedFrom: puppetEmail,
+    })
+    h.release()
+    await h.done
+    expect((await patch).status).toBe(200)
+    await backgroundSettled()
+    expect((await json('POST', '/api/account/email', { sensitiveToken: sensitive, email: `evil3-${s}@evil.example.test` }, victimToken)).status).toBe(403)
+    expect((await json('POST', '/api/account/email/confirm', { token: change }, victimToken)).status).toBe(403)
+    expect((await Person.get(victim.id))!.email).toBe(victim.email)
+  })
+
+  it('never gives a session in a plain race with the merge, with no locks and no help', async () => {
+    let merged = 0
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (let i = 0; i < 25; i++) {
+      const { s, attackerToken, eventId, puppet, puppetEmail, mail } = await setup()
+      const victim = await Person.ensure({ name: 'Victim', email: `victim-${s}@example.test` })
+      await tokenFor(victim)
+      mail.length = 0
+      const base = 25 + (i % 5) * 6
+      const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
+      const asks = [0, 4, 8, 12, 16].map((ms) => sleep(base + ms).then(() => json('POST', '/api/auth/request-link', { email: puppetEmail })))
+      const [{ status }] = await Promise.all([patch, ...asks])
+      await backgroundSettled()
+      // A link made just before the person's row is deleted fails the merge's foreign key, and the
+      // whole merge rolls back. The attacker then only ever holds a link to their own puppet.
+      if (status === 200) merged++
+      for (const m of mail.filter((m) => m.to === puppetEmail)) {
+        const ex = await json('POST', '/api/auth/exchange', { token: linkIn(m) })
+        if (status === 200) expect(ex.status, `trial ${i}`).toBe(410)
+        else expect((await sessionFrom(ex))?.id, `trial ${i}`).toBe(puppet.id)
+      }
+    }
+    // Otherwise the race proved nothing.
+    expect(merged).toBeGreaterThanOrEqual(13)
+  }, 280_000)
+
+  it('never gives a session in a plain race with the correction, with no locks and no help', async () => {
+    for (let i = 0; i < 25; i++) {
+      const { s, attackerToken, eventId, puppet, puppetEmail, mail } = await setup()
+      mail.length = 0
+      const base = 15 + (i % 5) * 6
+      const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: `newcomer-${s}@example.test` }, attackerToken)
+      const asks = [0, 4, 8, 12, 16].map((ms) => sleep(base + ms).then(() => json('POST', '/api/auth/request-link', { email: puppetEmail })))
+      await Promise.all([patch, ...asks])
+      await backgroundSettled()
+      for (const m of mail.filter((m) => m.to === puppetEmail)) {
+        const ex = await json('POST', '/api/auth/exchange', { token: linkIn(m) })
+        expect(ex.status, `trial ${i}`).toBe(410)
+      }
+    }
+  }, 280_000)
+})
+
+describe('what a link is bound to', () => {
+  const invited = async () => {
+    const s = randomUUID().slice(0, 8)
+    const person = await Person.ensure({ name: 'Ivy', email: `ivy-${s}@example.test` })
+    return { s, person }
+  }
+  const mint = (personId: string, sentTo: string, now = new Date()) =>
+    LoginToken.create({ personId, purpose: 'email_link', next: '/', now, sentTo })
+
+  it('opens for the address it was mailed to, ignoring case', async () => {
+    const { person } = await invited()
+    const ex = await json('POST', '/api/auth/exchange', { token: await mint(person.id, person.email!.toUpperCase()) })
+    expect((await sessionFrom(ex))?.id).toBe(person.id)
+  })
+
+  it('refuses a link with no recorded address, or one for another address', async () => {
+    const { s, person } = await invited()
+    const noAddress = `raw-${s}`
+    await sql`insert into login_tokens (person_id, token_hash, purpose, expires_at)
+              values (${person.id}, ${hash(noAddress)}, 'email_link', now() + interval '1 day')`
+    expect((await json('POST', '/api/auth/exchange', { token: noAddress })).status).toBe(410)
+    const other = await mint(person.id, `someone-${s}@example.test`)
+    expect((await json('POST', '/api/auth/exchange', { token: other })).status).toBe(410)
+  })
+
+  it('makes a signed-in owner re-request a link mailed to an old address, rather than opening it', async () => {
+    const { s, person } = await invited()
+    const other = await mint(person.id, `old-${s}@example.test`)
+    expect((await json('POST', '/api/auth/exchange', { token: other }, await tokenFor(person))).status).toBe(410)
+  })
+
+  it('resend mails only the current address of the current owner', async () => {
+    const { s, attackerToken, eventId, link, puppet, puppetEmail, mail } = await setup()
+    const newcomer = `newcomer-${s}@example.test`
+    await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)
+    await backgroundSettled()
+    mail.length = 0
+    expect((await json('POST', '/api/auth/resend', { token: link })).status).toBe(200)
+    await backgroundSettled()
+    expect(mail.map((m) => m.to)).toEqual([newcomer])
+    expect(mail.map((m) => m.to)).not.toContain(puppetEmail)
+    // That fresh link is bound to the new address, and works.
+    const ex = await json('POST', '/api/auth/exchange', { token: linkIn(mail[0]) })
+    expect((await sessionFrom(ex))?.email).toBe(newcomer)
+  })
+})
+
+describe('mail settings after a correction', () => {
+  it('starts the new address with mail on, since an opt-out belonged to the old one', async () => {
+    const { s, attackerToken, eventId, puppet } = await setup()
+    await sql`update people set all_email_off = true where id = ${puppet.id}`
+    await sql`update event_members set digest_on = false where person_id = ${puppet.id}`
+    await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: `newcomer-${s}@example.test` }, attackerToken)
+    expect((await Person.get(puppet.id))!.allEmailOff).toBe(false)
+    expect((await sql`select digest_on from event_members where person_id = ${puppet.id}`)[0].digest_on).toBe(true)
+  })
+
+  it('keeps the opt-out when the same address is given back', async () => {
+    const { attackerToken, eventId, puppet, puppetEmail } = await setup()
+    await sql`update people set all_email_off = true where id = ${puppet.id}`
+    await sql`update event_members set digest_on = false where person_id = ${puppet.id}`
+    await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: puppetEmail.toUpperCase() }, attackerToken)
+    expect((await Person.get(puppet.id))!.allEmailOff).toBe(true)
+    expect((await sql`select digest_on from event_members where person_id = ${puppet.id}`)[0].digest_on).toBe(false)
   })
 })

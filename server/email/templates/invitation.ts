@@ -34,7 +34,7 @@ registerTemplate('invitation', async (payload, recipient, now) => {
         ]
       : []),
     paragraph("You don't need a password. The button signs you in, and so do the links in later emails."),
-    button(`Open ${event.title}`, await linkFor(recipient.id, `/events/${event.id}`, now)),
+    button(`Open ${event.title}`, await linkFor(recipient, `/events/${event.id}`, now)),
   ]
   const { html, text } = page({
     title: by ? `${by} invited you to ${event.title}` : `You're invited to ${event.title}`,

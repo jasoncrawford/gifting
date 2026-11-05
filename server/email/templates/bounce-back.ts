@@ -108,7 +108,7 @@ registerTemplate('bounce_back', async (payload, recipient, now) => {
       const person = await Person.get(recipient.id)
       if (person && (await Idea.resolve(person, ideaId))) next = `/ideas/${ideaId}`
     }
-    url = await linkFor(recipient.id, next, now)
+    url = await linkFor(recipient, next, now)
     label = next === '/' ? 'Open Under Wraps' : 'Comment in Under Wraps'
   }
   const { skipped, extraPhotos } = payload as { skipped?: unknown; extraPhotos?: unknown }

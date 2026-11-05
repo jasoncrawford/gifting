@@ -1,6 +1,6 @@
 import { emailChangeLinkFor, linkFor, sensitiveLinkFor } from '../../auth/links.js'
 import { systemFrom } from '../headers.js'
-import { registerTemplate, type RenderedEmail } from './index.js'
+import { MalformedPayload, registerTemplate, type RenderedEmail } from './index.js'
 import { button, heading, page, paragraph } from './layout.js'
 
 // None of these include a name: signup lets anyone put text in a mail to any address, so mail
@@ -19,7 +19,7 @@ function simple(subject: string, intro: string, label: string, url: string, outr
 // Payload: { purpose: 'sign_in', next }. The link is made here, when the email is sent.
 registerTemplate('sign_in', async (payload, recipient, now) => {
   const next = (payload as { next?: string }).next ?? '/'
-  const url = await linkFor(recipient.id, next, now)
+  const url = await linkFor(recipient, next, now)
   return simple(
     'Your Under Wraps sign-in link',
     'Use this link to sign in to Under Wraps.',
@@ -31,7 +31,7 @@ registerTemplate('sign_in', async (payload, recipient, now) => {
 
 // Payload: { purpose: 'sensitive' }.
 registerTemplate('sensitive_link', async (_payload, recipient, now) => {
-  const url = await sensitiveLinkFor(recipient.id, now)
+  const url = await sensitiveLinkFor(recipient, now)
   return simple(
     'Confirm a change to your Under Wraps account',
     'Use this link to change your email or password, or to delete your account.',
@@ -41,10 +41,11 @@ registerTemplate('sensitive_link', async (_payload, recipient, now) => {
   )
 })
 
-// Payload: { newEmail }. Sent to the new address, which the outbox reads from the payload.
+// Payload: { newEmail, requestedFrom }. Sent to the new address, which the outbox reads from the payload.
 registerTemplate('email_change', async (payload, recipient, now) => {
-  const newEmail = (payload as { newEmail: string }).newEmail
-  const url = await emailChangeLinkFor(recipient.id, newEmail, now)
+  const { newEmail, requestedFrom } = payload as { newEmail: string; requestedFrom?: unknown }
+  if (typeof requestedFrom !== 'string') throw new MalformedPayload('email_change without requestedFrom')
+  const url = await emailChangeLinkFor(recipient.id, newEmail, requestedFrom, now)
   return simple(
     'Confirm your new email address for Under Wraps',
     'Use this link to make this the email address for an Under Wraps account.',

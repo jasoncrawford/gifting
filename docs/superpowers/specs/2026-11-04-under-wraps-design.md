@@ -272,7 +272,9 @@ If the person's own activity is the only thing to report, or nothing visible hap
 
 Resend bounce and complaint webhooks mark an address as undeliverable. We stop sending to it, and other participants see "Emails to Ben are bouncing" on the event. Anyone on the event can correct the address of someone who has never signed in, and the correction sends one fresh invitation for that event, including when the address belongs to an existing account and they weren't already taking part. A signed-in person changes their own in settings. Complaints aren't shown to others; mail to that person simply stops.
 
-Correcting an address ends every sign-in link and reply address sent to the old one. Otherwise whoever held a link could keep it, make the address bounce, correct it to someone else's, and sign in as them.
+A sign-in link, sensitive link or email-change link records the address it belongs to, and works only while its person still has that address. A correction or merge also ends the links and reply addresses the person holds. So someone who keeps a link, makes the address bounce and corrects it to someone else's gets nothing, however the requests are timed: a session is only ever issued for the address the link was mailed to.
+
+A correction also turns mail back on, since an opt-out came from whoever held the old address, unless the same address is given back. Known limit: unsubscribe links aren't tied to an address, so an old holder's link can still turn the new address's mail off. It gives no access.
 
 ## Accounts and sign-in
 
@@ -364,7 +366,7 @@ Primary keys are random UUIDs. Mutable records have timestamps and use soft dele
 | `comment_images` | `comment_id`, `storage_path`, `content_type` |
 | `comment_tags` | `comment_id`, `person_id` |
 | `idea_subscriptions` | `idea_id`, `person_id`, `state` (on, off) |
-| `login_tokens` | `person_id`, `token_hash`, `purpose` (email link, sensitive, email change), `next`, `new_email?`, `expires_at`, `used_at?` |
+| `login_tokens` | `person_id`, `token_hash`, `purpose` (email link, sensitive, email change), `next`, `new_email?`, `sent_to`, `requested_from?` (email change only), `expires_at`, `used_at?` |
 | `reply_tokens` | `person_id`, `kind` (idea, digest), `idea_id?` (cleared if the idea is deleted), `event_id?`, `token`, `revoked_at?` |
 | `email_outbox` | `person_id`, `kind`, `dedupe_key` (unique), `payload`, `sent_at?`, `dropped_at?`, `claimed_at?`, `next_attempt_at?`, `attempts` |
 | `activity_log` | `event_id`, `idea_id?`, `actor_id`, `kind`, `details`, `created_at` |
@@ -411,7 +413,7 @@ Signals are best effort, because a disconnected browser misses them. The app the
 
 - Requests write to `email_outbox` in the same transaction as the change that caused the email, then try to send right away, after the response, so its timing shows nothing. A job runs every 5 minutes and sends what's due.
 - A failed send waits longer each time, so six attempts span more than 24 hours: an outage or a run of 429s delays mail rather than losing it. Inviting someone again replaces an invitation that ran out of attempts. A 409 `invalid_idempotent_request` from Resend is treated as already sent.
-- Mail to a list of people is queued in one statement. A recipient's actions on their own ideas take at least 200ms, and sign-in request paths at least 400ms, so response times don't show who gets mail or who has an account. Vercel and Supabase must be in the same region for these floors to hold.
+- Mail to an idea's audience (comments, changes of mind, deleted gifts) is queued in one statement. Jobs, which nobody waits on, queue row by row. A recipient's actions on their own ideas take at least 200ms, and sign-in request paths at least 400ms, so response times don't show who gets mail or who has an account. Vercel and Supabase must be in the same region for these floors to hold.
 - `dedupe_key` (such as `digest:<person>:<event>:<date>`) means a retried job can't send twice.
 - Vercel cron calls the job endpoints: send outbox (5 minutes), and digests, reminders and rollover (hourly from 14:00 to 18:00 UTC, the later runs only catching up). They authenticate with a shared secret.
 - A digest's window ends at 14:00 UTC, so it arrives at 9am Eastern in winter and 10am in summer. "Today" everywhere means the date in New York.

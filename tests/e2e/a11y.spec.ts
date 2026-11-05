@@ -147,8 +147,8 @@ test.describe('signed out', () => {
 
 test.describe('home and events', () => {
   test('home empty and full, past events, create event', async ({ page }) => {
-    const [{ id }] = await sql`insert into people (name, email, photo_prompted_at, event_photo_prompted_at) values ('Nova', ${`nova-${randomUUID().slice(0, 8)}@example.test`}, now(), now()) returning id`
-    const nova = { id, name: 'Nova', email: null }
+    const [{ id, email }] = await sql`insert into people (name, email, photo_prompted_at, event_photo_prompted_at) values ('Nova', ${`nova-${randomUUID().slice(0, 8)}@example.test`}, now(), now()) returning id, email`
+    const nova = { id, name: 'Nova', email }
     await signInAs(page, nova)
     await atBothSizes(page, 'home, empty', async () => {
       await page.goto('/')
@@ -266,7 +266,7 @@ test.describe('settings', () => {
       await page.goto('/settings')
       await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
     })
-    const token = await LoginToken.create({ personId: people.walt.id, purpose: 'sensitive', next: '/settings', now: new Date() })
+    const token = await LoginToken.create({ personId: people.walt.id, purpose: 'sensitive', next: '/settings', now: new Date(), sentTo: people.walt.email! })
     await atBothSizes(page, 'sensitive forms', async () => {
       await page.goto(`/settings?sensitive=${token}`)
       await expect(page.getByRole('heading', { name: 'Change your email' })).toBeVisible()

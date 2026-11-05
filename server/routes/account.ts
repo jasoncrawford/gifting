@@ -158,7 +158,7 @@ accountRoutes.post('/email', (c) =>
       personId: person.id,
       kind: 'email_change',
       dedupeKey: `email_change:${person.id}:${randomUUID()}`,
-      payload: { newEmail: email },
+      payload: { newEmail: email, requestedFrom: person.email },
       sendNow: true,
     })
     return { pending: true }

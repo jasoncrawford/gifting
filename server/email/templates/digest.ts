@@ -1,5 +1,5 @@
 import { today } from '../../../shared/calendar/dates.js'
-import { linkFor } from '../../auth/links.js'
+import { linkFor, type LinkTo } from '../../auth/links.js'
 import { isUuid } from '../../http.js'
 import { Event } from '../../models/event.js'
 import { Occurrence } from '../../models/occurrence.js'
@@ -64,10 +64,10 @@ registerTemplate('digest', async (payload, recipient, now) => {
     const { recipient: who } = section
     body.push(subheading(`For ${who.name}`))
     body.push(notice(`${who.name} can't see what the group says or suggests here.`))
-    for (const idea of section.ideas) body.push(await ideaCard(idea, person.id, now))
-    if (canAdd) body.push(linkLine(`Add an idea for ${who.name}`, await linkFor(person.id, `/events/${event.id}#add-${who.id}`, now)))
+    for (const idea of section.ideas) body.push(await ideaCard(idea, recipient, now))
+    if (canAdd) body.push(linkLine(`Add an idea for ${who.name}`, await linkFor(recipient, `/events/${event.id}#add-${who.id}`, now)))
   }
-  body.push(button(`Open ${event.title}`, await linkFor(person.id, `/events/${event.id}`, now)))
+  body.push(button(`Open ${event.title}`, await linkFor(recipient, `/events/${event.id}`, now)))
 
   const names = content.sections.map((s) => s.recipient.name)
   const { html, text } = page({
@@ -95,7 +95,7 @@ registerTemplate('digest', async (payload, recipient, now) => {
   }
 })
 
-async function ideaCard(idea: DigestIdea, personId: string, now: Date): Promise<Part> {
-  const reply = idea.replyable ? { label: 'Reply', url: await linkFor(personId, `/ideas/${idea.id}#reply`, now) } : null
+async function ideaCard(idea: DigestIdea, person: LinkTo, now: Date): Promise<Part> {
+  const reply = idea.replyable ? { label: 'Reply', url: await linkFor(person, `/ideas/${idea.id}#reply`, now) } : null
   return card(idea.title, idea.entries.map((e) => line(e, idea.title)), reply)
 }

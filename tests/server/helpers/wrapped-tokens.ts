@@ -1,4 +1,5 @@
 import { emailChangeLinkFor, linkFor, sensitiveLinkFor } from '../../../server/auth/links.js'
+import { Person } from '../../../server/models/person.js'
 import { replyAddress } from '../../../server/email/headers.js'
 import { unsubscribeUrl } from '../../../server/email/unsubscribe.js'
 import { env } from '../../../server/env.js'
@@ -12,9 +13,10 @@ const afterMark = (url: string, mark: string) => url.slice(url.indexOf(mark) + m
 // them. Each of these slips past a scrub that needs the host and the path on one line.
 export async function wrappedTokens(personId: string, ideaId: string, now: Date): Promise<WrappedToken[]> {
   const base = env.APP_URL
-  const link = await linkFor(personId, `/ideas/${ideaId}`, now)
-  const sensitive = afterMark(await sensitiveLinkFor(personId, now), 'sensitive=')
-  const confirm = afterMark(await emailChangeLinkFor(personId, `new-${personId}@example.test`, now), 'confirmEmail=')
+  const person = (await Person.get(personId))!
+  const link = await linkFor(person, `/ideas/${ideaId}`, now)
+  const sensitive = afterMark(await sensitiveLinkFor(person, now), 'sensitive=')
+  const confirm = afterMark(await emailChangeLinkFor(personId, `new-${personId}@example.test`, person.email!, now), 'confirmEmail=')
   const unsub = afterMark(unsubscribeUrl(personId, { kind: 'all' }), 't=')
   const reply = await ReplyToken.forPerson(personId, ideaId)
   const domain = replyAddress(reply).split('@')[1]

@@ -46,7 +46,7 @@ registerTemplate('reminder', async (payload, recipient, now) => {
       ...(member.getsGifts
         ? [paragraph(`${others ? "You're on the gift list too. " : ''}Add what you'd love to your wish list; what anyone else suggests for you stays hidden from you.`)]
         : []),
-      button(`Open ${event.title}`, await linkFor(recipient.id, `/events/${event.id}`, now)),
+      button(`Open ${event.title}`, await linkFor(recipient, `/events/${event.id}`, now)),
     ],
     footer: footer(`You're getting this because you're on ${event.title}.`, [
       { label: 'Stop all email from Under Wraps', url: unsubscribeUrl(recipient.id, { kind: 'all' }) },

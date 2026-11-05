@@ -750,7 +750,7 @@ describe('real tokens in comments, wherever they stand', () => {
     const f: Any = await christmasFixture()
     const t = await tokens(f)
     const idea = f.ideas.scarfForPriya
-    const link = await linkFor(f.people.sam.id, '/', new Date())
+    const link = await linkFor(f.people.sam, '/', new Date())
     const token = link.split('/l/')[1].split('?')[0]
     const res = await post(t.sam, idea.id, { body: `Before ${token.slice(0, 20)}\n${token.slice(20)}\nafter it` })
     const [row] = await sql`select body from comments where id = ${JSON.parse(res.text).id}`

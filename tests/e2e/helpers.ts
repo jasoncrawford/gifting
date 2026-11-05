@@ -39,7 +39,7 @@ export function linkIn(mail: SentMail): string {
 
 // A link as an email would carry it, as a path the browser can open.
 export async function emailLinkFor(person: FixturePerson, next: string): Promise<string> {
-  const url = new URL(await linkFor(person.id, next, new Date()))
+  const url = new URL(await linkFor(person, next, new Date()))
   return url.pathname + url.search
 }
 

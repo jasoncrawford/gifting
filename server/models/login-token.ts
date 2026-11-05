@@ -14,6 +14,7 @@ type Row = {
   new_email: string | null
   expires_at: Date
   used_at: Date | null
+  sent_to: string | null
 }
 
 export const hash = (token: string) => createHash('sha256').update(token).digest('hex')
@@ -57,22 +58,24 @@ export class LoginToken {
     readonly newEmail: string | null,
     readonly expiresAt: Date,
     readonly usedAt: Date | null,
+    readonly sentTo: string | null,
   ) {}
 
   static fromRow(r: Row): LoginToken {
-    return new LoginToken(r.id, r.person_id, r.purpose, r.next, r.new_email, r.expires_at, r.used_at)
+    return new LoginToken(r.id, r.person_id, r.purpose, r.next, r.new_email, r.expires_at, r.used_at, r.sent_to)
   }
 
   // Returns the raw token; only its hash is stored.
   static async create(
-    input: { personId: string; purpose: Purpose; next: string; now: Date; newEmail?: string },
+    input: { personId: string; purpose: Purpose; next: string; now: Date; sentTo: string; newEmail?: string; requestedFrom?: string },
     tx: Db = sql,
   ): Promise<string> {
     const token = randomBytes(32).toString('base64url')
     const ms = input.purpose === 'email_link' ? EMAIL_LINK_DAYS * 24 * 3_600_000 : SENSITIVE_MINUTES * 60_000
     await tx`
-      insert into login_tokens (person_id, token_hash, purpose, next, new_email, expires_at)
+      insert into login_tokens (person_id, token_hash, purpose, next, new_email, sent_to, requested_from, expires_at)
       values (${input.personId}, ${hash(token)}, ${input.purpose}, ${safeNext(input.next)}, ${input.newEmail ?? null},
+              ${input.sentTo.toLowerCase()}, ${input.requestedFrom?.toLowerCase() ?? null},
               ${new Date(input.now.getTime() + ms)})`
     return token
   }
@@ -87,29 +90,34 @@ export class LoginToken {
     return this.expiresAt.getTime() <= now.getTime()
   }
 
-  // Spends a sensitive token, once, for its owner. The update is the check, so
-  // concurrent attempts can't both succeed. Inside a transaction, a later failure
-  // rolls the spend back.
+  // Spends a sensitive token, once, for its owner, while they still have the address it was mailed
+  // to. The update is the check, so concurrent attempts can't both succeed. Inside a transaction, a
+  // later failure rolls the spend back.
   static async consumeSensitive(token: string, personId: string, now: Date, tx: Db): Promise<boolean> {
     const rows = await tx`
-      update login_tokens set used_at = ${now}, updated_at = ${now}
-      where token_hash = ${hash(token)} and purpose = 'sensitive' and person_id = ${personId}
-        and used_at is null and expires_at > ${now}
-      returning id`
+      update login_tokens t set used_at = ${now}, updated_at = ${now}
+      from people p
+      where t.token_hash = ${hash(token)} and t.purpose = 'sensitive' and t.person_id = ${personId}
+        and t.used_at is null and t.expires_at > ${now}
+        and p.id = t.person_id and lower(p.email) = t.sent_to
+      returning t.id`
     return rows.length === 1
   }
 
-  // Spends an email-change token, once. Whoever holds it read the new address.
+  // Spends an email-change token, once. Whoever holds it read the new address. The person must still
+  // have the address they asked from.
   static async consumeEmailChange(
     token: string,
     now: Date,
     tx: Db,
   ): Promise<{ personId: string; newEmail: string } | null> {
     const [row] = await tx`
-      update login_tokens set used_at = ${now}, updated_at = ${now}
-      where token_hash = ${hash(token)} and purpose = 'email_change'
-        and used_at is null and expires_at > ${now}
-      returning person_id, new_email`
+      update login_tokens t set used_at = ${now}, updated_at = ${now}
+      from people p
+      where t.token_hash = ${hash(token)} and t.purpose = 'email_change'
+        and t.used_at is null and t.expires_at > ${now}
+        and p.id = t.person_id and lower(p.email) = t.requested_from
+      returning t.person_id, t.new_email`
     return row ? { personId: row.person_id, newEmail: row.new_email } : null
   }
 

@@ -49,7 +49,7 @@ const personRow = async (id: string) => (await sql`select * from people where id
 
 // Mints a session by the real email-link path.
 async function sessionFor(personId: string, now = new Date()) {
-  const link = await linkFor(personId, '/', now)
+  const link = await linkFor((await Person.get(personId))!, '/', now)
   const token = new URL(link).pathname.split('/').pop()!
   const res = await call('POST', '/auth/exchange', { token })
   expect(res.status).toBe(200)
@@ -61,7 +61,8 @@ const tokenIn = (m: SentMail) => /\/l\/([\w-]+)/.exec(m.text)![1]
 const sensitiveIn = (m: SentMail) => /sensitive=([\w-]+)/.exec(m.text)![1]
 
 async function sensitiveToken(personId: string, now = new Date()) {
-  return LoginToken.create({ personId, purpose: 'sensitive', next: '/', now })
+  const { email } = (await Person.get(personId))!
+  return LoginToken.create({ personId, purpose: 'sensitive', next: '/', now, sentTo: email! })
 }
 
 beforeEach(async () => {
@@ -86,7 +87,7 @@ describe('email links', () => {
   it('works on day 29 and repeatedly, but exchange returns 410 on day 31', async () => {
     const p = await newPerson()
     const t0 = new Date()
-    const link = await linkFor(p.id, '/events/1', t0)
+    const link = await linkFor(p, '/events/1', t0)
     expect(link.startsWith(`${env.APP_URL}/l/`)).toBe(true)
     expect(new URL(link).searchParams.get('next')).toBe('/events/1')
     const token = new URL(link).pathname.split('/').pop()!
@@ -108,10 +109,10 @@ describe('email links', () => {
   it('keeps a next that dot segments would turn into another site, as "/"', async () => {
     const p = await newPerson()
     for (const bad of ['/.//evil.com', '/a/..//evil.com', '/./\\evil.com', '/\\evil.com', '//evil.com']) {
-      const link = await linkFor(p.id, bad, new Date())
+      const link = await linkFor(p, bad, new Date())
       expect(new URL(link).searchParams.get('next'), bad).toBe('/')
     }
-    const ok = await linkFor(p.id, '/events/a/../b?x=1', new Date())
+    const ok = await linkFor(p, '/events/a/../b?x=1', new Date())
     expect(new URL(ok).searchParams.get('next')).toBe('/events/a/../b?x=1')
   })
 
@@ -119,7 +120,7 @@ describe('email links', () => {
     const p = await newPerson()
     const other = await newPerson('Other')
     const t0 = new Date()
-    const token = new URL(await linkFor(p.id, '/events/3', t0)).pathname.split('/').pop()!
+    const token = new URL(await linkFor(p, '/events/3', t0)).pathname.split('/').pop()!
     const mine = await sessionFor(p.id)
     setClockForTest(() => new Date(t0.getTime() + 40 * DAY))
     const same = await call('POST', '/auth/exchange', { token }, bearer(mine))
@@ -135,14 +136,14 @@ describe('email links', () => {
 
   it('gives a signed-in owner of a current link no new session either', async () => {
     const p = await newPerson()
-    const token = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const token = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     const res = await call('POST', '/auth/exchange', { token }, bearer(await sessionFor(p.id)))
     expect(res.json).toEqual({ next: '/', sameUser: true })
   })
 
   it('stores only a hash of the token', async () => {
     const p = await newPerson()
-    const link = await linkFor(p.id, '/', new Date())
+    const link = await linkFor(p, '/', new Date())
     const token = new URL(link).pathname.split('/').pop()!
     const rows = await sql`select * from login_tokens where person_id = ${p.id}`
     expect(rows).toHaveLength(1)
@@ -185,7 +186,7 @@ describe('resend', () => {
     const p = await newPerson()
     const other = addr('other')
     const t0 = new Date()
-    const token = new URL(await linkFor(p.id, '/events/9', t0)).pathname.split('/').pop()!
+    const token = new URL(await linkFor(p, '/events/9', t0)).pathname.split('/').pop()!
     setClockForTest(() => new Date(t0.getTime() + 40 * DAY))
     const res = await call('POST', '/auth/resend', { token, email: other, to: other })
     expect(res.status).toBe(200)
@@ -202,7 +203,7 @@ describe('resend', () => {
 
   it('answers an unknown token like a known one, and sends nothing', async () => {
     const p = await newPerson()
-    const token = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const token = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     const known = await call('POST', '/auth/resend', { token })
     const unknown = await call('POST', '/auth/resend', { token: 'nope' })
     expect(unknown.status).toBe(200)
@@ -215,7 +216,7 @@ describe('resend', () => {
     const s = await sensitiveToken(p.id)
     expect((await call('POST', '/auth/resend', { token: s })).status).toBe(200)
     expect(await readTestMail()).toHaveLength(0)
-    const token = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const token = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     for (let i = 0; i < 7; i++) expect((await call('POST', '/auth/resend', { token })).status).toBe(200)
     expect(await readTestMail()).toHaveLength(5)
   })
@@ -442,7 +443,7 @@ describe('sensitive link', () => {
     const p = await newPerson()
     const q = await newPerson()
     const access = await sessionFor(p.id)
-    const emailLink = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const emailLink = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     const theirs = await sensitiveToken(q.id)
     for (const sensitiveToken of [emailLink, theirs, 'junk']) {
       const res = await call('POST', '/account/password', { sensitiveToken, password: 'new-password-1' }, bearer(access))
@@ -517,7 +518,7 @@ describe('change email', () => {
   it('does not accept other kinds of token at confirm, or a confirm token elsewhere', async () => {
     const p = await newPerson()
     const access = await sessionFor(p.id)
-    const emailLink = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const emailLink = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     expect((await call('POST', '/account/email/confirm', { token: emailLink }, bearer(access))).status).toBe(403)
     expect((await call('POST', '/account/email/confirm', { token: await sensitiveToken(p.id) }, bearer(access))).status).toBe(403)
     const next = addr('x')
@@ -604,7 +605,7 @@ describe('change email', () => {
   it('ends old email links and unused sensitive links when the email changes', async () => {
     const p = await newPerson()
     const access = await sessionFor(p.id)
-    const oldLink = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const oldLink = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     const preChange = await sensitiveToken(p.id)
     const next = addr('fresh')
     await requestChange(p, access, next)
@@ -669,7 +670,7 @@ describe('password', () => {
 
   it('cannot be used to set a password at Supabase that signs anyone in (real client)', async () => {
     const p = await newPerson()
-    const token = new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()!
+    const token = new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()!
     // The attacker exchanges a forwarded link, then sets a password straight at Supabase.
     const ex = await call('POST', '/auth/exchange', { token })
     const attacker = anonClient()
@@ -688,7 +689,7 @@ describe('password', () => {
 
   it('refuses a validly signed session whose amr includes "password" (real GoTrue)', async () => {
     const p = await newPerson()
-    const ex = await call('POST', '/auth/exchange', { token: new URL(await linkFor(p.id, '/', new Date())).pathname.split('/').pop()! })
+    const ex = await call('POST', '/auth/exchange', { token: new URL(await linkFor(p, '/', new Date())).pathname.split('/').pop()! })
     const claims = (jwt: string) => JSON.parse(Buffer.from(jwt.split('.')[1], 'base64url').toString())
     expect(claims(ex.json.access_token).amr.map((a: { method: string }) => a.method)).not.toContain('password')
     expect((await call('GET', '/account', undefined, bearer(ex.json.access_token))).status).toBe(200)
@@ -731,7 +732,7 @@ describe('delete account', () => {
     const authId = (await personRow(alex.id)).auth_user_id
     await sql`update people set password_hash = 'scrypt$x$y' where id = ${alex.id}`
     await sql`insert into reply_tokens (person_id, idea_id, token) values (${alex.id}, ${f.ideas.scarfForPriya.id}, ${'rt-' + uniq()})`
-    const oldLink = new URL(await linkFor(alex.id, '/', new Date())).pathname.split('/').pop()!
+    const oldLink = new URL(await linkFor(alex, '/', new Date())).pathname.split('/').pop()!
     const [earliest] = await sql`
       select person_id from event_members
       where event_id = ${f.eventId} and person_id <> ${alex.id} and participates and removed_at is null
@@ -905,13 +906,13 @@ describe('next paths', () => {
   it('turns anything that could leave the site into "/", and keeps ordinary paths', async () => {
     const p = await newPerson()
     for (const next of hostile) {
-      const token = await LoginToken.create({ personId: p.id, purpose: 'email_link', next, now: new Date() })
+      const token = await LoginToken.create({ personId: p.id, purpose: 'email_link', next, now: new Date(), sentTo: p.email })
       const row = (await sql`select next from login_tokens where person_id = ${p.id} order by created_at desc limit 1`)[0]
       expect(row.next, JSON.stringify(next)).toBe('/')
       expect(token).toBeTruthy()
     }
     for (const next of fine) {
-      await LoginToken.create({ personId: p.id, purpose: 'email_link', next, now: new Date() })
+      await LoginToken.create({ personId: p.id, purpose: 'email_link', next, now: new Date(), sentTo: p.email })
       const row = (await sql`select next from login_tokens where person_id = ${p.id} order by created_at desc limit 1`)[0]
       expect(row.next).toBe(next)
     }

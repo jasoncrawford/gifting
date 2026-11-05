@@ -8,7 +8,7 @@ import { sql } from '../db.js'
 import { flushOutbox } from '../email/outbox.js'
 import { clientIp, HttpError, notFound, parseEmail, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
-import { LoginToken, safeNext } from '../models/login-token.js'
+import { safeNext } from '../models/login-token.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 
@@ -83,28 +83,32 @@ authRoutes.post('/signup', (c) =>
 authRoutes.post('/exchange', async (c) => {
   const body = await readJson(c)
   const token = typeof body.token === 'string' ? body.token : ''
+  // Checking the bearer token takes time, so the link and its owner are read after it, together.
+  const viewer = await optionalViewer(c)
   const at = now()
-  const row = token ? await LoginToken.find(token, 'email_link') : null
-  if (!row) return notFound(c)
+  const link = token ? await Person.forEmailLink(token) : null
+  if (!link) return notFound(c)
+  // No longer the owner's address: the holder read a mailbox that isn't this account's.
+  if (!link.bound) return c.json({ expired: true }, 410)
   // Already signed in as the link's owner: there is nothing to exchange, even if the link has expired.
-  if ((await optionalViewer(c))?.id === row.personId) return c.json({ next: row.next, sameUser: true })
-  if (row.isExpired(at)) return c.json({ expired: true }, 410)
-  const person = await Person.get(row.personId)
-  if (!person?.email) return notFound(c)
-  return c.json({ ...(await issueSession(person)), next: row.next })
+  if (viewer?.id === link.person.id) return c.json({ next: link.next, sameUser: true })
+  if (link.expiresAt.getTime() <= at.getTime()) return c.json({ expired: true }, 410)
+  // From the same read as the check, so the session is for the address the link was mailed to,
+  // whatever has changed since.
+  return c.json({ ...(await issueSession(link.person)), next: link.next })
 })
 
-// An expired (or current) link's owner gets a fresh one. No address is accepted,
-// and an unknown token looks the same as a known one.
+// An expired (or current) link's owner gets a fresh one, at the address they have now. No address is
+// accepted, and an unknown token looks the same as a known one.
 authRoutes.post('/resend', (c) =>
   atLeast(FLOOR_MS, async () => {
     const body = await readJson(c)
     const token = typeof body.token === 'string' ? body.token : ''
-    const row = token ? await LoginToken.find(token, 'email_link') : null
-    if (row) {
+    const link = token ? await Person.forEmailLink(token) : null
+    if (link?.person.email) {
       const at = now()
-      if (await RateLimit.hit(`resend:person:${row.personId}`, PER_PERSON, HOUR, at)) {
-        await sendSignIn(row.personId, row.next, at)
+      if (await RateLimit.hit(`resend:person:${link.person.id}`, PER_PERSON, HOUR, at)) {
+        await sendSignIn(link.person.id, link.next, at)
       }
     }
     return c.json(SENT)

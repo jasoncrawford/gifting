@@ -684,10 +684,10 @@ describe('processInbound: real tokens, however they are wrapped', () => {
     const sent = captureMail()
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
-    const other = await linkFor(f.people.alex.id, '/', NOW)
+    const other = await linkFor(f.people.alex, '/', NOW)
     const otherToken = other.split('/l/')[1].split('?')[0]
     expect((await reply(f.people.ruth, idea.id, { text: `See\n${otherToken}` })).outcome).toBe('noted:empty')
-    const old = (await linkFor(f.people.ruth.id, '/', NOW)).split('/l/')[1].split('?')[0]
+    const old = (await linkFor(f.people.ruth, '/', NOW)).split('/l/')[1].split('?')[0]
     await sql`update login_tokens set expires_at = now() - interval '1 year', used_at = now() where person_id = ${f.people.ruth.id}`
     expect((await reply(f.people.ruth, idea.id, { text: `See\n${old}` })).outcome).toBe('noted:empty')
     await refusedWhole(f, idea.id, sent, [otherToken, old])
@@ -964,7 +964,7 @@ describe('processInbound: steps 6 and 7, the text and the photos', () => {
     const sent = captureMail()
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
-    const link = await linkFor(f.people.ruth.id, `/ideas/${idea.id}`, NOW)
+    const link = await linkFor(f.people.ruth, `/ideas/${idea.id}`, NOW)
     expect((await reply(f.people.ruth, idea.id, { text: `Use ${link} to get in` })).outcome).toBe('posted')
     expect((await commentsOn(idea.id))[0].body).toBe('Use [link removed] to get in')
     expect(sent.map((m) => everything(m)).join('')).not.toContain(link)

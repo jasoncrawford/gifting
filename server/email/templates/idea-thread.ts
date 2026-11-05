@@ -64,7 +64,7 @@ export async function ideaThread(
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
       'Auto-Submitted': 'auto-generated',
     }),
-    openUrl: await linkFor(recipient.id, `/ideas/${idea.id}`, now),
+    openUrl: await linkFor(recipient, `/ideas/${idea.id}`, now),
     footer:
       scope.kind === 'all'
         ? footer("You're getting this because you're down to give this gift.", [

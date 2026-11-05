@@ -1,7 +1,7 @@
 import type { TransactionSql } from 'postgres'
 import { sql, type Db } from '../db.js'
 import { service } from '../supabase.js'
-import { LoginToken } from './login-token.js'
+import { hash, LoginToken } from './login-token.js'
 import { Member } from './member.js'
 
 type Row = {
@@ -120,6 +120,19 @@ export class Person {
     return row ? Person.fromRow(row) : null
   }
 
+  // An email link and its owner as they are right now, read in one statement. The person returned
+  // is what a session must be issued from: reading them separately could give an address that took
+  // effect after the link was checked. `bound` means the owner still has the address the link was
+  // mailed to, so a link that outlived a merge or a correction, however it was timed, is not bound.
+  static async forEmailLink(token: string, tx: Db = sql): Promise<{ person: Person; next: string; expiresAt: Date; bound: boolean } | null> {
+    const [row] = await tx<(Row & { link_next: string; link_expires_at: Date; link_bound: boolean | null })[]>`
+      select p.*, t.next as link_next, t.expires_at as link_expires_at, lower(p.email) = t.sent_to as link_bound
+      from login_tokens t join people p on p.id = t.person_id
+      where t.token_hash = ${hash(token)} and t.purpose = 'email_link'`
+    if (!row) return null
+    return { person: Person.fromRow(row), next: row.link_next, expiresAt: row.link_expires_at, bound: row.link_bound === true }
+  }
+
   // One email address means one person. The email is stored as given and
   // matched ignoring case.
   static async ensure(input: { name: string; email: string }, tx: Db = sql): Promise<Person> {
@@ -178,6 +191,10 @@ export class Person {
   async correctEmail(email: string, at: Date, tx: Db): Promise<void> {
     await this.endLinks(at, tx)
     await this.changeEmail(email, at, tx)
+    // An opt-out came from whoever held the old address, so a new one starts with mail on.
+    if (this.email?.toLowerCase() === email.toLowerCase()) return
+    await tx`update people set all_email_off = false, updated_at = ${at} where id = ${this.id}`
+    await tx`update event_members set digest_on = true, updated_at = ${at} where person_id = ${this.id}`
   }
 
   // Ends every sign-in link and reply address this person still holds.
