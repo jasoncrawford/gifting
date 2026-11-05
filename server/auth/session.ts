@@ -80,10 +80,12 @@ export async function requireViewer(c: Context): Promise<Person> {
   if (!user.email || !user.email_confirmed_at) throw unauthorized()
   const existing = await Person.findByEmail(user.email)
   if (existing) {
-    // Link only a person who has no login yet; the unique index makes a race safe.
+    // Link only a person who has no login yet and still has the address read above (a correction
+    // may have changed it since); the unique index makes a race safe.
     const [row] = await sql`
       update people set auth_user_id = ${user.id}, updated_at = now()
-      where id = ${existing.id} and auth_user_id is null returning id`
+      where id = ${existing.id} and auth_user_id is null and lower(email) = lower(${existing.email!})
+      returning id`
     const person = row ? await Person.get(existing.id) : await Person.findByAuthUser(user.id)
     if (!person || person.authUserId !== user.id) throw unauthorized()
     return person
@@ -125,12 +127,15 @@ export async function ensureAuthUser(person: Person): Promise<string> {
   return linkAuthUser(person, created.data.user.id)
 }
 
+// The auth user was made for the address read, so it is linked only while the row still has that
+// address. If a correction changed it meanwhile, nothing is linked and the link is expired.
 async function linkAuthUser(person: Person, authId: string): Promise<string> {
   await sql`update people set auth_user_id = ${authId}, updated_at = now()
-            where id = ${person.id} and auth_user_id is null`
+            where id = ${person.id} and auth_user_id is null and lower(email) = lower(${person.email!})`
   const fresh = await Person.get(person.id)
-  if (fresh?.authUserId !== authId) throw new Error('Auth user is linked to a different person')
-  return authId
+  if (fresh?.authUserId === authId) return authId
+  if (!fresh?.authUserId) throw new HttpError(410, { expired: true })
+  throw new Error('Auth user is linked to a different person')
 }
 
 export type Session = { access_token: string; refresh_token: string }

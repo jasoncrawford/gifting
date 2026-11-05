@@ -1,5 +1,6 @@
 import type { TransactionSql } from 'postgres'
 import { sql, type Db } from '../db.js'
+import { HttpError } from '../http.js'
 import { service } from '../supabase.js'
 import { hash, LoginToken } from './login-token.js'
 import { Member } from './member.js'
@@ -190,7 +191,11 @@ export class Person {
   // to whoever held the old address, who must not get in once the account answers to a new one.
   async correctEmail(email: string, at: Date, tx: Db): Promise<void> {
     await this.endLinks(at, tx)
-    await this.changeEmail(email, at, tx)
+    // Only while nobody has signed in: a login made meanwhile belongs to the old address.
+    const changed = await tx`
+      update people set email = ${email}, email_status = 'ok', updated_at = ${at}
+      where id = ${this.id} and auth_user_id is null returning id`
+    if (changed.length === 0) throw new HttpError(403, { error: 'This person has already signed in.' })
     // An opt-out came from whoever held the old address, so a new one starts with mail on.
     if (this.email?.toLowerCase() === email.toLowerCase()) return
     await tx`update people set all_email_off = false, updated_at = ${at} where id = ${this.id}`

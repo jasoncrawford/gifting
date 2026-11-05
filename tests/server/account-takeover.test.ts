@@ -7,7 +7,7 @@ import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.j
 import { env } from '../../server/env.js'
 import { hash, LoginToken } from '../../server/models/login-token.js'
 import { Person } from '../../server/models/person.js'
-import { service } from '../../server/supabase.js'
+import { anonClient, service } from '../../server/supabase.js'
 import { bearer, tokenFor } from './helpers/auth.js'
 
 // A held sign-in link must never survive its address being replaced. Both attacks run through the
@@ -388,5 +388,121 @@ describe('mail settings after a correction', () => {
     await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: puppetEmail.toUpperCase() }, attackerToken)
     expect((await Person.get(puppet.id))!.allEmailOff).toBe(true)
     expect((await sql`select digest_on from event_members where person_id = ${puppet.id}`)[0].digest_on).toBe(false)
+  })
+})
+
+// A login is linked to a row only while the row still has the address the login was made for, and an
+// address is corrected only while nobody has signed in. Otherwise the row ends up holding the new address
+// with the old address's login: the new owner can't sign in, and a pending change of the login's email
+// would make its session pass as the person.
+describe('an exchange racing an address correction', () => {
+  const stuck = async (id: string) => {
+    const row = (await Person.get(id))!
+    if (!row.authUserId) return false
+    const [user] = await sql`select email from auth.users where id = ${row.authUserId}`
+    return user?.email?.toLowerCase() !== row.email?.toLowerCase()
+  }
+
+  // The new owner asks for a link and opens it: it must sign in as the person.
+  async function newOwnerOpens(mail: OutgoingMail[], address: string, personId: string) {
+    mail.length = 0
+    const asked = await json('POST', '/api/auth/request-link', { email: address })
+    expect(asked.status).toBe(200)
+    await backgroundSettled()
+    const m = mail.find((x) => x.to === address)
+    expect(m).toBeDefined()
+    const ex = await json('POST', '/api/auth/exchange', { token: linkIn(m!) })
+    expect(ex.status).toBe(200)
+    expect((await sessionFrom(ex))?.id).toBe(personId)
+  }
+
+  it('never leaves the row linked to the old address, in a plain race run 25 times', async () => {
+    for (let i = 0; i < 25; i++) {
+      const { s, attackerToken, eventId, puppet, link, mail } = await setup()
+      const newcomer = `newcomer-${s}@example.test`
+      const ex = json('POST', '/api/auth/exchange', { token: link })
+      await sleep((i % 5) * 5)
+      const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)
+      const [e, p] = await Promise.all([ex, patch])
+      await backgroundSettled()
+      expect([200, 410]).toContain(e.status)
+      expect([200, 403]).toContain(p.status)
+      expect(await stuck(puppet.id)).toBe(false)
+      const row = (await Person.get(puppet.id))!
+      // Whichever won, the address is the new one or the person has signed in under the old one.
+      if (p.status === 200) await newOwnerOpens(mail, newcomer, puppet.id)
+      else expect(row.email).toBe(puppet.email)
+    }
+  }, 280_000)
+
+  it('correction first: the exchange links nothing and answers 410, and the new owner signs in', async () => {
+    const { s, attackerToken, eventId, link, puppet, mail } = await setup()
+    const newcomer = `newcomer-${s}@example.test`
+    const real = service.auth.admin.createUser.bind(service.auth.admin)
+    let fired = false
+    vi.spyOn(service.auth.admin, 'createUser').mockImplementation(async (attrs) => {
+      if (!fired) {
+        fired = true
+        expect((await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)).status).toBe(200)
+      }
+      return real(attrs)
+    })
+    const ex = await json('POST', '/api/auth/exchange', { token: link })
+    expect(fired).toBe(true)
+    expect(ex.status).toBe(410)
+    expect((await Person.get(puppet.id))!.authUserId).toBeNull()
+    await newOwnerOpens(mail, newcomer, puppet.id)
+  })
+
+  it('exchange first: a correction held until the link is made is refused, and the address is unchanged', async () => {
+    const { attackerToken, eventId, link, puppet, puppetEmail, s } = await setup()
+    const newcomer = `newcomer-${s}@example.test`
+    let release!: () => void
+    const gate = new Promise<void>((r) => (release = r))
+    let reached!: () => void
+    const held = new Promise<void>((r) => (reached = r))
+    const real = LoginToken.expireOpen.bind(LoginToken)
+    vi.spyOn(LoginToken, 'expireOpen').mockImplementation(async (...args) => {
+      reached()
+      await gate
+      return real(...args)
+    })
+    const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)
+    await held
+    const ex = await json('POST', '/api/auth/exchange', { token: link })
+    expect(ex.status).toBe(200)
+    release()
+    const p = await patch
+    expect(p.status).toBe(403)
+    const row = (await Person.get(puppet.id))!
+    expect(row.email).toBe(puppetEmail)
+    expect(row.authUserId).not.toBeNull()
+    expect(await stuck(puppet.id)).toBe(false)
+  })
+
+  it('does not sign in a verified login for the old address once the row has a new one', async () => {
+    const { s, attackerToken, eventId, puppet, puppetEmail } = await setup()
+    const newcomer = `newcomer-${s}@example.test`
+    const made = await service.auth.admin.createUser({ email: puppetEmail, email_confirm: true })
+    const sess = await service.auth.admin.generateLink({ type: 'magiclink', email: puppetEmail })
+    const { data } = await anonClient().auth.verifyOtp({
+      token_hash: sess.data!.properties!.hashed_token, type: 'email',
+    })
+    const token = data.session!.access_token
+    const real = Person.findByEmail.bind(Person)
+    let fired = false
+    vi.spyOn(Person, 'findByEmail').mockImplementation(async (email, tx) => {
+      const found = await real(email, tx)
+      if (!fired && found?.id === puppet.id) {
+        fired = true
+        expect((await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: newcomer }, attackerToken)).status).toBe(200)
+      }
+      return found
+    })
+    const me = await app.request('/api/account', { headers: bearer(token) })
+    expect(fired).toBe(true)
+    expect(me.status).toBe(401)
+    expect((await Person.get(puppet.id))!.authUserId).toBeNull()
+    expect(made.data.user).toBeTruthy()
   })
 })
