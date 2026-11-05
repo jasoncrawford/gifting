@@ -1,0 +1,6 @@
+{
+  "client": "Gmail (web), HTML only",
+  "text": null,
+  "html": "<div dir=\"ltr\">Sounds good, I&#39;ll order the grey one tonight.<div><br></div><div>Also, can we split the cost with Dana? &amp; Ben?</div></div><br><div class=\"gmail_quote gmail_quote_container\"><div dir=\"ltr\" class=\"gmail_attr\">On Tue, Nov 3, 2026 at 4:12 PM Ruth via Under Wraps &lt;<a href=\"mailto:notifications@mail.localhost\">notifications@mail.localhost</a>&gt; wrote:<br></div><blockquote class=\"gmail_quote\" style=\"margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex\"><p>Priya can&#39;t see this</p><p>The grey one from that shop on Main Street.</p><p>Reply to this email to add a comment.</p></blockquote></div>",
+  "expected": "Sounds good, I'll order the grey one tonight.\n\nAlso, can we split the cost with Dana? & Ben?"
+}

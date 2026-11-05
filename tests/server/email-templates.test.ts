@@ -363,7 +363,7 @@ describe('bounce-back note', () => {
 
   it('explains every reason', async () => {
     const f: Any = await christmasFixture()
-    const reasons = ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply']
+    const reasons = ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply', 'too_long', 'closed']
     const subjects = new Set<string>()
     const texts = new Set<string>()
     for (const reason of reasons) {
@@ -375,6 +375,39 @@ describe('bounce-back note', () => {
     }
     expect(texts.size).toBe(reasons.length)
     await expect(render('bounce_back', { reason: 'nonsense' }, as(f.people.sam), NOW)).rejects.toThrow()
+  })
+
+  it('names the files it left out, escaped, and counts the photos past the limit', async () => {
+    const f: Any = await christmasFixture()
+    const m = await render(
+      'bounce_back',
+      { reason: 'files_skipped', ideaId: f.ideas.scarfForPriya.id, skipped: ['Plan <b>one</b>.pdf', 'notes.docx'], extraPhotos: 3 },
+      as(f.people.sam),
+      NOW,
+    )
+    expect(m.text).toContain('Plan <b>one</b>.pdf')
+    expect(m.text).toContain('notes.docx')
+    expect(m.html).toContain('Plan &lt;b&gt;one&lt;/b&gt;.pdf')
+    expect(m.html).not.toContain('<b>one</b>')
+    expect(m.text).toMatch(/3 more photos/)
+    // Nothing typed can reach a header.
+    expect(JSON.stringify(m.headers)).not.toContain('docx')
+  })
+
+  it('sends every kind of mail as auto-generated, so no auto-responder answers it', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const cases: [string, object][] = [
+      ['sign_in', { next: '/' }],
+      ['digest', {}],
+      ['reminder', {}],
+      ['bounce_back', { reason: 'empty' }],
+      ['comment', { ideaId: idea.id, commentId: (await sql`select id from comments where idea_id = ${idea.id} limit 1`)[0].id }],
+    ]
+    for (const [kind, payload] of cases) {
+      const m = await render(kind as never, payload, as(f.people.sam), NOW)
+      expect(header(m, 'Auto-Submitted'), kind).toBe('auto-generated')
+    }
   })
 })
 

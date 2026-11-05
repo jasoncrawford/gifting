@@ -1,0 +1,6 @@
+{
+  "client": "A client that pasted our mail below the reply with no quote marks",
+  "text": "Will do.\n\nReply to this email to add a comment.\nOpen in Under Wraps: https://app.example.test/l/abc123\nYou're getting this because you follow this idea or are down to give it.\nStop emails about this idea: https://app.example.test/u/def456\nStop all email from Under Wraps: https://app.example.test/u/ghi789\n",
+  "html": null,
+  "expected": "Will do."
+}

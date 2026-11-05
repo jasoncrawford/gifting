@@ -3,7 +3,7 @@ import { env } from '../../env.js'
 import { isUuid } from '../../http.js'
 import { Idea } from '../../models/idea.js'
 import { Person } from '../../models/person.js'
-import { headerSet, newMessageId, systemFrom } from '../headers.js'
+import { headerSet, headerText, newMessageId, systemFrom } from '../headers.js'
 import { registerTemplate } from './index.js'
 import { button, heading, page, paragraph } from './layout.js'
 
@@ -56,6 +56,21 @@ const NOTES: Record<string, Note> = {
     ],
     idea: true,
   },
+  too_long: {
+    subject: "We couldn't post your reply",
+    heading: 'Your reply is too long',
+    lines: [
+      'Comments can have up to 10,000 characters, and yours had more, so it was not added. We would rather not cut it short for you.',
+      'Shorten it and send it again, or comment in Under Wraps.',
+    ],
+    idea: true,
+  },
+  closed: {
+    subject: "We couldn't post your reply",
+    heading: 'That event is over',
+    lines: ['Past events are read-only, so your reply was not added.'],
+    idea: false,
+  },
   digest_reply: {
     subject: 'About replying to the digest',
     heading: "Replies to the digest aren't posted",
@@ -67,7 +82,8 @@ const NOTES: Record<string, Note> = {
   },
 }
 
-// Payload: { reason, ideaId? }. The link signs the person in and opens the idea only when they can
+// Payload: { reason, ideaId?, skipped?, extraPhotos? }. skipped names the files left out, and
+// extraPhotos counts photos past the limit of ten; both come from the sender's own reply. The link signs the person in and opens the idea only when they can
 // see it now; every other case links to the home page. sender_mismatch has no sign-in link at all,
 // since the sender is not known to be the person: it points at the plain address.
 registerTemplate('bounce_back', async (payload, recipient, now) => {
@@ -86,9 +102,17 @@ registerTemplate('bounce_back', async (payload, recipient, now) => {
     url = await linkFor(recipient.id, next, now)
     label = next === '/' ? 'Open Under Wraps' : 'Comment in Under Wraps'
   }
+  const { skipped, extraPhotos } = payload as { skipped?: unknown; extraPhotos?: unknown }
+  const names = Array.isArray(skipped)
+    ? skipped.filter((n): n is string => typeof n === 'string').map((n) => headerText(n).slice(0, 120) || 'Unnamed file').slice(0, 20)
+    : []
+  const extra = typeof extraPhotos === 'number' && Number.isInteger(extraPhotos) && extraPhotos > 0 ? extraPhotos : 0
+  const left: string[] = []
+  if (names.length > 0) left.push(`Left out: ${names.join(', ')}.`)
+  if (extra > 0) left.push(`A comment can have up to 10 photos, so ${extra} more ${extra === 1 ? 'photo was' : 'photos were'} left out.`)
   const { html, text } = page({
     title: note.heading,
-    body: [heading(note.heading), ...note.lines.map((l) => paragraph(l)), button(label, url)],
+    body: [heading(note.heading), ...note.lines.map((l) => paragraph(l)), ...left.map((l) => paragraph(l)), button(label, url)],
   })
   return {
     subject: note.subject,

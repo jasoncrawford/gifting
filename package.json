@@ -22,6 +22,7 @@
     "@supabase/supabase-js": "^2.109.0",
     "@tanstack/react-query": "^5.106.0",
     "@vercel/functions": "^3.10.6",
+    "email-reply-parser": "^2.3.7",
     "hono": "^4.13.16",
     "postgres": "^4.0.0",
     "react": "^19.3.1",

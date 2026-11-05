@@ -1,6 +1,10 @@
 import { createHmac, randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
+import { setClockForTest } from '../../server/clock.js'
+import { replyAddress } from '../../server/email/headers.js'
+import { setInboundFetchersForTest } from '../../server/routes/webhooks.js'
+import { ReplyToken } from '../../server/models/reply-token.js'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
@@ -11,7 +15,12 @@ import { setSignalerForTest, type SignalMessage } from '../../server/realtime/si
 import { Person } from '../../server/models/person.js'
 import { christmasFixture } from './helpers/fixtures.js'
 
-afterEach(() => setMailerForTest(null))
+afterEach(() => {
+  setMailerForTest(null)
+  setInboundFetchersForTest(null)
+  setClockForTest()
+  vi.restoreAllMocks()
+})
 
 const nowSeconds = () => Math.floor(Date.now() / 1000)
 
@@ -322,5 +331,85 @@ describe('mail to a bouncing address', () => {
     expect(result).toMatchObject({ sent: 3, dropped: 1, failed: 0 })
     expect(sent.map((m) => m.to)).toEqual([sam.email, sam.email, sam.email])
     expect((await sql`select dropped_at from email_outbox where id = ${comment}`)[0].dropped_at).not.toBeNull()
+  })
+})
+
+describe('POST /api/webhooks/resend: email.received', () => {
+  const received = (from: string, to: string[], extra: object = {}) => ({
+    type: 'email.received',
+    created_at: new Date().toISOString(),
+    data: {
+      email_id: randomUUID(), created_at: new Date().toISOString(), from, to, cc: [], bcc: [], received_for: to,
+      message_id: `<${randomUUID()}@mail.example.test>`, subject: 'Re: Gift idea', attachments: [], ...extra,
+    },
+  })
+  const serve = (headers: Record<string, string> = {}, text = 'Count me in.') =>
+    setInboundFetchersForTest({
+      fetchEmail: async () => ({ from: '', to: [], cc: [], text, html: null, headers }),
+      fetchAttachments: async () => [],
+    })
+  const posted = async (ideaId: string) =>
+    (await sql`select 1 from comments where idea_id = ${ideaId} and source = 'email'`).length
+
+  it('needs a valid signature like every other event', async () => {
+    const f = await christmasFixture()
+    const raw = JSON.stringify(received(f.people.ruth.email!, ['x@example.test']))
+    expect((await post(raw, {})).status).toBe(401)
+  })
+
+  it('posts the reply before it answers 200', async () => {
+    setClockForTest(() => new Date('2026-11-10T15:00:00Z'))
+    setMailerForTest(async () => ({ id: randomUUID() }))
+    const f = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const token = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    serve()
+    const res = await post(received(f.people.ruth.email!, [replyAddress(token)]))
+    expect(res.status).toBe(200)
+    // No waiting: it was done by the time the response came.
+    expect(await posted(idea.id)).toBe(1)
+    await backgroundSettled()
+  })
+
+  it('answers 200 for a rejected reply, so Resend does not retry it', async () => {
+    setClockForTest(() => new Date('2026-11-10T15:00:00Z'))
+    const sent: OutgoingMail[] = []
+    setMailerForTest(async (m) => {
+      sent.push(m)
+      return { id: randomUUID() }
+    })
+    const f = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const token = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    serve()
+    expect((await post(received('mallory@example.test', [replyAddress(token)]))).status).toBe(200)
+    expect((await post(received(f.people.ruth.email!, [`reply+${'b'.repeat(40)}@${env.MAIL_DOMAIN}`]))).status).toBe(200)
+    expect((await post(received(f.people.ruth.email!, ['nobody@example.test']))).status).toBe(200)
+    serve({ 'Auto-Submitted': 'auto-replied' })
+    expect((await post(received(f.people.ruth.email!, [replyAddress(token)]))).status).toBe(200)
+    expect((await post({ type: 'email.received', data: {} })).status).toBe(200)
+    await backgroundSettled()
+    expect(await posted(idea.id)).toBe(0)
+    expect(sent.map((m) => m.to)).toEqual([f.people.ruth.email])
+  })
+
+  it('answers 500 on a real failure, so Resend sends it again, and the second delivery works', async () => {
+    setClockForTest(() => new Date('2026-11-10T15:00:00Z'))
+    setMailerForTest(async () => ({ id: randomUUID() }))
+    const f = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const token = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    const event = received(f.people.ruth.email!, [replyAddress(token)])
+    const raw = JSON.stringify(event)
+    const headers = sign(raw)
+    vi.spyOn(console, 'error').mockImplementation(() => undefined)
+    setInboundFetchersForTest({ fetchEmail: async () => { throw new Error('Resend is down') }, fetchAttachments: async () => [] })
+    expect((await post(raw, headers)).status).toBe(500)
+    expect(await posted(idea.id)).toBe(0)
+    serve()
+    expect((await post(raw, headers)).status).toBe(200)
+    expect((await post(raw, headers)).status).toBe(200)
+    await backgroundSettled()
+    expect(await posted(idea.id)).toBe(1)
   })
 })

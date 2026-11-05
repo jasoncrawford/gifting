@@ -1,0 +1,6 @@
+{
+  "client": "Outlook desktop, plain text part",
+  "text": "I can pick it up on Saturday.\r\n\r\nThanks,\r\nSam\r\n\r\nGet Outlook for iOS<https://aka.ms/o0ukef>\r\n________________________________\r\nFrom: Ruth via Under Wraps <notifications@mail.localhost>\r\nSent: Tuesday, November 3, 2026 4:12:00 PM\r\nTo: Sam Lee <sam@example.test>\r\nSubject: Gift idea for Priya: Hiking boots\r\n\r\nPriya can't see this\r\n\r\nPriya can't see this\r\n\r\nRuth commented\r\nThe grey one from that shop on Main Street.\r\n\r\nReply to this email to add a comment.\r\nOpen in Under Wraps: https://app.example.test/l/abc123\r\nYou're getting this because you follow this idea or are down to give it.\r\nStop emails about this idea: https://app.example.test/u/def456\r\nStop all email from Under Wraps: https://app.example.test/u/ghi789\r\n",
+  "html": null,
+  "expected": "I can pick it up on Saturday.\n\nThanks,\nSam"
+}

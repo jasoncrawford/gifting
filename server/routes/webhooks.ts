@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { Resend } from 'resend'
 import { now } from '../clock.js'
 import { env } from '../env.js'
+import { processInbound, resendFetchers, type InboundDeps } from '../email/inbound.js'
 import { HttpError } from '../http.js'
 import { mutate } from '../mutate.js'
 import { Member } from '../models/member.js'
@@ -43,11 +44,27 @@ async function markUndeliverable(addresses: string[], status: 'bounced' | 'compl
   }, { now: at })
 }
 
-const handlers: Record<string, (data: unknown) => Promise<void>> = {
-  'email.bounced': async (data) => {
+let fetchersForTest: Pick<InboundDeps, 'fetchEmail' | 'fetchAttachments'> | null = null
+// Tests supply the two fetches, so no test calls Resend. Pass null to restore.
+export function setInboundFetchersForTest(fetchers: Pick<InboundDeps, 'fetchEmail' | 'fetchAttachments'> | null): void {
+  fetchersForTest = fetchers
+}
+
+const handlers: Record<string, (event: Payload) => Promise<void>> = {
+  'email.bounced': async ({ data }) => {
     if (isPermanentBounce(data)) await markUndeliverable(addressesOf(data), 'bounced')
   },
-  'email.complained': (data) => markUndeliverable(addressesOf(data), 'complained'),
+  'email.complained': ({ data }) => markUndeliverable(addressesOf(data), 'complained'),
+  // A reply to one of our emails. It finishes before the response, so that a real failure, such as
+  // the database being down, answers 500 and Resend delivers it again; a rejected reply is a
+  // normal outcome and answers 200. A repeat is safe: the same message posts once. The wait is
+  // bounded by the timeouts on the two Resend calls, which keeps it well inside the time Resend
+  // allows a webhook, so Resend doesn't give up on a slow reply and send it again.
+  'email.received': async (event) => {
+    const outcome = await processInbound(event, { ...(fetchersForTest ?? resendFetchers()), now: now() })
+    const emailId = (event.data as { email_id?: unknown } | null)?.email_id
+    console.info(`inbound ${typeof emailId === 'string' ? emailId : 'unknown'}: ${outcome}`)
+  },
 }
 
 // No session: the signature on the raw body is the only credential.
@@ -71,6 +88,6 @@ webhookRoutes.post('/resend', async (c) => {
     throw new HttpError(401, { error: 'Invalid signature.' })
   }
   const handler = typeof event?.type === 'string' ? handlers[event.type] : undefined
-  if (handler) await handler(event.data)
+  if (handler) await handler(event)
   return c.json({ ok: true })
 })

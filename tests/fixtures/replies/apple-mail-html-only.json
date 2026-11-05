@@ -1,0 +1,6 @@
+{
+  "client": "Apple Mail on Mac, HTML only",
+  "text": null,
+  "html": "<html><head><meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\"></head><body style=\"overflow-wrap: break-word;\"><div>Yes please,<br>add me to the list for the boots.</div><div><br></div><div><br><blockquote type=\"cite\"><div>On Nov 3, 2026, at 4:12 PM, Ruth via Under Wraps &lt;notifications@mail.localhost&gt; wrote:</div><br class=\"Apple-interchange-newline\"><div><p>Priya can't see this</p></div></blockquote></div><br></body></html>",
+  "expected": "Yes please,\nadd me to the list for the boots."
+}

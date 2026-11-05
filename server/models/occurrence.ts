@@ -1,3 +1,4 @@
+import { today } from '../../shared/calendar/dates.js'
 import { sql, type Db } from '../db.js'
 
 type Row = { id: string; event_id: string; date: string; reminded_at: Date | null }
@@ -34,6 +35,11 @@ export class Occurrence {
   // `all` is in date order.
   static current(all: Occurrence[], today: string): Occurrence | null {
     return all.find((o) => o.date >= today) ?? all[all.length - 1] ?? null
+  }
+
+  // Past occurrences are read-only: the day after the date, it has rolled over.
+  isPast(now: Date): boolean {
+    return this.date < today(now)
   }
 
   async setDate(date: string, at: Date, tx: Db = sql): Promise<void> {

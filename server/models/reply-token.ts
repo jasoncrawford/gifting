@@ -6,7 +6,22 @@ import { sql, type Db } from '../db.js'
 // proves who is writing: a reply is posted only if its sender matches the person as well.
 const newToken = () => randomBytes(20).toString('hex')
 
+export type ReplyTokenRow = {
+  id: string
+  personId: string
+  // Null for a digest token, and for an idea token once its idea is deleted.
+  ideaId: string | null
+  kind: 'idea' | 'digest'
+  revokedAt: Date | null
+}
+
 export class ReplyToken {
+  // The token's row, or null if no such token was ever issued.
+  static async find(token: string, tx: Db = sql): Promise<ReplyTokenRow | null> {
+    const [row] = await tx`select id, person_id, idea_id, kind, revoked_at from reply_tokens where token = ${token}`
+    return row ? { id: row.id, personId: row.person_id, ideaId: row.idea_id, kind: row.kind, revokedAt: row.revoked_at } : null
+  }
+
   // The person's live token for this idea, made on first use.
   static async forPerson(personId: string, ideaId: string, tx: Db = sql): Promise<string> {
     const [live] = await tx`

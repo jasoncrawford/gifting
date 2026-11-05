@@ -49,7 +49,9 @@ export async function render(
     subject: headerText(mail.subject),
     from: headerText(mail.from),
     replyTo: mail.replyTo === undefined ? undefined : headerText(mail.replyTo),
-    headers: mail.headers && headerSet(mail.headers),
+    // Every message we send is automatic, which tells auto-responders to leave it alone and keeps
+    // two mailboxes from answering each other forever.
+    headers: headerSet({ 'Auto-Submitted': 'auto-generated', ...mail.headers }),
   }
 }
 

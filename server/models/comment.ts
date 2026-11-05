@@ -103,6 +103,11 @@ export class Comment {
     return { comment: Comment.fromRow(row), ...found }
   }
 
+  // Whether a comment was already posted from this email.
+  static async existsForEmail(messageId: string, db: Db = sql): Promise<boolean> {
+    return (await db`select 1 from comments where email_message_id = ${messageId}`).length > 0
+  }
+
   // The comment this author already made from this draft, if any.
   static async byToken(authorId: string, clientToken: string, db: Db = sql): Promise<Comment | null> {
     const [row] = await db<Row[]>`select * from comments where author_id = ${authorId} and client_token = ${clientToken} and deleted_at is null`
