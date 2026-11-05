@@ -11,7 +11,7 @@ import { RecipientCard } from '../components/RecipientCard'
 import { WishList } from '../components/WishList'
 import { ApiError } from '../lib/api'
 import { daysLabel, daysUntil, formatDay, formatFull } from '../lib/days'
-import { DraggingContext } from '../lib/dragging'
+import { useDragging } from '../lib/dragging'
 import { eventQuery, eventViewQuery, type EventDetail, type EventView } from '../lib/events'
 import { useIdeaActions } from '../lib/ideaActions'
 import { paperFor } from '../lib/paper'
@@ -55,18 +55,19 @@ export function Event() {
 function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: string }) {
   const { person } = useSession()
   const view = useQuery(eventViewQuery(event.id, occurrenceId))
-  const [isDragging, setDragging] = useState(false)
+  const { isDragging, setDragging } = useDragging()
   const [problem, setProblem] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
   const [added, setAdded] = useState(false)
   const inviteButton = useRef<HTMLButtonElement>(null)
+  // Leaving the page mid-drag must not leave updates held back.
+  useEffect(() => () => setDragging(false), [setDragging])
 
   // An earlier occurrence, or the current one once it has passed (when all have, the last stays current).
   const earlier = occurrenceId !== event.occurrenceId
   const readOnly = earlier || event.isPast
   const date = (earlier ? event.pastOccurrences.find((o) => o.id === occurrenceId)?.date : event.date) ?? undefined
   const shown = useHeldWhile<EventView | undefined>(isDragging, view.data)
-  const dragging = useMemo(() => ({ isDragging, setDragging }), [isDragging])
   const justAdded = useCallback(() => setAdded(true), [])
   const actions = useIdeaActions(event.id, occurrenceId, setProblem, justAdded)
 
@@ -83,7 +84,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   const offerPhoto = added && person && !person.photoUrl && !person.photoPromptedAt
 
   return (
-    <DraggingContext.Provider value={dragging}>
+    <>
       <div className="event">
         <Banner event={event} date={date} past={readOnly}>
           {!readOnly && (
@@ -139,7 +140,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
           }}
         />
       )}
-    </DraggingContext.Provider>
+    </>
   )
 }
 
