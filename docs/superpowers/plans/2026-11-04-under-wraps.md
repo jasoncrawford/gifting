@@ -660,6 +660,7 @@ This task involves accounts, money and a domain, so **confirm each outward-facin
   - **Idempotency:** Resend's error names, and whether it stores a key on a failed first attempt. A 409 `invalid_idempotent_request` is treated as sent, so a stored failure would silently lose that mail.
   - **Time limits:** Resend's webhook timeout (Svix, perhaps 15s) against reply processing and the function's `maxDuration`.
   - **Google:** the flow has never been run. Check a Google-only user gets a `people` row.
+  - **Leftover login after a lost race:** a correction that beats a sign-in leaves an unlinked login at the old address. With Google on, check whether someone holding a Google account at that address can get a session on it. If so, add a best-effort `auth.admin.deleteUser` in `linkAuthUser` before its 410, since a pending email change on that login could later link it to the person.
   - **Sockets and devices:** the real 1-hour token expiry on a live socket, and `touch-action: manipulation` on a real iPhone.
   - **Non-ASCII addresses:** try them end to end. POST /api/auth/exchange answered 500 locally because local Supabase Auth rejects the format; confirm what the hosted Auth does and that the app answers sensibly.
 - [ ] **Step 8: Write `docs/operations.md`** covering env vars, restore steps and how to rerun jobs. Commit: `docs: add operations notes`.
