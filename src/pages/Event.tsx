@@ -5,7 +5,8 @@ import { Button } from '../components/Button'
 import { EmailProblemNotice } from '../components/EmailProblemNotice'
 import { InviteDialog } from '../components/InviteDialog'
 import { NotFound } from '../components/NotFound'
-import { Paper } from '../components/Paper'
+import { PaperHeader } from '../components/PaperHeader'
+import { PlainPage } from '../components/PlainPage'
 import { PeoplePanel } from '../components/PeoplePanel'
 import { PhotoOffer } from '../components/PhotoOffer'
 import { RecipientCard } from '../components/RecipientCard'
@@ -37,20 +38,22 @@ export function Event() {
   const eventId = params.id ?? params.eventId ?? ''
   const detail = useQuery(eventQuery(eventId))
 
-  if (notFound(detail.error)) return <NotFound />
+  if (notFound(detail.error)) return <PlainPage><NotFound /></PlainPage>
   if (detail.isError) {
     return (
-      <div className="event-problem">
-        <p role="alert">We couldn't load this event.</p>
-        <Button onClick={() => void detail.refetch()}>Try again</Button>
-      </div>
+      <PlainPage>
+        <div className="event-problem">
+          <p role="alert">We couldn't load this event.</p>
+          <Button onClick={() => void detail.refetch()}>Try again</Button>
+        </div>
+      </PlainPage>
     )
   }
-  if (!detail.data) return <p role="status">Loading the event</p>
+  if (!detail.data) return <PlainPage><p role="status">Loading the event</p></PlainPage>
 
   const known = [detail.data.occurrenceId, ...detail.data.pastOccurrences.map((o) => o.id)]
   const occurrenceId = params.occurrenceId ?? detail.data.occurrenceId
-  if (!occurrenceId || !known.includes(occurrenceId)) return <NotFound />
+  if (!occurrenceId || !known.includes(occurrenceId)) return <PlainPage><NotFound /></PlainPage>
   return <EventBody event={detail.data} occurrenceId={occurrenceId} />
 }
 
@@ -86,21 +89,20 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
     return id ? document.getElementById(id === person?.id ? 'add-for-yourself' : `add-for-${id}`) : null
   })
 
-  if (notFound(view.error)) return <NotFound />
+  if (notFound(view.error)) return <PlainPage><NotFound /></PlainPage>
   // After the first idea, once: the server remembers a Skip.
   const offerPhoto = added && person && !person.photoUrl && !person.photoPromptedAt
 
   return (
     <>
-      <div className="event">
-        <Banner event={event} date={date} past={readOnly}>
-          {!readOnly && (
-            <Button ref={inviteButton} className="event-invite" onClick={() => setInviting(true)}>
-              Invite someone
-            </Button>
-          )}
-        </Banner>
-
+      <Banner event={event} date={date} past={readOnly}>
+        {!readOnly && (
+          <Button ref={inviteButton} className="event-invite" onClick={() => setInviting(true)}>
+            Invite someone
+          </Button>
+        )}
+      </Banner>
+      <main id="main" className="event page-body">
         {problem && (
           <p className="event-problem-line" role="alert">
             {problem}
@@ -136,7 +138,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
 
         {!readOnly && person && <EmailProblemNotice event={event} />}
         {!readOnly && person && <PeoplePanel event={event} viewerId={person.id} />}
-      </div>
+      </main>
       {inviting && (
         <InviteDialog
           eventId={event.id}
@@ -169,8 +171,7 @@ function Banner({ event, date, past, children }: { event: EventDetail; date: str
     if (!past && daysUntil(date) >= 0) when += `, ${daysLabel(date)}`
   }
   return (
-    <Paper pattern={paperFor(event.kind)} className="event-banner">
-      <span className="event-banner-ribbon" aria-hidden="true" />
+    <PaperHeader pattern={paperFor(event.kind)} ribbonAt={76} ribbonColor="var(--ribbon)">
       <div className="event-banner-row">
         <div className="event-banner-tag">
           <h1 ref={heading} tabIndex={-1}>{event.title}</h1>
@@ -178,6 +179,6 @@ function Banner({ event, date, past, children }: { event: EventDetail; date: str
         </div>
         {children}
       </div>
-    </Paper>
+    </PaperHeader>
   )
 }

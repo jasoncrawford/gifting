@@ -3,7 +3,7 @@ import { afterResponse, atLeast } from '../background.js'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
 import type { Db } from '../db.js'
-import { HttpError, NOT_FOUND_BODY, isUuid, notFound, readJson } from '../http.js'
+import { HttpError, badRequest, hiddenError, isUuid, notFound, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
 import { Event } from '../models/event.js'
 import { Idea, TITLE_MAX, type Decision, type MoveList, type Neighbors } from '../models/idea.js'
@@ -17,24 +17,22 @@ import { removeObjects } from '../storage.js'
 export const ideaRoutes = new Hono()
 
 
-const hidden = () => new HttpError(404, NOT_FOUND_BODY)
-const bad = (error: string) => new HttpError(400, { error })
 
 function parseTitle(value: unknown): string {
   const title = typeof value === 'string' ? Idea.cleanLine(value) : ''
-  if (!title) throw bad('Enter a title.')
-  if ([...title].length > TITLE_MAX) throw bad(`Keep the title to ${TITLE_MAX} characters or fewer.`)
+  if (!title) throw badRequest('Enter a title.')
+  if ([...title].length > TITLE_MAX) throw badRequest(`Keep the title to ${TITLE_MAX} characters or fewer.`)
   return title
 }
 
 // The occurrence's event must be live and the viewer a current participant of it. Everyone else,
 // and every unknown id, gets the standard 404. Routes call this before reading the request body.
 async function occurrenceGate(viewerId: string, occurrenceId: string, db?: Db) {
-  if (!isUuid(occurrenceId)) throw hidden()
+  if (!isUuid(occurrenceId)) throw hiddenError()
   const occurrence = await Occurrence.get(occurrenceId, db)
   const event = occurrence ? await Event.getLive(occurrence.eventId, db) : null
   const member = event ? await Member.get(event.id, viewerId, db) : null
-  if (!occurrence || !event || !member?.isParticipant) throw hidden()
+  if (!occurrence || !event || !member?.isParticipant) throw hiddenError()
   return { occurrence, event }
 }
 
@@ -60,7 +58,7 @@ ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
     const { event, occurrence } = await occurrenceGate(viewer.id, occurrenceId, ctx.tx)
     Occurrence.requireOpen(occurrence.date, at)
     // One message for every way a recipient can be wrong, so it says nothing about who exists.
-    const notRecipient = () => bad('Pick someone who gets gifts on this event.')
+    const notRecipient = () => badRequest('Pick someone who gets gifts on this event.')
     if (!isUuid(body.recipientId)) throw notRecipient()
     const member = await Member.get(event.id, body.recipientId, ctx.tx)
     const recipient = member && member.getsGifts && member.removedAt === null ? await Person.get(member.personId, ctx.tx) : null
@@ -87,7 +85,7 @@ ideaRoutes.patch('/ideas/:id', async (c) => {
   const body = await readJson(c)
   await mutate(async (ctx) => {
     const found = await Idea.resolve(viewer, id, ctx.tx)
-    if (!found) throw hidden()
+    if (!found) throw hiddenError()
     if (!canRename(viewer.id, found.facts)) throw new HttpError(403, { error: "You can't rename this idea." })
     const title = parseTitle(body.title)
     if (title === found.idea.title) return
@@ -108,21 +106,21 @@ ideaRoutes.post('/ideas/:id/move', async (c) => {
   const body = await readJson(c)
   const neighbor = (key: 'beforeId' | 'afterId'): string | undefined => {
     if (body[key] === undefined || body[key] === null) return undefined
-    if (typeof body[key] !== 'string') throw bad(`${key} must be an idea id.`)
+    if (typeof body[key] !== 'string') throw badRequest(`${key} must be an idea id.`)
     return body[key]
   }
   const to: Neighbors = { beforeId: neighbor('beforeId'), afterId: neighbor('afterId') }
-  if (to.beforeId === undefined && to.afterId === undefined) throw bad('Say which idea to move it before or after.')
+  if (to.beforeId === undefined && to.afterId === undefined) throw badRequest('Say which idea to move it before or after.')
   await mutate(async (ctx) => {
     const found = await Idea.resolve(viewer, id, ctx.tx)
-    if (!found) throw hidden()
+    if (!found) throw hiddenError()
     // A recipient reorders their own list, privately. Everyone else reorders the group's.
     const list: MoveList = found.access === 'own' ? 'recipient' : 'group'
-    if (list === 'group' && !canReorderGroup(viewer.id, found.idea.recipientId)) throw hidden()
+    if (list === 'group' && !canReorderGroup(viewer.id, found.idea.recipientId)) throw hiddenError()
     if (!(await found.idea.move(list, to, at, ctx.tx))) {
       // For a recipient, a neighbor that isn't one of their own ideas in this list (another
       // occurrence's included) looks exactly like an unknown id, so a guess confirms nothing.
-      throw list === 'recipient' ? hidden() : bad('Both ideas must be in the same list.')
+      throw list === 'recipient' ? hiddenError() : badRequest('Both ideas must be in the same list.')
     }
     ctx.signal({
       kind: list === 'recipient' ? 'recipient_reordered' : 'group_reordered',
@@ -152,17 +150,17 @@ ideaRoutes.put('/ideas/:id/decision', async (c) => {
   Occurrence.requireOpen(found.occurrenceDate, at)
   const body = await readJson(c)
   const decision = DECISIONS.find((d) => d === body.decision)
-  if (!decision) throw bad('Choose considering, yes or no.')
+  if (!decision) throw badRequest('Choose considering, yes or no.')
   const given = body.giverIds ?? []
-  if (!Array.isArray(given) || !given.every(isUuid)) throw bad('Givers must be a list of people.')
+  if (!Array.isArray(given) || !given.every(isUuid)) throw badRequest('Givers must be a list of people.')
   const giverIds = [...new Set(given as string[])]
-  if (decision !== 'yes' && giverIds.length > 0) throw bad('Only a yes can have givers.')
+  if (decision !== 'yes' && giverIds.length > 0) throw badRequest('Only a yes can have givers.')
   await mutate(async (ctx) => {
     const current = await Idea.resolve(viewer, id, ctx.tx)
-    if (!current || !canDecide(viewer.id, current.facts)) throw hidden()
+    if (!current || !canDecide(viewer.id, current.facts)) throw hiddenError()
     const valid = await current.idea.validGivers(giverIds, current.facts, ctx.tx)
-    if (valid.length !== giverIds.length) throw bad('Givers must be people in this event, other than the recipient.')
-    if (!(await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx))) throw hidden()
+    if (valid.length !== giverIds.length) throw badRequest('Givers must be people in this event, other than the recipient.')
+    if (!(await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx))) throw hiddenError()
     await ctx.log({
       eventId: current.idea.eventId, ideaId: id, actorId: viewer.id, kind: 'decided', details: { decision, giverIds },
     })
@@ -182,7 +180,7 @@ function changeOfMind(restored: boolean) {
     Occurrence.requireOpen(first.occurrenceDate, at)
     const run = () => mutate(async (ctx) => {
       const found = await Idea.resolve(viewer, id, ctx.tx)
-      if (!found) throw hidden()
+      if (!found) throw hiddenError()
       if (!canWithdraw(viewer.id, found.facts)) throw new HttpError(403, { error: "Only the person this gift is for can do that." })
       if (!(await found.idea.setWithdrawn(!restored, at, ctx.tx))) return
       const eventId = found.idea.eventId
@@ -217,7 +215,7 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
   Occurrence.requireOpen(first.occurrenceDate, at)
   const run = () => mutate(async (ctx) => {
     const found = await Idea.resolve(viewer, id, ctx.tx)
-    if (!found) throw hidden()
+    if (!found) throw hiddenError()
     const event = await Event.getLive(found.idea.eventId, ctx.tx)
     if (!event || !canDelete(viewer.id, found.facts, event.creatorId)) {
       throw new HttpError(403, { error: "You can't delete this idea." })
@@ -226,7 +224,7 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
     const { idea, facts } = found
     const givers = await idea.validGivers(await idea.giverIds(ctx.tx), facts, ctx.tx)
     const paths = await idea.photoPaths(ctx.tx)
-    if (!(await idea.remove(ctx.tx))) throw hidden()
+    if (!(await idea.remove(ctx.tx))) throw hiddenError()
     // The log row can't point at the idea it describes, so it carries what a digest needs to filter it.
     await ctx.log({
       eventId: idea.eventId, actorId: viewer.id, kind: 'deleted',

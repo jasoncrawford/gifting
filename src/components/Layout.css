@@ -1,7 +1,7 @@
 .layout {
   min-height: 100vh;
 }
-.layout-main {
+.page-body {
   max-width: 1160px;
   margin: 0 auto;
   padding: 16px clamp(16px, 4vw, 40px) 56px;

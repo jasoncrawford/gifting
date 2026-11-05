@@ -3,7 +3,7 @@ import { requireViewer } from '../auth/session.js'
 import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../../shared/calendar/dates.js'
 import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions.js'
 import { now } from '../clock.js'
-import { HttpError, NOT_FOUND_BODY, isUuid, parseEmail, readJson } from '../http.js'
+import { HttpError, badRequest, hiddenError, isUuid, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { Event } from '../models/event.js'
 import { Member } from '../models/member.js'
@@ -19,9 +19,6 @@ const MAX_PEOPLE = 100
 const KINDS = [...OCCASIONS.map((o) => o.kind), 'birthday', 'anniversary', 'other_annual', 'one_time']
 const DATED_KINDS = ['birthday', 'anniversary', 'other_annual', 'one_time']
 
-// The one 404: same status and body as every hidden and nonexistent case.
-const hidden = () => new HttpError(404, NOT_FOUND_BODY)
-const bad = (error: string) => new HttpError(400, { error })
 const forbidden = (error: string) => new HttpError(403, { error })
 
 type Toggles = { getsGifts: boolean; participates: boolean }
@@ -31,22 +28,22 @@ type Toggles = { getsGifts: boolean; participates: boolean }
 // Routes call this before they look at the request body, so a bad body can't tell a
 // non-member from a member.
 async function gate(viewerId: string, eventId: string, tx?: MutationCtx['tx']) {
-  if (!isUuid(eventId)) throw hidden()
+  if (!isUuid(eventId)) throw hiddenError()
   const event = await Event.getLive(eventId, tx)
   const member = event ? await Member.get(eventId, viewerId, tx) : null
-  if (!event || !member?.isParticipant) throw hidden()
+  if (!event || !member?.isParticipant) throw hiddenError()
   return { event, member }
 }
 
 function flag(body: Record<string, unknown>, key: string): boolean | undefined {
   if (!(key in body) || body[key] === undefined) return undefined
-  if (typeof body[key] !== 'boolean') throw bad(`${key} must be true or false.`)
+  if (typeof body[key] !== 'boolean') throw badRequest(`${key} must be true or false.`)
   return body[key]
 }
 
 function parseTitle(value: unknown): string {
   const title = typeof value === 'string' ? value.trim() : ''
-  if (!title || title.length > 100) throw bad('Enter a title.')
+  if (!title || title.length > 100) throw badRequest('Enter a title.')
   return title
 }
 
@@ -59,19 +56,19 @@ function parseEntryEmail(value: unknown, name: string): string {
   try {
     return parseEmail(value)
   } catch {
-    throw bad(`The email address for ${name} isn't valid.`)
+    throw badRequest(`The email address for ${name} isn't valid.`)
   }
 }
 
 const isBlank = (value: unknown) => value === undefined || value === null || (typeof value === 'string' && value.trim() === '')
 
 function parseEntry(raw: unknown): Entry {
-  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw bad('Each person needs a name or an id.')
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw badRequest('Each person needs a name or an id.')
   const body = raw as Record<string, unknown>
   const getsGifts = flag(body, 'getsGifts')
   const participates = flag(body, 'participates')
   if (typeof body.personId === 'string') {
-    if (!isUuid(body.personId)) throw hidden()
+    if (!isUuid(body.personId)) throw hiddenError()
     return {
       personId: body.personId,
       email: isBlank(body.email) ? null : (body.email as string),
@@ -81,7 +78,7 @@ function parseEntry(raw: unknown): Entry {
     }
   }
   const name = typeof body.name === 'string' ? body.name.trim() : ''
-  if (!name || name.length > 100) throw bad('Enter a name.')
+  if (!name || name.length > 100) throw badRequest('Enter a name.')
   return { name, email: isBlank(body.email) ? null : parseEntryEmail(body.email, name), toggles: { getsGifts: getsGifts ?? false, participates: participates ?? false } }
 }
 
@@ -109,14 +106,14 @@ async function resolve(
     let known = entry.personId === viewer.id || (await Person.isContactOf(viewer.id, entry.personId, tx))
     if (!known && eventId) known = (await Member.get(eventId, entry.personId, tx))?.removedAt != null
     const found = known ? await Person.get(entry.personId, tx) : null
-    if (!found || found.isDeleted) throw hidden()
+    if (!found || found.isDeleted) throw hiddenError()
     person = found
     toggles = entry.toggles ?? { getsGifts: false, participates: true }
     if (entry.email !== null) {
       // Giving someone an address works as it does when adding one to a member: an address that
       // belongs to someone makes them that person, and the existing name is shown.
       const email = parseEntryEmail(entry.email, person.name)
-      if (person.email !== null) throw bad(`${person.name} already has an email address.`)
+      if (person.email !== null) throw badRequest(`${person.name} already has an email address.`)
       if (person.hasSignedIn) throw forbidden('This person has already signed in.')
       submittedAddress = true
       const holder = await Person.findByEmail(email, tx)
@@ -130,13 +127,13 @@ async function resolve(
     }
   } else {
     toggles = entry.toggles
-    if (!toggles.getsGifts && !toggles.participates) throw bad('Turn on gets gifts or participates.')
-    if (!entry.email && toggles.participates) throw bad('Someone who takes part needs an email address.')
+    if (!toggles.getsGifts && !toggles.participates) throw badRequest('Turn on gets gifts or participates.')
+    if (!entry.email && toggles.participates) throw badRequest('Someone who takes part needs an email address.')
     submittedAddress = entry.email !== null
     person = entry.email ? await Person.ensure({ name: entry.name, email: entry.email }, tx) : await Person.createGiftsOnly(entry.name, tx)
   }
-  if (!toggles.getsGifts && !toggles.participates) throw bad('Turn on gets gifts or participates.')
-  if (toggles.participates && !person.email) throw bad('Someone who takes part needs an email address.')
+  if (!toggles.getsGifts && !toggles.participates) throw badRequest('Turn on gets gifts or participates.')
+  if (toggles.participates && !person.email) throw badRequest('Someone who takes part needs an email address.')
   return { person, submittedAddress, ...toggles }
 }
 
@@ -213,25 +210,25 @@ function memberView(event: Event, member: Member, person: Person) {
 
 function parseNewEvent(body: Record<string, unknown>, at: Date) {
   const kind = typeof body.kind === 'string' ? body.kind : ''
-  if (!KINDS.includes(kind)) throw bad('Pick an occasion.')
+  if (!KINDS.includes(kind)) throw badRequest('Pick an occasion.')
   const known = occasionFor(kind)
   const title = known && body.title === undefined ? known.title : parseTitle(body.title)
   const day = today(at)
   if (known) return { kind, title, recurrence: known.recurrence, date: upcomingDate(known.recurrence, day) }
 
-  if (!DATED_KINDS.includes(kind)) throw bad('Pick an occasion.')
-  if (!isDate(body.date)) throw bad('Pick a date.')
+  if (!DATED_KINDS.includes(kind)) throw badRequest('Pick an occasion.')
+  if (!isDate(body.date)) throw badRequest('Pick a date.')
   const date = body.date
   const noRepeat = (): never => {
-    throw bad("Pick a date that hasn't passed.")
+    throw badRequest("Pick a date that hasn't passed.")
   }
   // A one-time event ignores any repeat rule sent with it.
   let recurrence: Recurrence = { type: 'none' }
   if (kind !== 'one_time') {
     const p = parseDate(date)!
     const given = body.recurrence === undefined ? { type: 'fixed' as const, month: p.m, day: p.d } : parseRecurrence(body.recurrence)
-    if (!given) throw bad('That repeat rule is not valid.')
-    if (given.type !== 'none' && !occursOn(given, date)) throw bad('That repeat rule does not fall on the date you picked.')
+    if (!given) throw badRequest('That repeat rule is not valid.')
+    if (given.type !== 'none' && !occursOn(given, date)) throw badRequest('That repeat rule does not fall on the date you picked.')
     recurrence = given
   }
   if (date >= day) return { kind, title, recurrence, date }
@@ -243,7 +240,7 @@ function parseNewEvent(body: Record<string, unknown>, at: Date) {
 eventRoutes.get('/', async (c) => {
   const viewer = await requireViewer(c)
   const scope = c.req.query('scope') ?? 'upcoming'
-  if (scope !== 'upcoming' && scope !== 'past') throw bad('scope must be upcoming or past.')
+  if (scope !== 'upcoming' && scope !== 'past') throw badRequest('scope must be upcoming or past.')
   const rows = await Event.listFor(viewer.id, scope, today(now()))
   const images = await Event.birthdayImages(rows.map((r) => r.id))
   return c.json({
@@ -259,7 +256,7 @@ eventRoutes.post('/', async (c) => {
   const at = now()
   const spec = parseNewEvent(body, at)
   const raw = body.people ?? []
-  if (!Array.isArray(raw) || raw.length > MAX_PEOPLE) throw bad(`Add up to ${MAX_PEOPLE} people.`)
+  if (!Array.isArray(raw) || raw.length > MAX_PEOPLE) throw badRequest(`Add up to ${MAX_PEOPLE} people.`)
   const entries = raw.map(parseEntry)
   const confirmed = entries.some(mayCharge) ? await emailConfirmed(viewer) : false
 
@@ -333,11 +330,11 @@ eventRoutes.patch('/:id', async (c) => {
   const day = today(at)
   const title = 'title' in body ? parseTitle(body.title) : undefined
   const date = 'date' in body ? body.date : undefined
-  if (date !== undefined && !isDate(date)) throw bad('Pick a date.')
+  if (date !== undefined && !isDate(date)) throw badRequest('Pick a date.')
   let recurrence: Recurrence | undefined
   if ('recurrence' in body) {
     const parsed = parseRecurrence(body.recurrence)
-    if (!parsed) throw bad('That repeat rule is not valid.')
+    if (!parsed) throw badRequest('That repeat rule is not valid.')
     recurrence = parsed
   }
 
@@ -355,8 +352,8 @@ eventRoutes.patch('/:id', async (c) => {
     const stops = recurrence?.type === 'none' && (event.recurrence as Recurrence).type !== 'none'
     if (stops && event.creatorId !== viewer.id) throw forbidden('Only the person who made this event can stop it repeating.')
     if (newDate !== undefined) {
-      if (newDate < day) throw bad("Pick a date that hasn't passed.")
-      if (current && current.date < day) throw bad('This occurrence has already passed, so its date is fixed.')
+      if (newDate < day) throw badRequest("Pick a date that hasn't passed.")
+      if (current && current.date < day) throw badRequest('This occurrence has already passed, so its date is fixed.')
     }
     await event.update({ title, recurrence }, at, ctx.tx)
     if (current && newDate !== undefined) {
@@ -422,7 +419,7 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
   const participates = flag(body, 'participates')
   const digestOn = flag(body, 'digestOn')
   const name = 'name' in body ? (typeof body.name === 'string' ? body.name.trim() : '') : undefined
-  if (name !== undefined && (!name || name.length > 100)) throw bad('Enter a name.')
+  if (name !== undefined && (!name || name.length > 100)) throw badRequest('Enter a name.')
   const email = 'email' in body ? parseEmail(body.email) : undefined
   const confirmed = email !== undefined || participates === true ? await emailConfirmed(viewer) : false
 
@@ -431,10 +428,10 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     const limit = limiter(viewer, ctx, confirmed)
     const isViewer = targetId === viewer.id
     const isCreator = event.creatorId === viewer.id
-    if (!isUuid(targetId)) throw hidden()
+    if (!isUuid(targetId)) throw hiddenError()
     let member = await Member.get(event.id, targetId, ctx.tx)
     let person = member && member.removedAt === null ? await Person.get(targetId, ctx.tx) : null
-    if (!member || !person) throw hidden()
+    if (!member || !person) throw hiddenError()
     // Digest changes are private to the person and stay out of the activity log and signals.
     let changed = false
 
@@ -452,7 +449,7 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
 
     if (email !== undefined) {
       // An address is added where there is none, or corrected where it bounced.
-      if (person.email !== null && person.emailStatus !== 'bounced') throw bad('This person already has an email address.')
+      if (person.email !== null && person.emailStatus !== 'bounced') throw badRequest('This person already has an email address.')
       if (person.hasSignedIn) throw forbidden('This person has already signed in.')
       const found = await Person.findByEmail(email, ctx.tx)
       // Giving back the same address is a correction too (the mailbox may have been full): not a merge.
@@ -478,15 +475,15 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     const turnsOff = member.participates && !nextParticipates
     const turnsOn = !member.participates && nextParticipates
     if (turnsOff && !isViewer && !isCreator) throw forbidden("Only the person who made this event can turn off someone else's participation.")
-    if (turnsOn && !person.email) throw bad('Someone who takes part needs an email address.')
+    if (turnsOn && !person.email) throw badRequest('Someone who takes part needs an email address.')
 
     const leaving = !nextGets && !nextParticipates
     // Nobody else's last toggle can go; removing someone is the creator's separate action.
-    if (leaving && !(turnsOff && isViewer)) throw bad('Keep gets gifts or participates on. To take someone off the event, remove them.')
+    if (leaving && !(turnsOff && isViewer)) throw badRequest('Keep gets gifts or participates on. To take someone off the event, remove them.')
     // The creator stepping back hands the event to whoever has been taking part longest.
     if (turnsOff && person.id === event.creatorId) {
       const heir = await Member.heir(event.id, person.id, ctx.tx)
-      if (!heir) throw bad("You're the only one taking part. Delete the event instead.")
+      if (!heir) throw badRequest("You're the only one taking part. Delete the event instead.")
       await event.setCreator(heir, at, ctx.tx)
     }
 
@@ -519,8 +516,8 @@ eventRoutes.delete('/:id/members/:personId', async (c) => {
     const { event } = await gate(viewer.id, c.req.param('id'), ctx.tx)
     if (event.creatorId !== viewer.id) throw forbidden('Only the person who made this event can remove people.')
     const member = isUuid(targetId) ? await Member.get(event.id, targetId, ctx.tx) : null
-    if (!member || member.removedAt !== null) throw hidden()
-    if (targetId === event.creatorId) throw bad("You can't remove yourself. Stop taking part to hand the event over.")
+    if (!member || member.removedAt !== null) throw hiddenError()
+    if (targetId === event.creatorId) throw badRequest("You can't remove yourself. Stop taking part to hand the event over.")
     await member.remove(at, ctx.tx)
     await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'member_removed', details: { personId: targetId } })
     ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })

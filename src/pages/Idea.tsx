@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
-import { Link, useNavigate, useParams } from 'react-router-dom'
+import { useNavigate, useParams } from 'react-router-dom'
 import { Button, LinkButton } from '../components/Button'
 import { CommentBubble } from '../components/CommentBubble'
 import { Composer } from '../components/Composer'
@@ -9,12 +9,15 @@ import { DeleteMenu } from '../components/DeleteMenu'
 import { FormError } from '../components/FormError'
 import { IdeaTitle } from '../components/IdeaTitle'
 import { NotFound } from '../components/NotFound'
+import { PaperHeader } from '../components/PaperHeader'
+import { PlainPage } from '../components/PlainPage'
 import { PhotoOffer } from '../components/PhotoOffer'
 import { SubscribeToggle } from '../components/SubscribeToggle'
 import { api, ApiError } from '../lib/api'
 import { eventQuery } from '../lib/events'
 import { useFocusFromHash } from '../lib/hashFocus'
 import { ideaKey, ideaQuery, isNotFound, refreshIdea, threadQuery, withChange, type CommentView, type IdeaPage } from '../lib/idea'
+import { paperForId, ribbonFor } from '../lib/paper'
 import { useSession } from '../lib/session'
 import './Idea.css'
 
@@ -26,16 +29,18 @@ export function Idea() {
   // An idea gone from the server keeps its last page here, so a draft can still be shown.
   const page = query.data
   if (!page) {
-    if (isNotFound(query.error)) return <NotFound />
+    if (isNotFound(query.error)) return <PlainPage><NotFound /></PlainPage>
     if (query.isError) {
       return (
-        <div className="idea-problem">
-          <p role="alert">We couldn't load this idea.</p>
-          <Button onClick={() => void query.refetch()}>Try again</Button>
-        </div>
+        <PlainPage>
+          <div className="idea-problem">
+            <p role="alert">We couldn't load this idea.</p>
+            <Button onClick={() => void query.refetch()}>Try again</Button>
+          </div>
+        </PlainPage>
       )
     }
-    return <p role="status">Loading the idea</p>
+    return <PlainPage><p role="status">Loading the idea</p></PlainPage>
   }
   return <IdeaBody key={id} page={page} missing={isNotFound(query.error)} />
 }
@@ -83,7 +88,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   // The digest's Reply link ends in #reply: the keyboard goes to the box for a comment (a note, for a recipient).
   useFocusFromHash(!readOnly && !gone && !absent, (hash) => (hash === '#reply' ? (mine ? noteField : commentField).current : null))
 
-  if (absent && !gone) return <NotFound />
+  if (absent && !gone) return <PlainPage><NotFound /></PlainPage>
 
   const eventPath = earlier ? `/events/${context.eventId}/o/${context.occurrenceId}` : `/events/${context.eventId}`
   const recipient = context.recipient.name
@@ -140,81 +145,84 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   )
 
   return (
-    <div className="idea">
-      {gone ? (
-        <div className="idea-gone" role="alert">
-          <p>This idea was deleted</p>
-          <p>What you wrote is still here to copy.</p>
-          <LinkButton to={eventPath}>Back to {context.eventTitle}</LinkButton>
-        </div>
-      ) : (
-        <Link className="idea-back" to={eventPath}>
-          Back to {context.eventTitle}
-        </Link>
-      )}
-
-      <div className="idea-head">
-        <IdeaTitle ideaId={ideaId} eventId={context.eventId} title={idea.title} sunk={sunk} canRename={canRename} onGone={refresh} />
-        <p className="idea-for">{subtitle}</p>
-        {group?.withdrawn && <p className="idea-tag">{recipient} changed their mind</p>}
-      </div>
-      {explainer && <p className="idea-explainer">{explainer}</p>}
-      {!detail && event.isError && !absent && (
-        <p className="idea-explainer">We couldn't check this event, so nothing can be changed here. Reload to try again.</p>
-      )}
-
-      {!readOnly && !gone && (mine || canDelete) && (
-        <div className="idea-actions">
-          {mine && (
-            <Button variant="secondary" onClick={() => void setWithdrawn(!idea.withdrawn)}>
-              {idea.withdrawn ? 'Put it back' : 'I changed my mind'}
-            </Button>
-          )}
-          {canDelete && (
-            <DeleteMenu
-              title={idea.title}
-              variant={mine ? 'recipient' : 'group'}
-              ideaId={ideaId}
-              onDeleted={() => navigate(eventPath, { state: { focusHeading: true } })}
-            />
-          )}
-        </div>
-      )}
-      <FormError>{problem}</FormError>
-
-      <div className="idea-columns">
-        <div className="idea-main">
-          {showNotes && (
-            <section className="idea-section" aria-labelledby={notesId}>
-              <h2 id={notesId}>{mine ? 'Your notes' : `${recipient}'s notes`}</h2>
-              {threadProblem}
-              {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
-              {mine && (!readOnly || gone) && (
-                <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
-              )}
-            </section>
-          )}
-          {!mine && (
-            <section className="idea-section" aria-labelledby={commentsId}>
-              <h2 id={commentsId}>Comments</h2>
-              {threadProblem}
-              {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
-              {(!readOnly || gone) && (
-                <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
-              )}
-            </section>
-          )}
-          {offerPhoto && <PhotoOffer />}
-        </div>
-
-        {group && !gone && (
-          <div className="idea-side">
-            <DecisionPanel idea={group} eventId={context.eventId} candidates={candidates} readOnly={readOnly} />
-            {!readOnly && <SubscribeToggle ideaId={ideaId} />}
+    <>
+      <PaperHeader
+        pattern={paperForId(context.recipient.id)}
+        ribbonAt={80}
+        ribbonColor={ribbonFor(context.recipient.id).ribbon}
+        back={gone ? undefined : { to: eventPath, label: `Back to ${context.eventTitle}` }}
+      />
+      <main id="main" className="idea page-body">
+        {gone && (
+          <div className="idea-gone" role="alert">
+            <p>This idea was deleted</p>
+            <p>What you wrote is still here to copy.</p>
+            <LinkButton to={eventPath}>Back to {context.eventTitle}</LinkButton>
           </div>
         )}
-      </div>
 
-    </div>
+        <div className="idea-head">
+          <IdeaTitle ideaId={ideaId} eventId={context.eventId} title={idea.title} sunk={sunk} canRename={canRename} onGone={refresh} />
+          <p className="idea-for">{subtitle}</p>
+          {group?.withdrawn && <p className="idea-tag">{recipient} changed their mind</p>}
+        </div>
+        {explainer && <p className="idea-explainer">{explainer}</p>}
+        {!detail && event.isError && !absent && (
+          <p className="idea-explainer">We couldn't check this event, so nothing can be changed here. Reload to try again.</p>
+        )}
+
+        {!readOnly && !gone && (mine || canDelete) && (
+          <div className="idea-actions">
+            {mine && (
+              <Button variant="secondary" onClick={() => void setWithdrawn(!idea.withdrawn)}>
+                {idea.withdrawn ? 'Put it back' : 'I changed my mind'}
+              </Button>
+            )}
+            {canDelete && (
+              <DeleteMenu
+                title={idea.title}
+                variant={mine ? 'recipient' : 'group'}
+                ideaId={ideaId}
+                onDeleted={() => navigate(eventPath, { state: { focusHeading: true } })}
+              />
+            )}
+          </div>
+        )}
+        <FormError>{problem}</FormError>
+
+        <div className="idea-columns">
+          <div className="idea-main">
+            {showNotes && (
+              <section className="idea-section" aria-labelledby={notesId}>
+                <h2 id={notesId}>{mine ? 'Your notes' : `${recipient}'s notes`}</h2>
+                {threadProblem}
+                {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
+                {mine && (!readOnly || gone) && (
+                  <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
+                )}
+              </section>
+            )}
+            {!mine && (
+              <section className="idea-section" aria-labelledby={commentsId}>
+                <h2 id={commentsId}>Comments</h2>
+                {threadProblem}
+                {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
+                {(!readOnly || gone) && (
+                  <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
+                )}
+              </section>
+            )}
+            {offerPhoto && <PhotoOffer />}
+          </div>
+
+          {group && !gone && (
+            <div className="idea-side">
+              <DecisionPanel idea={group} eventId={context.eventId} candidates={candidates} readOnly={readOnly} />
+              {!readOnly && <SubscribeToggle ideaId={ideaId} />}
+            </div>
+          )}
+        </div>
+      </main>
+    </>
   )
 }

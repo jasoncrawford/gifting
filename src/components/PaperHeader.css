@@ -1,0 +1,12 @@
+.paper-header-ribbon {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 34px;
+}
+/* Paper can be dark or light, so the ring is dark with a white halo and shows on either. */
+.paper-header :focus-visible {
+  outline: 3px solid var(--ink);
+  outline-offset: 0;
+  box-shadow: 0 0 0 6px var(--white);
+}

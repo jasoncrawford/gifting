@@ -3,22 +3,6 @@
   flex-direction: column;
   gap: 20px;
 }
-.idea-back {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  min-height: 44px;
-  padding: 0 16px;
-  border-radius: 22px;
-  background: var(--white);
-  color: var(--ink);
-  font-weight: 700;
-  text-decoration: none;
-  overflow-wrap: anywhere;
-}
-.idea-back:hover {
-  text-decoration: underline;
-}
 .idea-head {
   display: flex;
   flex-direction: column;

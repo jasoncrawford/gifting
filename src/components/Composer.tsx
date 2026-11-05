@@ -198,7 +198,7 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
         // The server refused the draft as sent. A path it already judged mustn't be reused to repeat that.
         uploaded.current.clear()
         setError(err.message)
-      } else setError(err instanceof ApiError && err.status < 500 ? err.message : "We couldn't post that. Your text and photos are still here.")
+      } else setError("We couldn't post that. Your text and photos are still here.")
     }
   }
 

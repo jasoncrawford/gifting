@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Outlet } from 'react-router-dom'
+import { Outlet, useMatches } from 'react-router-dom'
 import { AppHeader } from './AppHeader'
 import { Notice } from './Notice'
 import { DraggingContext } from '../lib/dragging'
@@ -20,6 +20,8 @@ export function Layout() {
   const [switchedTo, dismiss] = useSwitchNotice()
   const [isDragging, setDragging] = useState(false)
   const dragging = useMemo(() => ({ isDragging, setDragging }), [isDragging])
+  // A page with a paper header draws its own, edge to edge, and lays out its own body.
+  const ownHeader = useMatches().some((m) => (m.handle as { ownHeader?: boolean } | undefined)?.ownHeader)
   return (
     <DraggingContext.Provider value={dragging}>
       <LiveUpdates />
@@ -27,11 +29,16 @@ export function Layout() {
         <a className="skip-link" href="#main">
           Skip to content
         </a>
-        <AppHeader />
+        {!ownHeader && <AppHeader />}
         {switchedTo && <Notice onDismiss={dismiss}>You're now signed in as {switchedTo}</Notice>}
-        <main id="main" className="layout-main">
+        {/* A page with its own header supplies its own main, so the header stays outside it. */}
+        {ownHeader ? (
           <Outlet />
-        </main>
+        ) : (
+          <main id="main" className="page-body">
+            <Outlet />
+          </main>
+        )}
       </div>
     </DraggingContext.Provider>
   )
