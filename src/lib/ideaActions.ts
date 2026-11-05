@@ -26,7 +26,11 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
   return useMemo(() => {
     const key = eventViewKey(eventId, occurrenceId)
     const refresh = () => queryClient.invalidateQueries({ queryKey: ['event', eventId] })
-    const edit = (change: (view: EventView) => EventView) => queryClient.setQueryData<EventView>(key, (view) => (view ? change(view) : view))
+    // A refetch still on its way would land over the change, so it goes first.
+    const edit = (change: (view: EventView) => EventView) => {
+      void queryClient.cancelQueries({ queryKey: key })
+      queryClient.setQueryData<EventView>(key, (view) => (view ? change(view) : view))
+    }
 
     return {
       refresh,
@@ -41,8 +45,6 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
 
       decide(idea, next) {
         fail(null)
-        // A refetch still on its way would land over the change below.
-        void queryClient.cancelQueries({ queryKey: key })
         edit((view) => ({
           ...view,
           recipients: view.recipients.map((r) =>

@@ -290,6 +290,89 @@ test.describe('what the person is not allowed to see never reaches their browser
   })
 })
 
+// A reload that left before a change and answers after it must not undo the change on screen.
+test.describe('a reload already on its way when someone acts', () => {
+  async function withStaleReload(page: Page, occurrenceId: string, saving: RegExp, act: () => Promise<void>) {
+    let releaseStale = () => {}
+    let releaseSave = () => {}
+    const stale = new Promise<void>((resolve) => (releaseStale = resolve))
+    const save = new Promise<void>((resolve) => (releaseSave = resolve))
+    let held = false
+    let answered = false
+    const viewFetched = new Promise<void>((resolve) => {
+      void page.route(`**/api/occurrences/${occurrenceId}/view`, async (route) => {
+        if (held) return route.continue()
+        held = true
+        // Read before the change is made, handed over after: that is what makes it stale.
+        const response = await route.fetch()
+        resolve()
+        await stale
+        await route.fulfill({ response }).catch(() => {})
+        answered = true
+      })
+    })
+    await page.route(saving, async (route) => {
+      await save
+      await route.continue()
+    })
+    await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await viewFetched
+    await act()
+    releaseStale()
+    await expect.poll(() => answered).toBe(true)
+    // Long enough for the stale answer to reach the screen, with the save still unanswered.
+    await page.waitForTimeout(300)
+    // Lets the save go, and waits for its answer: a reload any sooner could abort it.
+    return async () => {
+      const saved = page.waitForResponse((response) => saving.test(response.url()))
+      releaseSave()
+      expect((await saved).ok()).toBe(true)
+    }
+  }
+
+  test('"I changed my mind" stays changed', async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.priya)
+    const { page } = await openAs(browser, f.people.priya, `/events/${f.eventId}`)
+    const row = rowIn(page.getByRole('region', { name: 'Your wish list' }), 'Waterproof boots')
+    await expect(row).toBeVisible()
+    const finish = await withStaleReload(page, f.occurrenceId, /\/api\/ideas\/[^/]+\/withdraw$/, () =>
+      row.getByRole('button', { name: 'I changed my mind' }).click(),
+    )
+    await expect(row.getByRole('button', { name: 'Put it back' })).toBeVisible()
+    await finish()
+    await page.reload()
+    await expect(row.getByRole('button', { name: 'Put it back' })).toBeVisible()
+  })
+
+  test('a row moved with the keyboard stays where it was put', async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.priya)
+    const { page } = await openAs(browser, f.people.priya, `/events/${f.eventId}`)
+    await apiAs(page, 'POST', `/api/occurrences/${f.occurrenceId}/ideas`, { recipientId: f.people.priya.id, title: 'Hat' })
+    const wish = page.getByRole('region', { name: 'Your wish list' })
+    await expect(rowIn(wish, 'Hat')).toBeVisible()
+    expect(await titlesIn(wish)).toEqual(['Waterproof boots', 'Hat'])
+    const finish = await withStaleReload(page, f.occurrenceId, /\/api\/ideas\/[^/]+\/move$/, async () => {
+      await wish.getByRole('button', { name: 'Reorder Hat' }).focus()
+      const announced = page.locator('[id^="DndLiveRegion"]').first()
+      await page.keyboard.press('Space')
+      await expect(announced).toHaveText(/^Picked up Hat/)
+      // dnd-kit starts listening for arrows a tick after the pick-up.
+      await page.waitForTimeout(200)
+      await page.keyboard.press('ArrowUp')
+      await expect(announced).toHaveText(/^Hat is over Waterproof boots/)
+      await page.keyboard.press('Space')
+      await expect(announced).toHaveText(/^Hat was dropped/)
+      await expect.poll(() => titlesIn(wish)).toEqual(['Hat', 'Waterproof boots'])
+    })
+    expect(await titlesIn(wish)).toEqual(['Hat', 'Waterproof boots'])
+    await finish()
+    await page.reload()
+    await expect.poll(() => titlesIn(wish)).toEqual(['Hat', 'Waterproof boots'])
+  })
+})
+
 test.describe('deleted and removed', () => {
   test("Sam deletes an idea while Ruth has a draft: Ruth sees it was deleted once, with her draft and a way back", async ({ browser }) => {
     const f = await seed('christmas')
