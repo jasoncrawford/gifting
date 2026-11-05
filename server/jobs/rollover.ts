@@ -30,12 +30,19 @@ export async function runRollover(now: Date, opts: JobOptions = {}): Promise<Job
       }
       // The first date that is today or later.
       const date = nextDate(rule, addDays(day, -1))
-      await mutate(async (ctx) => {
-        if (!(await Occurrence.createNext(event.id, date, now, ctx.tx))) return
-        created++
-        // Only the event changed: its people see the page's next occasion on their next fetch.
-        ctx.signal({ kind: 'event_changed', eventId: event.id, actorId: event.creatorId, idea: null })
-      }, { now })
+      try {
+        let made = false
+        await mutate(async (ctx) => {
+          if (!(await Occurrence.createNext(event.id, date, now, ctx.tx))) return
+          made = true
+          // Only the event changed: its people see the page's next occasion on their next fetch.
+          ctx.signal({ kind: 'event_changed', eventId: event.id, actorId: event.creatorId, idea: null })
+        }, { now })
+        if (made) created++
+      } catch (err) {
+        // Left for the next run; the events after it still get theirs.
+        console.error(`rollover of event ${event.id} failed:`, err)
+      }
     }
     afterId = batch[batch.length - 1].event.id
   }

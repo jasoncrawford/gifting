@@ -6,8 +6,9 @@ import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest } from '../../server/email/mailer.js'
 import { setSignalerForTest } from '../../server/realtime/signal.js'
+import { addDays } from '../../shared/calendar/dates.js'
 import { bearer, tokenFor } from './helpers/auth.js'
-import { christmasFixture, type Fixture } from './helpers/fixtures.js'
+import { christmasFixture, CHRISTMAS, type Fixture } from './helpers/fixtures.js'
 
 afterEach(() => {
   setClockForTest()
@@ -15,9 +16,10 @@ afterEach(() => {
   setSignalerForTest()
 })
 
-// A finished occasion is read-only. The fixture's occurrence is on 2026-12-25.
-const AFTER = new Date('2026-12-26T15:00:00Z')
-const DAY_OF = new Date('2026-12-25T20:00:00Z')
+// A finished occasion is read-only. The fixture's occurrence is on CHRISTMAS.
+const NEXT_DAY = addDays(CHRISTMAS, 1)
+const AFTER = new Date(`${NEXT_DAY}T15:00:00Z`)
+const DAY_OF = new Date(`${CHRISTMAS}T20:00:00Z`)
 const CLOSED = { error: "This occasion has passed, so it can't be changed." }
 
 type Any = Fixture<string, string>
@@ -115,6 +117,13 @@ describe('past occurrences are read-only', () => {
       expect(real.status, w.name).toBe(404)
       expect(real, w.name).toEqual(fake)
     }
+    // Changing one's mind is a write of the recipient's own, so for anyone else it is the same nothing.
+    for (const verb of ['withdraw', 'restore']) {
+      const real = await call(t.priya, 'POST', `/ideas/${hiddenId}/${verb}`)
+      const fake = await call(t.priya, 'POST', `/ideas/${unknown}/${verb}`)
+      expect(real.status, verb).toBe(404)
+      expect(real, verb).toEqual(fake)
+    }
     // An outsider-to-the-event gets the same: not a member, not a 409.
     const [outsider] = await sql`insert into people (name, email) values ('Out', ${`out-${randomUUID().slice(0, 8)}@example.test`}) returning id`
     const out = await tokenFor({ id: outsider.id })
@@ -140,8 +149,8 @@ describe('past occurrences are read-only', () => {
     const rename = (title: string, when: Date) => call(t.alex, 'PATCH', `/ideas/${f.ideas.scarfForPriya.id}`, { title }, when)
     expect((await rename('On the day', DAY_OF)).status).toBe(200)
     // 04:59 UTC on the 26th is 23:59 on the 25th in New York.
-    expect((await rename('Last minute', new Date('2026-12-26T04:59:00Z'))).status).toBe(200)
-    expect((await rename('Next day', new Date('2026-12-26T05:00:00Z'))).status).toBe(409)
+    expect((await rename('Last minute', new Date(`${NEXT_DAY}T04:59:00Z`))).status).toBe(200)
+    expect((await rename('Next day', new Date(`${NEXT_DAY}T05:00:00Z`))).status).toBe(409)
     expect((await sql`select title from ideas where id = ${f.ideas.scarfForPriya.id}`)[0].title).toBe('Last minute')
     expect((await call(t.alex, 'POST', `/occurrences/${f.occurrenceId}/ideas`, { recipientId: f.people.sam.id, title: 'Still open' }, DAY_OF)).status).toBe(201)
     expect((await call(t.priya, 'POST', `/ideas/${f.ideas.bootsForPriya.id}/comments`, { body: 'A note on the day' }, DAY_OF)).status).toBe(201)
@@ -149,7 +158,7 @@ describe('past occurrences are read-only', () => {
 
   it('leaves a later occurrence of the same event writable', async () => {
     const { f, t } = await setup()
-    const [next] = await sql`insert into occurrences (event_id, date) values (${f.eventId}, '2027-12-25') returning id`
+    const [next] = await sql`insert into occurrences (event_id, date) values (${f.eventId}, ${addDays(CHRISTMAS, 365)}) returning id`
     const res = await call(t.alex, 'POST', `/occurrences/${next.id}/ideas`, { recipientId: f.people.sam.id, title: 'Next year' })
     expect(res.status).toBe(201)
     expect((await call(t.alex, 'POST', `/occurrences/${f.occurrenceId}/ideas`, { recipientId: f.people.sam.id, title: 'Last year' })).status).toBe(409)

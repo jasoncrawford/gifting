@@ -29,6 +29,9 @@ registerTemplate('reminder', async (payload, recipient, now) => {
   const [event, member] = await Promise.all([Event.getLive(occurrence.eventId), Member.get(occurrence.eventId, recipient.id)])
   if (!event || !member?.isParticipant) throw new Withheld('not a participant')
 
+  // Whether anyone else is getting gifts. The member list is visible to everyone on the event, so
+  // this says nothing that is hidden from the recipient.
+  const others = (await Member.current(occurrence.eventId)).some((m) => m.getsGifts && m.personId !== recipient.id)
   const days = Math.round((utc(occurrence.date) - utc(today(now))) / DAY_MS)
   const soon = days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`
   const dated = long.format(new Date(utc(occurrence.date)))
@@ -39,8 +42,10 @@ registerTemplate('reminder', async (payload, recipient, now) => {
     body: [
       heading(subject),
       paragraph(`${event.title} is on ${dated}.`),
-      paragraph('There is still time to suggest ideas for the others, and to see what the group is thinking.'),
-      ...(member.getsGifts ? [paragraph("You're on the gift list too. Add what you'd love to your wish list; what anyone else suggests for you stays hidden from you.")] : []),
+      ...(others ? [paragraph('There is still time to suggest ideas for the others, and to see what the group is thinking.')] : []),
+      ...(member.getsGifts
+        ? [paragraph(`${others ? "You're on the gift list too. " : ''}Add what you'd love to your wish list; what anyone else suggests for you stays hidden from you.`)]
+        : []),
       button(`Open ${event.title}`, await linkFor(recipient.id, `/events/${event.id}`, now)),
     ],
     footer: footer(`You're getting this because you're on ${event.title}.`, [

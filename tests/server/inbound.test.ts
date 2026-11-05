@@ -10,7 +10,8 @@ import { env } from '../../server/env.js'
 import { Comment } from '../../server/models/comment.js'
 import { ReplyToken } from '../../server/models/reply-token.js'
 import { service } from '../../server/supabase.js'
-import { christmasFixture, type Fixture, type FixturePerson } from './helpers/fixtures.js'
+import { addDays } from '../../shared/calendar/dates.js'
+import { christmasFixture, CHRISTMAS, type Fixture, type FixturePerson } from './helpers/fixtures.js'
 import { holds, wrappedTokens } from './helpers/wrapped-tokens.js'
 
 afterEach(() => {
@@ -930,12 +931,12 @@ describe('processInbound: step 5, access', () => {
     const sent = captureMail()
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
-    const run = await reply(f.people.ruth, idea.id, {}, new Date('2027-01-02T15:00:00Z'))
+    const run = await reply(f.people.ruth, idea.id, {}, new Date(`${addDays(CHRISTMAS, 8)}T15:00:00Z`))
     expect(run.outcome).toBe('noted:closed')
     expect(await commentsOn(idea.id)).toHaveLength(0)
     expect(sent).toHaveLength(1)
     // The day of the event is still open.
-    expect((await reply(f.people.ruth, idea.id, {}, new Date('2026-12-25T17:00:00Z'))).outcome).toBe('posted')
+    expect((await reply(f.people.ruth, idea.id, {}, new Date(`${CHRISTMAS}T17:00:00Z`))).outcome).toBe('posted')
   })
 })
 
@@ -1291,7 +1292,7 @@ describe('processInbound: failures and secrecy', () => {
     // Ruth replies for real, with a file that gets named, then an empty one, then a closed-event one.
     await deliver({ from: ruth.email!, to, attachments: [{ filename: 'x.pdf', contentType: 'application/pdf', bytes: pdf() }] })
     await deliver({ from: ruth.email!, to, text: '> nothing' })
-    await deliver({ from: ruth.email!, to, text: 'late' }, new Date('2027-03-01T00:00:00Z'))
+    await deliver({ from: ruth.email!, to, text: 'late' }, new Date(`${addDays(CHRISTMAS, 66)}T00:00:00Z`))
     // Priya, and others, use Ruth's address as their own (a forwarded email).
     for (const thief of [f.people.priya, f.people.alex, f.people.sam]) {
       expect((await deliver({ from: thief.email!, to, text: 'I am Ruth' })).outcome).toBe('noted:sender_mismatch')

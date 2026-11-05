@@ -11,7 +11,7 @@ import { service } from '../../server/supabase.js'
 import { Member } from '../../server/models/member.js'
 import { ideaAccess, canSeeComment } from '../../server/policy/visibility.js'
 import { bearer, tokenFor } from './helpers/auth.js'
-import { build, type Fixture } from './helpers/fixtures.js'
+import { build, CHRISTMAS, type Fixture } from './helpers/fixtures.js'
 
 // The secrecy rule for email. Markers are planted in content that is hidden from some people, then
 // every kind of email is generated for every person and the marker must never appear where it is
@@ -91,7 +91,7 @@ async function buildWorld(): Promise<World> {
   return build({
     title: 'Leak Christmas',
     kind: 'christmas',
-    date: '2026-12-25',
+    date: CHRISTMAS,
     creator: 'alex',
     members: {
       alex: { name: 'Alex', getsGifts: true, participates: true },
@@ -359,9 +359,11 @@ describe('who is emailed, through the real routes', () => {
 
       // The daily digest, with all of that behind it. Priya was only ever on the receiving end of
       // activity she can't see, or did it herself, so she has none; the others have plenty.
-      await runDigests(new Date(), { eventIds: [w.eventId] })
+      // The routes ran on the real clock, so the digest runs two days on: its window ends well after them.
+      const later = new Date(Date.now() + 2 * 86_400_000)
+      await runDigests(later, { eventIds: [w.eventId] })
       const queued = await sql`select id from email_outbox where kind = 'digest' and person_id in ${sql(Object.values(w.people).map((p) => p.id))}`
-      await flushOutbox(100, new Date(), { ids: queued.map((r) => r.id) })
+      await flushOutbox(100, later, { ids: queued.map((r) => r.id) })
       expect(sent.filter((m) => m.subject.startsWith("What's new in")).length, 'digests were sent').toBeGreaterThan(0)
 
       const emailOf = (k: Key) => w.people[k].email!

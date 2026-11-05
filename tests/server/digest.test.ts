@@ -1,15 +1,16 @@
 import { randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { setClockForTest } from '../../server/clock.js'
-import { sql } from '../../server/db.js'
+import { sql, withTx } from '../../server/db.js'
 import { digestFor } from '../../server/email/digest.js'
 import { MailError, setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { flushOutbox } from '../../server/email/outbox.js'
 import { render, type Recipient } from '../../server/email/templates/index.js'
 import { oneClickUrl } from '../../server/email/unsubscribe.js'
 import { runDigests } from '../../server/jobs/digests.js'
+import { runRollover } from '../../server/jobs/rollover.js'
 import { Event } from '../../server/models/event.js'
 import { Person } from '../../server/models/person.js'
 import { ReplyToken } from '../../server/models/reply-token.js'
@@ -30,6 +31,8 @@ const SINCE0 = new Date('2026-11-01T00:00:00Z')
 const at = (day: number, hour = 16) => new Date(Date.UTC(2026, 10, day, hour))
 // The daily run: 14:00 UTC.
 const RUN = (day: number) => at(day, 14)
+// Where its window ends: a minute before, so activity still being committed is left for the next one.
+const UNTIL = (day: number) => new Date(RUN(day).getTime() - 60_000)
 
 type Key = 'alex' | 'priya' | 'sam' | 'walt' | 'zoe'
 
@@ -340,8 +343,8 @@ describe('secrecy: activity hidden from Priya changes nothing she gets', () => {
     expect(normalized(withIt.priyaMail()[0])).toBe(normalized(without.priyaMail()[0]))
     expect(withIt.priyaMail()[0].text).toContain('Kayak 4')
     expect(withIt.priyaMail()[0].text).not.toMatch(/Scarf|Hidden comment|doomed/)
-    expect(await lastDigest(withIt.w, 'priya')).toEqual(RUN(5))
-    expect(await lastDigest(without.w, 'priya')).toEqual(RUN(5))
+    expect(await lastDigest(withIt.w, 'priya')).toEqual(UNTIL(5))
+    expect(await lastDigest(without.w, 'priya')).toEqual(UNTIL(5))
     // The hidden activity is real: the people who may read it do (Walt reads about the scarf).
     expect(sent.filter((m) => m.to === withIt.w.f.people.walt.email).map((m) => m.text).join('\n')).toContain('Hidden comment on her own idea 4')
     expect(sent.filter((m) => m.to === without.w.f.people.walt.email).map((m) => m.text).join('\n')).not.toContain('Scarf')
@@ -352,7 +355,7 @@ describe('secrecy: activity hidden from Priya changes nothing she gets', () => {
     for (const s of both) {
       expect(s.priyaMail()).toHaveLength(1)
       expect(await outboxOf(s.w, 'priya')).toHaveLength(1)
-      expect(await lastDigest(s.w, 'priya')).toEqual(RUN(5))
+      expect(await lastDigest(s.w, 'priya')).toEqual(UNTIL(5))
     }
 
     // Day 8: visible again; the window opened on day 5, so hidden activity of day 6 is inside it.
@@ -366,7 +369,7 @@ describe('secrecy: activity hidden from Priya changes nothing she gets', () => {
     expect(normalized(withIt.priyaMail()[1])).toBe(normalized(without.priyaMail()[1]))
     expect(withIt.priyaMail()[1].text).toContain('Kayak 8')
     expect(withIt.priyaMail()[1].text).not.toContain('Kayak 4')
-    expect(await lastDigest(withIt.w, 'priya')).toEqual(RUN(9))
+    expect(await lastDigest(withIt.w, 'priya')).toEqual(UNTIL(9))
     expect((await outboxOf(withIt.w, 'priya')).map((r) => r.payload)).toEqual((await outboxOf(without.w, 'priya')).map((r) => ({ ...r.payload, eventId: withIt.w.f.eventId })))
   })
 
@@ -397,7 +400,7 @@ describe('sending', () => {
     const rows = await outboxOf(w, 'walt')
     expect(rows).toHaveLength(1)
     expect(rows[0].dedupe_key).toBe(`digest:${w.p('walt')}:${w.f.eventId}:2026-11-10`)
-    expect(rows[0].payload).toEqual({ eventId: w.f.eventId, since: SINCE0.toISOString(), until: RUN(10).toISOString() })
+    expect(rows[0].payload).toEqual({ eventId: w.f.eventId, since: SINCE0.toISOString(), until: UNTIL(10).toISOString() })
     // The content isn't stored: only the window.
     expect(JSON.stringify(rows[0].payload)).not.toMatch(/Kayak|red/)
     expect(await lastDigest(w, 'walt')).toBeNull()
@@ -412,7 +415,7 @@ describe('sending', () => {
     await flush(w, RUN(10))
     const walt = sent.filter((m) => m.to === w.f.people.walt.email)
     expect(walt).toHaveLength(1)
-    expect(await lastDigest(w, 'walt')).toEqual(RUN(10))
+    expect(await lastDigest(w, 'walt')).toEqual(UNTIL(10))
     expect(walt[0].text).toContain('Kayak')
     expect(walt[0].from).toMatch(/Under Wraps/)
     expect(walt[0].headers!['List-Unsubscribe']).toBe(`<${oneClickUrl(w.p('walt'), { kind: 'digest', eventId: w.f.eventId })}>`)
@@ -475,7 +478,7 @@ describe('sending', () => {
     await flush(w, RUN(11))
     expect(sent.filter((m) => m.to === w.f.people.walt.email)).toHaveLength(1)
     expect(sent[0].text).toContain('Kayak')
-    expect(await lastDigest(w, 'walt')).toEqual(RUN(10))
+    expect(await lastDigest(w, 'walt')).toEqual(UNTIL(10))
     // Activity since the first window is waiting for the next digest, and the old is not repeated.
     await addIdea(w, 'sam', 'alex', 'Canoe', at(11, 20))
     await digests(w, RUN(12))
@@ -505,7 +508,7 @@ describe('sending', () => {
     expect(await outboxOf(w, 'walt')).toHaveLength(2)
     await flush(w, RUN(11))
     expect(sent.filter((m) => m.to === w.f.people.walt.email)[0].text).toContain('Kayak')
-    expect(await lastDigest(w, 'walt')).toEqual(RUN(11))
+    expect(await lastDigest(w, 'walt')).toEqual(UNTIL(11))
   })
 
   it('keeps activity that arrives between queueing and sending for the next digest', async () => {
@@ -520,7 +523,7 @@ describe('sending', () => {
     expect(first).toHaveLength(1)
     expect(first[0].text).toContain('Kayak')
     expect(first[0].text).not.toContain('Canoe')
-    expect(await lastDigest(w, 'walt')).toEqual(RUN(10))
+    expect(await lastDigest(w, 'walt')).toEqual(UNTIL(10))
     await digests(w, RUN(11))
     await flush(w, RUN(11))
     const second = sent.filter((m) => m.to === w.f.people.walt.email)
@@ -544,7 +547,7 @@ describe('sending', () => {
       expect((await outboxOf(w, k))[0].dropped_at, k).not.toBeNull()
       expect(await lastDigest(w, k), k).toBeNull()
     }
-    // Alex's was for activity by Sam that Alex can't see? Kayak is for Alex, so Alex has nothing. An event deleted before sending drops it.
+    // Everyone is back. Mug is for Priya, so the others have a digest to send; a digest queued for an event that is deleted before it is sent is dropped.
     await sql`update event_members set removed_at = null, digest_on = true where event_id = ${w.f.eventId}`
     await addIdea(w, 'sam', 'priya', 'Mug', at(11))
     await digests(w, RUN(12))
@@ -581,5 +584,190 @@ describe('sending', () => {
     const rows = await outboxOf(w, 'walt')
     expect(rows).toHaveLength(1)
     expect(rows[0].dedupe_key).toMatch(/:2026-11-10$/)
+  })
+})
+
+describe('the window of a daily digest', () => {
+  it('ends before 14:00 UTC whenever the run is, so later runs only catch up', async () => {
+    const w = await world()
+    const sent = capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    // After the 14:00 run's window, so it belongs to the next day's.
+    await addIdea(w, 'sam', 'alex', 'Canoe', new Date(Date.UTC(2026, 10, 10, 14, 30)))
+    sent.length = 0
+
+    // The 14:00 run was missed. The 15:00 run makes the digest the 14:00 one would have.
+    await digests(w, at(10, 15))
+    const rows = await outboxOf(w, 'walt')
+    expect(rows).toHaveLength(1)
+    expect(rows[0].payload.until).toBe(UNTIL(10).toISOString())
+    await flush(w, at(10, 15))
+    const first = sent.filter((m) => m.to === w.f.people.walt.email)
+    expect(first).toHaveLength(1)
+    expect(first[0].text).toContain('Kayak')
+    expect(first[0].text).not.toContain('Canoe')
+    // The runs after it that day have nothing more to make, and activity at 14:30 waits for the next day.
+    await digests(w, at(10, 18))
+    expect(await outboxOf(w, 'walt')).toHaveLength(1)
+    await digests(w, RUN(11))
+    await flush(w, RUN(11))
+    const walt = sent.filter((m) => m.to === w.f.people.walt.email)
+    expect(walt).toHaveLength(2)
+    expect(walt[1].text).toContain('Canoe')
+    expect(walt[1].text).not.toContain('Kayak')
+  })
+
+  it('ends a minute before the run when the run is before 14:00 UTC', async () => {
+    const w = await world()
+    capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    await digests(w, at(10, 10))
+    expect((await outboxOf(w, 'walt'))[0].payload.until).toBe(new Date(at(10, 10).getTime() - 60_000).toISOString())
+  })
+
+  it('leaves activity stamped inside the margin for the next digest, and lists it once', async () => {
+    const w = await world()
+    const sent = capture()
+    const inside = new Date(RUN(10).getTime() - 30_000)
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    await addIdea(w, 'sam', 'alex', 'Stamped late', inside)
+    sent.length = 0
+    await digests(w, RUN(10))
+    await flush(w, RUN(10))
+    await digests(w, RUN(11))
+    await flush(w, RUN(11))
+    await digests(w, RUN(12))
+    await flush(w, RUN(12))
+    const walt = sent.filter((m) => m.to === w.f.people.walt.email)
+    expect(walt).toHaveLength(2)
+    expect(walt[0].text).toContain('Kayak')
+    expect(walt[0].text).not.toContain('Stamped late')
+    expect(walt[1].text).toContain('Stamped late')
+    expect(walt.filter((m) => m.text.includes('Stamped late'))).toHaveLength(1)
+  })
+
+  it('carries on past an item that fails, and leaves it for the next run', async () => {
+    const a = await world()
+    const b = await world()
+    const sent = capture()
+    for (const w of [a, b]) await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    sent.length = 0
+    const real = Person.get.bind(Person)
+    const bad = vi.spyOn(Person, 'get').mockImplementation(async (id, tx) => {
+      if (id === a.p('walt')) throw new Error('boom')
+      return real(id, tx)
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const run = await runDigests(RUN(10), { eventIds: [a.f.eventId, b.f.eventId] })
+      expect(run.done).toBe(true)
+      expect(await outboxOf(a, 'walt')).toHaveLength(0)
+      expect(await outboxOf(b, 'walt')).toHaveLength(1)
+      expect(log).toHaveBeenCalled()
+    } finally {
+      bad.mockRestore()
+      log.mockRestore()
+    }
+    await runDigests(RUN(10), { eventIds: [a.f.eventId] })
+    expect(await outboxOf(a, 'walt')).toHaveLength(1)
+  })
+
+  it('makes one digest when two runs overlap', async () => {
+    const w = await world()
+    capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    const [x, y] = await Promise.all([digests(w, RUN(10)), digests(w, RUN(10))])
+    expect(await outboxOf(w, 'walt')).toHaveLength(1)
+    const total = (await sql`select count(*)::int as n from email_outbox where kind = 'digest' and payload->>'eventId' = ${w.f.eventId}`)[0].n
+    expect((x.queued as number) + (y.queued as number)).toBe(total)
+  })
+})
+
+describe('what a digest says', () => {
+  it('says a photo-only comment added a photo, with no empty quotes', async () => {
+    const w = await world()
+    capture()
+    const kayak = await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    const [c] = await sql`insert into comments (idea_id, author_id, body, created_at) values (${kayak}, ${w.p('sam')}, '', ${at(3)}) returning id`
+    await sql`insert into activity_log (event_id, idea_id, actor_id, kind, details, created_at)
+              values (${w.f.eventId}, ${kayak}, ${w.p('sam')}, 'comment_added', ${sql.json({ commentId: c.id })}, ${at(3)})`
+    const m = await digestMail(w, 'walt', SINCE0, at(9))
+    expect(m.text).toContain('Sam added a photo')
+    expect(m.html).toContain('Sam added a photo')
+    expect(m.text + m.html).not.toMatch(/“”|""|commented: /)
+  })
+
+  it('leaves out Add an idea once the occasion has passed and nothing has taken its place', async () => {
+    const w = await world()
+    capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    const open = await digestMail(w, 'walt', SINCE0, at(9))
+    expect(open.text).toContain('Add an idea for Alex')
+    const over = await digestMail(w, 'walt', SINCE0, at(9), new Date('2026-12-26T15:00:00Z'))
+    expect(over.text).toContain('Kayak')
+    expect(over.text).not.toContain('Add an idea')
+    expect(over.text).not.toContain('Reply:')
+    expect(nexts(over.html).filter((n) => n.includes('#add-'))).toEqual([])
+  })
+
+  it('spans a rollover: the old occasion is read-only and the new one takes Add an idea', async () => {
+    const w = await world()
+    capture()
+    await sql`update events set recurrence = ${sql.json({ type: 'fixed', month: 12, day: 25 })} where id = ${w.f.eventId}`
+    await addIdea(w, 'sam', 'alex', 'Kayak', new Date('2026-12-24T16:00:00Z'))
+    const after = new Date('2026-12-26T15:00:00Z')
+    await runRollover(after, { eventIds: [w.f.eventId] })
+    await backgroundSettled()
+    expect((await sql`select count(*)::int as n from occurrences where event_id = ${w.f.eventId}`)[0].n).toBe(2)
+    const m = await digestMail(w, 'walt', SINCE0, new Date('2026-12-26T13:59:00Z'), after)
+    expect(m.text).toContain('Kayak')
+    expect(m.text).not.toContain('Reply:')
+    expect(m.text).toContain('Add an idea for Alex')
+  })
+
+  it('names the givers that are still there, whoever was merged away since', async () => {
+    const w = await world()
+    capture()
+    const kayak = await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    await act(w, 'sam', 'PUT', `/ideas/${kayak}/decision`, { decision: 'yes', giverIds: [w.p('sam'), w.p('priya')] }, at(3))
+    const [pia] = await sql`insert into people (name) values ('Pia') returning id`
+    const priya = (await Person.get(w.p('priya')))!
+    const target = (await Person.get(pia.id))!
+    await withTx((tx) => priya.mergeInto(target, tx))
+    const m = await digestMail(w, 'walt', SINCE0, at(9))
+    expect(m.text).toContain('Giving: Sam.')
+    expect(m.text).not.toContain('Someone')
+  })
+
+  it('never shows an idea for someone who has stopped getting gifts, to anyone', async () => {
+    const w = await world()
+    capture()
+    await sql`update event_members set gets_gifts = true where event_id = ${w.f.eventId} and person_id = ${w.p('walt')}`
+    await addIdea(w, 'priya', 'walt', 'Watch', at(3))
+    await addIdea(w, 'priya', 'alex', 'Kayak', at(3))
+    // While he is a recipient it is for everyone but him.
+    expect((await digestMail(w, 'alex', SINCE0, at(9))).text).toContain('Watch')
+    expect((await digestMail(w, 'sam', SINCE0, at(9))).text).toContain('Watch')
+    expect(await contentFor(w, 'walt', SINCE0, at(9))).not.toBeNull()
+    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).not.toContain('Watch')
+    await sql`update event_members set gets_gifts = false where event_id = ${w.f.eventId} and person_id = ${w.p('walt')}`
+    expect(await contentFor(w, 'alex', SINCE0, at(9))).toBeNull()
+    for (const k of ['sam', 'walt'] as const) {
+      const text = (await digestMail(w, k, SINCE0, at(9))).text
+      expect(text, k).toContain('Kayak')
+      expect(text, k).not.toContain('Watch')
+    }
+  })
+
+  it('gives a person merged into another no digest of their own, and the one they merged into has one', async () => {
+    const w = await world()
+    capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    const old = (await Person.get(w.p('walt')))!
+    const target = (await Person.get(w.p('priya')))!
+    await withTx((tx) => old.mergeInto(target, tx))
+    await digests(w, RUN(10))
+    expect(await outboxOf(w, 'priya')).toHaveLength(1)
+    expect(await outboxOf(w, 'walt')).toHaveLength(0)
   })
 })

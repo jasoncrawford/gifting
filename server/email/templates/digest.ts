@@ -1,6 +1,8 @@
+import { today } from '../../../shared/calendar/dates.js'
 import { linkFor } from '../../auth/links.js'
 import { isUuid } from '../../http.js'
 import { Event } from '../../models/event.js'
+import { Occurrence } from '../../models/occurrence.js'
 import { Person } from '../../models/person.js'
 import { ReplyToken } from '../../models/reply-token.js'
 import { digestFor, type DigestEntry, type DigestIdea } from '../digest.js'
@@ -24,6 +26,7 @@ function line(entry: DigestEntry, title: string): Part {
     case 'added':
       return plain(entry.forSelf ? `${entry.by} added this idea for themselves.` : `${entry.by} suggested this idea.`)
     case 'comment':
+      if (entry.text === '') return plain(`${entry.by} added a photo.`)
       return quoted(entry.note ? `${entry.by} added a note` : `${entry.by} commented`, entry.text)
     case 'decided':
       if (entry.decision === 'considering') return plain(`${entry.by} put this back to considering.`)
@@ -51,13 +54,18 @@ registerTemplate('digest', async (payload, recipient, now) => {
   const content = await digestFor(person, event, from, now, to)
   if (!content) throw new Withheld('nothing to report')
 
+  // Ideas can be added only to an occasion that hasn't passed. The event page shows the next one, or
+  // the last when they all have, so with none to come the links would lead to a page that is closed.
+  const current = Occurrence.current(await Occurrence.forEvent(event.id), today(now))
+  const canAdd = current !== null && !current.isPast(now)
+
   const body: Part[] = [heading(`What's new in ${event.title}`)]
   for (const section of content.sections) {
     const { recipient: who } = section
     body.push(subheading(`For ${who.name}`))
     body.push(notice(`${who.name} can't see what the group says or suggests here.`))
     for (const idea of section.ideas) body.push(await ideaCard(idea, person.id, now))
-    body.push(linkLine(`Add an idea for ${who.name}`, await linkFor(person.id, `/events/${event.id}#add-${who.id}`, now)))
+    if (canAdd) body.push(linkLine(`Add an idea for ${who.name}`, await linkFor(person.id, `/events/${event.id}#add-${who.id}`, now)))
   }
   body.push(button(`Open ${event.title}`, await linkFor(person.id, `/events/${event.id}`, now)))
 

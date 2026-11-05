@@ -11,7 +11,7 @@ import { MailError, mailer } from './mailer.js'
 import './templates/all.js'
 import { MalformedPayload, render, Withheld, type EmailKind } from './templates/index.js'
 
-const SEND_TIMEOUT_MS = 15_000
+export const SEND_TIMEOUT_MS = 15_000
 // A claimed row is skipped by other flushes for this long, covering the send itself.
 const LEASE_MS = 2 * 60 * 1000
 

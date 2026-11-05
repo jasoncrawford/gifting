@@ -1,18 +1,19 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
-import { flushOutbox } from '../../server/email/outbox.js'
+import { flushOutbox, SEND_TIMEOUT_MS } from '../../server/email/outbox.js'
 import { render, Withheld, type Recipient } from '../../server/email/templates/index.js'
 import { env } from '../../server/env.js'
 import { NOT_FOUND_BODY } from '../../server/http.js'
+import { Occurrence } from '../../server/models/occurrence.js'
 import { runReminders } from '../../server/jobs/reminders.js'
 import { runRollover } from '../../server/jobs/rollover.js'
-import { cronAuthorized } from '../../server/routes/jobs.js'
+import { BUDGET_MS, cronAuthorized } from '../../server/routes/jobs.js'
 import { setSignalerForTest, type SignalMessage } from '../../server/realtime/signal.js'
 import { bearer, tokenFor } from './helpers/auth.js'
 import { build } from './helpers/fixtures.js'
@@ -182,6 +183,39 @@ describe('reminders', () => {
     expect(await remindersOf(f)).toHaveLength(3)
   })
 
+  it('carry on past an occurrence that fails, and leave it for the next run', async () => {
+    const a = await world('2026-12-25')
+    const b = await world('2026-12-25')
+    capture()
+    const real = Occurrence.prototype.markReminded
+    const bad = vi.spyOn(Occurrence.prototype, 'markReminded').mockImplementation(async function (this: Occurrence, ...args) {
+      if (this.id === a.occurrenceId) throw new Error('boom')
+      return real.apply(this, args)
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const run = await runReminders(new Date('2026-11-25T14:00:00Z'), { eventIds: [a.eventId, b.eventId] })
+      expect(run.done).toBe(true)
+      expect(await remindersOf(a)).toHaveLength(0)
+      expect(await remindersOf(b)).toHaveLength(3)
+      expect(log).toHaveBeenCalled()
+    } finally {
+      bad.mockRestore()
+      log.mockRestore()
+    }
+    await runReminders(new Date('2026-11-25T15:00:00Z'), only(a))
+    expect(await remindersOf(a)).toHaveLength(3)
+  })
+
+  it('queue once for each person when two runs overlap', async () => {
+    const f = await world('2026-12-25')
+    capture()
+    const now = new Date('2026-11-25T14:00:00Z')
+    const [x, y] = await Promise.all([runReminders(now, only(f)), runReminders(now, only(f))])
+    expect(await remindersOf(f)).toHaveLength(3)
+    expect((x.queued as number) + (y.queued as number)).toBe(3)
+  })
+
   it('say the same thing to everyone but for their own toggles, and carry no counts', async () => {
     const f = await world('2026-12-25')
     capture()
@@ -221,6 +255,28 @@ describe('reminders', () => {
     expect((await render('reminder', payload, recipient(f, 'alex'), new Date('2026-12-25T14:00:00Z'))).subject).toBe('Christmas is today')
   })
 
+  it('tell the only person who gets gifts nothing about suggesting for others', async () => {
+    const f = await world('2026-12-25')
+    const now = new Date('2026-11-25T14:00:00Z')
+    const payload = { occurrenceId: f.occurrenceId }
+    // Priya is the only one who gets gifts: Zoe has left, and the rest are only giving.
+    await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.zoe.id}`
+    await sql`update event_members set gets_gifts = false where event_id = ${f.eventId} and person_id <> ${f.people.priya.id} and participates`
+    const priya = await render('reminder', payload, recipient(f, 'priya'), now)
+    const walt = await render('reminder', payload, recipient(f, 'walt'), now)
+    expect(priya.text).not.toMatch(/for the others|too\./)
+    expect(priya.text).toContain('wish list')
+    expect(priya.text).toContain('stays hidden from you')
+    // Anyone else can still suggest ideas for her.
+    expect(walt.text).toContain('suggest ideas for the others')
+    expect(walt.text).not.toContain('wish list')
+    // With others on the list, the line is the shared one.
+    await sql`update event_members set gets_gifts = true where event_id = ${f.eventId} and person_id = ${f.people.alex.id}`
+    const again = await render('reminder', payload, recipient(f, 'priya'), now)
+    expect(again.text).toContain('suggest ideas for the others')
+    expect(again.text).toContain("You're on the gift list too")
+  })
+
   it('are refused to someone who is not a participant, for a deleted event, or once the date has passed', async () => {
     const f = await world('2026-12-25')
     const now = new Date('2026-11-25T14:00:00Z')
@@ -248,6 +304,32 @@ describe('reminders', () => {
 
 describe('rollover', () => {
   const fixed = { type: 'fixed', month: 12, day: 25 }
+
+  it('carries on past an event that fails, and leaves it for the next run', async () => {
+    const fixed12 = { type: 'fixed', month: 12, day: 25 }
+    const a = await world('2026-12-25', fixed12)
+    const b = await world('2026-12-25', fixed12)
+    capture()
+    const real = Occurrence.createNext.bind(Occurrence)
+    const bad = vi.spyOn(Occurrence, 'createNext').mockImplementation(async (eventId, ...rest) => {
+      if (eventId === a.eventId) throw new Error('boom')
+      return real(eventId, ...rest)
+    })
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const after = new Date('2026-12-26T15:00:00Z')
+    try {
+      const run = await runRollover(after, { eventIds: [a.eventId, b.eventId] })
+      expect(run.done).toBe(true)
+      expect(await occurrencesOf(a)).toHaveLength(1)
+      expect(await occurrencesOf(b)).toHaveLength(2)
+      expect(log).toHaveBeenCalled()
+    } finally {
+      bad.mockRestore()
+      log.mockRestore()
+    }
+    await runRollover(after, only(a))
+    expect(await occurrencesOf(a)).toHaveLength(2)
+  })
 
   it('makes the next occurrence the day after the date, with the same people and nothing in it', async () => {
     const f = await world('2026-12-25', fixed)
@@ -484,5 +566,10 @@ describe('the job endpoints', () => {
       '/api/jobs/rollover': '0 14-18 * * *',
     })
     expect(config.functions['api/index.ts'].maxDuration).toBeGreaterThanOrEqual(30)
+  })
+
+  it('stop starting work early enough that a send begun at the last moment ends inside the time limit', () => {
+    const config = JSON.parse(readFileSync('vercel.json', 'utf8'))
+    expect(BUDGET_MS + SEND_TIMEOUT_MS).toBeLessThan(config.functions['api/index.ts'].maxDuration * 1000)
   })
 })

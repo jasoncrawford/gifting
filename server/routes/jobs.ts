@@ -11,9 +11,10 @@ import { runRollover } from '../jobs/rollover.js'
 
 export const jobRoutes = new Hono()
 
-// Each run stops starting new work after this, leaving the rest for the next run, so it ends inside
-// the function's time limit (vercel.json) with room to answer.
-const BUDGET_MS = 20_000
+// Each run stops starting new work after this, leaving the rest for the next run. A send that starts
+// at the last moment can take up to SEND_TIMEOUT_MS, so the two together stay inside the function's
+// time limit (vercel.json) with room to answer.
+export const BUDGET_MS = 14_000
 
 // A Map, so no name can reach anything on Object.prototype.
 const JOBS = new Map<string, (at: Date, opts: JobOptions) => Promise<JobResult>>([

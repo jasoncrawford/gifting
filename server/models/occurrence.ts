@@ -62,9 +62,10 @@ export class Occurrence {
   }
 
   // Occurrences of live events due a reminder: not yet reminded, dated from `from` to `to`, and
-  // made early enough, which is on or before the day `lead` days ahead of the date, New York time.
+  // made early enough, which is on or before the day `lead` days ahead of the date, New York time,
+  // and not one of `exclude`.
   static async dueReminders(
-    q: { from: string; to: string; lead: number; limit: number; eventIds?: string[] },
+    q: { from: string; to: string; lead: number; limit: number; eventIds?: string[]; exclude?: string[] },
     tx: Db = sql,
   ): Promise<Occurrence[]> {
     const rows = await tx<Row[]>`
@@ -72,6 +73,7 @@ export class Occurrence {
       where o.reminded_at is null and o.date >= ${q.from} and o.date <= ${q.to}
         and (o.created_at at time zone 'America/New_York')::date <= o.date - ${q.lead}::int
         and (${q.eventIds ?? null}::uuid[] is null or o.event_id = any(${q.eventIds ?? null}::uuid[]))
+        and not (o.id = any(${q.exclude ?? []}::uuid[]))
       order by o.date, o.id limit ${q.limit}`
     return rows.map(Occurrence.fromRow)
   }

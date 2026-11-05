@@ -5,7 +5,7 @@ import { Event } from '../../server/models/event.js'
 import { Member } from '../../server/models/member.js'
 import { Occurrence } from '../../server/models/occurrence.js'
 import { Person } from '../../server/models/person.js'
-import { christmasFixture, mothersDayFixture } from './helpers/fixtures.js'
+import { christmasFixture, CHRISTMAS, mothersDayFixture } from './helpers/fixtures.js'
 
 const email = (tag: string) => `${tag}-${randomUUID().slice(0, 8)}@example.test`
 
@@ -60,7 +60,7 @@ describe('Event, Occurrence and Member', () => {
     expect(await Event.get(randomUUID())).toBeNull()
 
     const occurrences = await Occurrence.forEvent(f.eventId)
-    expect(occurrences.map((o) => o.date)).toEqual(['2026-12-25'])
+    expect(occurrences.map((o) => o.date)).toEqual([CHRISTMAS])
     expect((await Occurrence.get(f.occurrenceId))?.eventId).toBe(f.eventId)
 
     const members = await Member.forEvent(f.eventId)

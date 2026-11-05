@@ -5,6 +5,13 @@ import { sql } from '../../../server/db.js'
 // raw SQL because the later models don't exist yet. Every call uses fresh
 // emails, so fixtures can be built any number of times in one test run.
 
+// Far-future dates with the same calendar as the dates they stand for, so a suite that runs on the
+// real clock never finds a fixture's occasion over. 2082-12-25 is a Friday; 2083-03-14 and
+// 2083-05-09 are Sundays.
+export const CHRISTMAS = '2082-12-25'
+export const BIRTHDAY = '2083-03-14'
+export const MOTHERS_DAY = '2083-05-09'
+
 export type FixturePerson = { id: string; name: string; email: string | null }
 export type FixtureIdea = {
   id: string
@@ -113,7 +120,7 @@ export function christmasFixture() {
   return build({
     title: 'Christmas',
     kind: 'christmas',
-    date: '2026-12-25',
+    date: CHRISTMAS,
     creator: 'alex',
     members: {
       alex: { name: 'Alex', getsGifts: true, participates: true },
@@ -172,7 +179,7 @@ export function birthdayFixture() {
   return build({
     title: "Theo's birthday",
     kind: 'birthday',
-    date: '2027-03-14',
+    date: BIRTHDAY,
     creator: 'alex',
     members: {
       alex: { name: 'Alex', getsGifts: false, participates: true },
@@ -207,7 +214,7 @@ export function mothersDayFixture() {
   return build({
     title: "Mother's Day",
     kind: 'mothers_day',
-    date: '2027-05-09',
+    date: MOTHERS_DAY,
     creator: 'alex',
     members: {
       alex: { name: 'Alex', getsGifts: false, participates: true },

@@ -17,26 +17,33 @@ export async function runReminders(now: Date, opts: JobOptions = {}): Promise<Jo
   const { deadline = Infinity, eventIds } = opts
   const day = today(now)
   let queued = 0
+  // Occurrences that failed in this run: they are left for the next, and not tried again in this one.
+  const failed: string[] = []
   for (;;) {
     if (Date.now() >= deadline) return { queued, done: false }
-    const due = await Occurrence.dueReminders({ from: day, to: addDays(day, LEAD_DAYS), lead: LEAD_DAYS, limit: BATCH, eventIds })
+    const due = await Occurrence.dueReminders({ from: day, to: addDays(day, LEAD_DAYS), lead: LEAD_DAYS, limit: BATCH, eventIds, exclude: failed })
     if (due.length === 0) return { queued, done: true }
     for (const occurrence of due) {
       if (Date.now() >= deadline) return { queued, done: false }
-      queued += await withTx(async (tx) => {
-        if (!(await occurrence.markReminded(now, tx))) return 0
-        let n = 0
-        for (const personId of await Member.mailable(occurrence.eventId, tx)) {
-          const id = await queueOutbox(tx, {
-            personId,
-            kind: 'reminder',
-            dedupeKey: `reminder:${occurrence.id}:${personId}`,
-            payload: { occurrenceId: occurrence.id },
-          })
-          if (id) n++
-        }
-        return n
-      })
+      try {
+        queued += await withTx(async (tx) => {
+          if (!(await occurrence.markReminded(now, tx))) return 0
+          let n = 0
+          for (const personId of await Member.mailable(occurrence.eventId, tx)) {
+            const id = await queueOutbox(tx, {
+              personId,
+              kind: 'reminder',
+              dedupeKey: `reminder:${occurrence.id}:${personId}`,
+              payload: { occurrenceId: occurrence.id },
+            })
+            if (id) n++
+          }
+          return n
+        })
+      } catch (err) {
+        failed.push(occurrence.id)
+        console.error(`reminder for occurrence ${occurrence.id} not queued:`, err)
+      }
     }
   }
 }

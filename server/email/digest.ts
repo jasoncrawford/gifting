@@ -14,6 +14,7 @@ import { canSeeComment, ideaAccess } from '../policy/visibility.js'
 // it is built from the same facts.
 export type DigestEntry =
   | { kind: 'added'; by: string; forSelf: boolean }
+  // An empty text is a comment that is only a photo.
   | { kind: 'comment'; by: string; note: boolean; text: string }
   | { kind: 'decided'; by: string; decision: 'considering' | 'yes' | 'no'; givers: string[] }
   | { kind: 'renamed'; by: string }
@@ -78,7 +79,7 @@ export async function digestFor(person: Person, event: Event, since: Date, now: 
   type Item = { recipientId: string; idea: DigestIdea }
   const items = new Map<string, Item>()
   const names = new Set<string>()
-  const pending: { at: ActivityEntry; ideaId: string; make: (name: (id: string) => string) => DigestEntry }[] = []
+  const pending: { at: ActivityEntry; ideaId: string; make: (name: (id: string) => string, known: (id: string) => boolean) => DigestEntry }[] = []
   for (const a of log) {
     if (!a.ideaId || a.actorId === person.id) continue
     const found = ideas.get(a.ideaId)
@@ -88,7 +89,7 @@ export async function digestFor(person: Person, event: Event, since: Date, now: 
     // Only ideas the person can see in the group's view. For a recipient that is never someone else's
     // idea for them, and never what others say about their own.
     if (ideaAccess(person.id, facts) !== 'group') continue
-    let make: ((name: (id: string) => string) => DigestEntry) | null = null
+    let make: ((name: (id: string) => string, known: (id: string) => boolean) => DigestEntry) | null = null
     if (a.kind === 'idea_added') {
       make = (name) => ({ kind: 'added', by: name(a.actorId), forSelf: idea.isOwn })
     } else if (a.kind === 'comment_added') {
@@ -103,7 +104,8 @@ export async function digestFor(person: Person, event: Event, since: Date, now: 
       const givers = Array.isArray(a.details.giverIds) ? a.details.giverIds.filter((g): g is string => isUuid(g)) : []
       if (!decision) continue
       for (const g of givers) names.add(g)
-      make = (name) => ({ kind: 'decided', by: name(a.actorId), decision, givers: givers.map(name) })
+      // Names are read now: a giver who has since been merged into someone else is no longer a person, and is left out.
+      make = (name, known) => ({ kind: 'decided', by: name(a.actorId), decision, givers: givers.filter(known).map(name) })
     } else if (a.kind === 'renamed') {
       if (latest.get(`renamed:${idea.id}`) !== a.id) continue
       make = (name) => ({ kind: 'renamed', by: name(a.actorId) })
@@ -121,12 +123,13 @@ export async function digestFor(person: Person, event: Event, since: Date, now: 
 
   const people = new Map((await Person.getMany([...names])).map((p) => [p.id, p]))
   const name = (id: string) => people.get(id)?.name ?? 'Someone'
+  const known = (id: string) => people.has(id)
   for (const p of pending) {
     const { idea, occurrenceDate } = ideas.get(p.ideaId)!
     const item =
       items.get(idea.id) ??
       { recipientId: idea.recipientId, idea: { id: idea.id, title: idea.title, replyable: !Occurrence.isPastDate(occurrenceDate, now), entries: [] } }
-    item.idea.entries.push(p.make(name))
+    item.idea.entries.push(p.make(name, known))
     items.set(idea.id, item)
   }
 
