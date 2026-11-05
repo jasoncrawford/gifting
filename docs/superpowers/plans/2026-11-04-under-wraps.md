@@ -6,7 +6,7 @@
 
 **Architecture:** A Vite/React static frontend talks only to one Hono API on Vercel. The API reads and writes Postgres (Supabase) directly, and every read of gift data passes through one pure visibility policy. Each mutation runs in a transaction that records activity and queues email, then sends contentless live-update signals over Supabase Realtime Broadcast after commit.
 
-**Tech Stack:** TypeScript, Node 20, React 18, Vite, React Router, TanStack Query, dnd-kit, Hono, postgres.js, Zod, Supabase (Postgres, Auth, Storage, Realtime), Resend, `email-reply-parser`, Vitest, Playwright, GitHub Actions, Vercel.
+**Tech Stack:** TypeScript, Node 22, React 18, Vite, React Router, TanStack Query, dnd-kit, Hono, postgres.js, Zod, Supabase (Postgres, Auth, Storage, Realtime), Resend, `email-reply-parser`, Vitest, Playwright, GitHub Actions, Vercel.
 
 **Spec:** [docs/superpowers/specs/2026-11-04-under-wraps-design.md](../specs/2026-11-04-under-wraps-design.md). Read it before each task. It holds the exact product copy, which this plan doesn't repeat. Visual reference is in `docs/design/mockups/` (open the live set at the [mockups artifact](https://claude.ai/artifact/3EfwQq2f55GFhFE7BoqXsT)), and the wrapping paper art is in `docs/design/paper/`.
 
@@ -640,10 +640,25 @@ This task involves accounts, money and a domain, so **confirm each outward-facin
 **Files:**
 - Create: `docs/operations.md`
 
-- [ ] **Step 1: Owner decisions needed:** the domain; the GitHub repo (the current `origin` remote has no URL); and approval for paid Supabase, Resend and Vercel plans.
-- [ ] **Step 2: GitHub.** Apply repo settings from the `new-project-setup` skill, requiring the CI job names from Task 1.
-- [ ] **Step 3: Supabase.** Create the production project, link it, run `supabase db push`, set Auth URLs, Google OAuth and custom SMTP (Resend). Disable public Realtime access.
-- [ ] **Step 4: Resend.** Verify the sending subdomain, add MX records for receiving, and create webhooks for `email.received`, `email.bounced` and `email.complained`.
-- [ ] **Step 5: Vercel.** Create the project, set environment variables, connect the domain and confirm crons run.
-- [ ] **Step 6: Live check.** Run the journey by hand with real Gmail, Outlook and Apple Mail accounts. Confirm threading, reply posting, delivery to the inbox, and live updates. Verify the Realtime rule by trying to join another user's channel.
-- [ ] **Step 7: Write `docs/operations.md`** covering env vars, restore steps and how to rerun jobs. Commit: `docs: add operations notes`.
+- [ ] **Step 1: Preview deploy first.** Nothing has run on Vercel itself yet; `vercel build` and @vercel/node's own dispatch were only run locally against the local database. Deploy a preview and confirm, before anything else: `GET /api/health` answers (with the `/api/(.*)` rewrite, so check the path reaches Hono); one job, called the way cron calls it (`GET /api/jobs/outbox` with `Authorization: Bearer CRON_SECRET`, since Vercel runs crons only on production deployments, then confirm a real cron run after Step 6); and one signed `POST /api/webhooks/resend` with the real `whsec_` secret, which also confirms the raw body on the Node runtime. Also confirm Node 22 is the project's version, the ESM build runs, and the pooler keeps `search_path`.
+- [ ] **Step 2: Owner decisions needed:** the domain; the GitHub repo (the current `origin` remote has no URL, so CI has never run: everything is on one branch with no PR until the repo exists); and approval for paid Supabase, Resend and Vercel plans. The hourly-range crons and the 5-minute cron need Vercel Pro.
+- [ ] **Step 3: GitHub.** Apply repo settings from the `new-project-setup` skill, requiring the CI job names from Task 1.
+- [ ] **Step 4: Supabase.** Create the production project, link it, run `supabase db push`, set Auth URLs, Google OAuth and custom SMTP (Resend). Disable public Realtime access.
+  - Run `supabase config push` so production has `[auth.email] enable_signup=false`, `enable_confirmations=true`, `double_confirm_changes=true` and MFA enroll off. `enable_signup=false` is a dashboard setting too, and turning it off disables Supabase email and password logins altogether, which is intended. Without it the takeover it closes comes back.
+  - Check `verifyOtp`'s rate limits for calls from the server's IP.
+- [ ] **Step 5: Resend.** Verify the sending subdomain, add MX records for receiving, and create webhooks for `email.received`, `email.bounced` and `email.complained`. Use the real `whsec_` secret.
+- [ ] **Step 6: Vercel.** Create the project, set environment variables, connect the domain and confirm crons run.
+  - **Region:** put Vercel and Supabase in the same region, or the 200ms and 400ms floors stop hiding work. Set `regions` in `vercel.json` once the Supabase region is chosen.
+  - **Server settings, all required at startup:** `DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`, `APP_URL`, `MAIL_DOMAIN`, `MAIL_DRIVER=resend`, `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `CRON_SECRET`, `LINK_SECRET`. Leave `DB_SCHEMA` unset.
+  - **`DB_POOL_MAX`:** defaults to 10 per function instance. Set it low in production (1 to 3) and use the transaction pooler, so instances don't exhaust connections.
+  - **Build settings:** `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are required, and the build fails without them. `VITE_GOOGLE_ENABLED` is optional; set it to show the Google button. Local values live only in `.env.development`.
+- [ ] **Step 7: Live check.** Run the journey by hand with real Gmail, Outlook and Apple Mail accounts. Confirm threading, reply posting, delivery to the inbox, and live updates. Verify the Realtime rule by trying to join another user's channel. Treat these as release gates:
+  - **Threading:** Gmail, Outlook and Apple Mail, and that Resend keeps our custom `Message-ID` and `References`.
+  - **Replies:** capture real replies from Gmail, Outlook (including a non-English locale) and Apple Mail, and confirm parsing.
+  - **Resend's real API shapes:** received-email and attachment responses, headers, `Authentication-Results`, and the bounce payload.
+  - **Sender checks:** what Resend's `authentication` means for DKIM, where `Return-Path` comes from, `processing_failed`, and unknown DMARC on Gmail-class addresses. A null or missing result is refused, so if the field is absent in practice every reply is refused and owners would see the notes.
+  - **Idempotency:** Resend's error names, and whether it stores a key on a failed first attempt. A 409 `invalid_idempotent_request` is treated as sent, so a stored failure would silently lose that mail.
+  - **Time limits:** Resend's webhook timeout (Svix, perhaps 15s) against reply processing and the function's `maxDuration`.
+  - **Google:** the flow has never been run. Check a Google-only user gets a `people` row.
+  - **Sockets and devices:** the real 1-hour token expiry on a live socket, and `touch-action: manipulation` on a real iPhone.
+- [ ] **Step 8: Write `docs/operations.md`** covering env vars, restore steps and how to rerun jobs. Commit: `docs: add operations notes`.

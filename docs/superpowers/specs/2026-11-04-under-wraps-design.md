@@ -117,7 +117,7 @@ Delete sits behind a menu, and its confirmation points to the other option:
 
 The recipient's confirmation can't mention comments or decisions on the idea, since those are hidden from them. A recipient could therefore delete an idea someone is already buying, so any givers get an email saying it was deleted. Emails already sent can't be recalled.
 
-**Removing a person.** Their comments stay, under their name. If they were a recipient, their ideas are hidden with them. If the creator's account is deleted, the earliest-added remaining participant becomes creator.
+**Removing a person.** Their comments stay, under their name. If they were a recipient, their ideas are hidden with them. If the creator leaves or their account is deleted, the earliest-added remaining participant becomes creator. Add back restores the toggles the person had.
 
 ## Screens
 
@@ -166,7 +166,9 @@ The mockups show layout and tone. This section records the behavior they can't s
 - The composer supports text, photos and `@` tagging, with an "Email me new comments" toggle.
 - Typing `@` lists participants who can see the thread. The recipient appears struck through with the explanation "Priya can't see these comments, so you can't tag Priya here."
 
-**The recipient's view of their own idea** shows the title, their notes and an add-a-note box, with rename, "I changed my mind" and delete. The note box is the same composer, including photos and tagging. It shows no comments, no decision and no subscription toggle, because the toggle would imply there was something to subscribe to.
+**The recipient's view of their own idea** shows the title, their notes and an add-a-note box, with rename, "I changed my mind" and delete. The note box is the same composer, including photos and tagging. It shows no comments, no decision, no explainer and no subscription toggle, because the explainer would name comments and a decision, and the toggle would imply there was something to subscribe to.
+
+"This idea was deleted" also shows to someone who has just lost access, such as a person who became the recipient mid-session. It's slightly untrue but reveals nothing they hadn't seen. The comment count on group views includes notes.
 
 ### Settings
 
@@ -205,9 +207,9 @@ Email is a main interface, not a side feature. All mail comes from a subdomain, 
 | **Invitation** | A newly added participant | As soon as they're added |
 | **Reminder** | All participants | 30 days before the date, unless the occurrence was created less than 30 days out |
 | **Comment notification** | Idea subscribers, excluding the author and the recipient | Immediately, with the full comment and photos |
-| **Change of mind** | Idea subscribers and givers | Immediately when a recipient changes their mind or reverses it, in the idea's email thread |
+| **Change of mind** | Idea subscribers and givers | Immediately when a recipient changes their mind or reverses it, in the idea's email thread. At most 5 per person per idea per hour; past that the digest reports it. |
 | **Deleted gift** | Givers on a "yes" idea, excluding the person who deleted it | Immediately when the idea is deleted |
-| **Daily digest** | Participants with the digest on | Once a day at 9am Eastern, only if there's something to report |
+| **Daily digest** | Participants with the digest on | Once a day at 14:00 UTC (9am Eastern, 10am in summer), only if there's something to report |
 | **Sign-in link** | Whoever asks | On request |
 | **Bounce-back note** | Sender of a reply we couldn't post | Immediately |
 
@@ -220,6 +222,8 @@ Each invitation is written according to the person's toggles. A recipient's expl
 - People aren't subscribed to ideas by default. They're subscribed automatically when they suggest an idea, comment on one or are tagged, and can opt out per idea.
 - **New ideas don't trigger immediate email.** They appear in the digest, which keeps mail volume down.
 - Decisions and idea renames appear in the digest only.
+- A tagged person who opted out of an idea still gets mail for the comment that tags them, and stays opted out.
+- A deleted-gift mail's unsubscribe link turns off all email, since the idea no longer exists.
 - A recipient is never subscribed to any idea for themselves.
 - The digest is on by default for each event.
 - Every notification and digest includes `List-Unsubscribe` and one-click POST headers, plus a visible unsubscribe link. Unsubscribe links open a confirmation page, so a mail scanner fetching the link can't unsubscribe anyone.
@@ -230,7 +234,7 @@ Each invitation is written according to the person's toggles. A recipient's expl
 - **From:** "Ruth via Under Wraps", from the notification address.
 - **Reply-To:** a personal address, `reply+<token>@<mail-domain>`, tied to one person and one idea.
 - **Threading:** `References` holds a stable per-idea ID, so mail apps group the thread alongside the matching subject. Confirm in Gmail, Outlook and Apple Mail during implementation.
-- **Body:** a one-line secrecy notice ("Priya can't see this"), the full comment with photos, an "Open in Under Wraps" link and the subscription link.
+- **Body:** a one-line secrecy notice ("Priya can't see this"), the full comment with photos, an "Open in Under Wraps" link and the subscription link. A recipient's note reads "Priya added a note" with "Priya can see this note, but not the comments or the decision."
 
 ### Reply by email
 
@@ -248,7 +252,7 @@ Resend's `email.received` webhook only includes metadata, so we fetch the body a
 
 Comment text from any source, web or email, never holds a token. A link on our host that signs someone in or unsubscribes them, or a reply address, is replaced with "[link removed]", including inside SafeLinks or urldefense wrappers. The text is also checked against the real tokens, by hash for login tokens, by value for reply tokens and by signature for unsubscribe tokens, with line breaks ignored, so a link a mail app broke across lines is still caught. On the web a real token is replaced wherever it stands. In an emailed reply, everything from the first line of our own footer down is cut, and a reply that still holds a real token is refused whole, photos included, with the bounce-back note for an empty reply.
 
-`@name` in an emailed reply stays as plain text and notifies no one, so a typed `@Priya` can't cause a leak or a false impression of tagging. Bounce-back notes always include a link to comment in the app.
+`@name` in an emailed reply stays as plain text and notifies no one, so a typed `@Priya` can't cause a leak or a false impression of tagging. Bounce-back notes always include a link to the app. A note for a sender who doesn't match the token is generic: no sign-in link, idea title or idea ID, only the app's address, so a forwarded email grants nothing.
 
 ### Daily digest
 
@@ -257,6 +261,7 @@ One email per event per person. It covers activity since that person's last dige
 - New ideas, grouped by recipient
 - New comments on existing ideas, leaving out any the person already got by email or wrote themselves
 - Decisions made or changed, with givers
+- Renames
 - Changes of mind, leaving out any the person already got by email
 
 Each idea gets its own "Reply" link, which signs the person in and opens the composer, and there's an "Add an idea" link per recipient. Because a plain reply to a digest can't be matched to one idea, its `Reply-To` address answers with a bounce-back note explaining how to use those links.
@@ -265,7 +270,9 @@ If the person's own activity is the only thing to report, or nothing visible hap
 
 ### Delivery problems
 
-Resend bounce and complaint webhooks mark an address as undeliverable. We stop sending to it, and other participants see "Emails to Ben are bouncing" on the event, with a way to correct the address.
+Resend bounce and complaint webhooks mark an address as undeliverable. We stop sending to it, and other participants see "Emails to Ben are bouncing" on the event. Anyone on the event can correct the address of someone who has never signed in, and the correction sends one fresh invitation for that event, including when the address belongs to an existing account and they weren't already taking part. A signed-in person changes their own in settings. Complaints aren't shown to others; mail to that person simply stops.
+
+Correcting an address ends every sign-in link and reply address sent to the old one. Otherwise whoever held a link could keep it, make the address bounce, correct it to someone else's, and sign in as them.
 
 ## Accounts and sign-in
 
@@ -277,10 +284,10 @@ Resend bounce and complaint webhooks mark an address as undeliverable. We stop s
 
 - **Email links.** All links in notifications carry a token that signs the person in and lasts 30 days. It's reusable, so a mail scanner opening the link doesn't burn it. Expired links offer a new one in one click. A browser that's already signed in as that person doesn't need the token, and sessions stay signed in on a device for a long time. Reply addresses and unsubscribe links don't expire, so replying to an old email still works. If the browser is signed in as someone else, the link's person takes over, with a small notice.
 - **Sign-in link requests** always answer "If that address has an account, we've sent a link," so they can't be used to discover who has an account.
-- **Sensitive changes.** Changing an email or password, or deleting an account, needs a single-use link valid for 15 minutes. A forwarded notification can't take over an account.
+- **Sensitive changes.** Changing an email or password, or deleting an account, needs a single-use link valid for 15 minutes. A forwarded notification can't take over an account. A new email address must also be confirmed from that address, by the signed-in owner.
 - **Names.** Any participant can correct the name of a person who hasn't signed in yet. Once someone has signed in, only they can change it. If someone adds an email that already has an account, the existing name is shown.
-- **Adding an email to a gifts-only person.** If that address already has an account, the two records merge, and the secrecy rule applies to the merged person.
-- **Abuse limits.** New signups must confirm their email before inviting anyone. Invitations are limited to 50 per account per day. Sign-in link requests are limited per address and IP.
+- **Adding an email to a gifts-only person.** If that address already has an account, the two records merge, and the secrecy rule applies to the merged person. Where both were on one event, the toggles combine when both rows are active or both removed; otherwise a removed row contributes nothing to the active one.
+- **Abuse limits.** New signups must confirm their email before inviting anyone. Invitations are limited to 50 per account per day, and any submitted address spends that limit, because adding one looks someone up. Sign-in link requests are limited per address and IP.
 
 ## Visual design
 
@@ -319,17 +326,17 @@ The chosen direction is the dialed-back "More color" set.
 ### Architecture
 
 - **Frontend:** Vite and React as a static build on Vercel.
-- **API:** Vercel serverless functions in TypeScript.
-- **Data, auth, files:** Supabase (Postgres, Auth, private Storage).
+- **API:** One Vercel serverless function in TypeScript. `api/index.ts` exports the Hono app, and `vercel.json` rewrites `/api/(.*)` to it.
+- **Data, auth, files:** Supabase (Postgres, Auth, private Storage for comment photos, and a public `avatars` bucket with random object names, since avatars aren't secret and must work in email).
 - **Email:** Resend for sending and receiving, with inbound via webhook.
 - **Live updates:** Supabase Realtime Broadcast on private channels.
-- **Scheduling:** Vercel cron calling protected job endpoints.
+- **Scheduling:** Vercel cron calling protected job endpoints. Each job answers GET, which is what cron sends, and POST, both needing `Authorization: Bearer CRON_SECRET`.
 
 **The browser never reads tables directly.** All data goes through our API, which alone holds the service key. Row Level Security denies all access to the browser's key as a second line of defense. This is what makes the secrecy rule enforceable in one place.
 
 ### The visibility module
 
-All reads of ideas, comments and decisions go through one server module, for every screen, email and job. Nothing else queries those tables.
+As built, the rules are one pure module, `server/policy/visibility.ts`, and the model classes apply them to their queries, so there is one point of decision without one module doing both. The names below describe the shape of it. Every screen, email and job goes through those rules.
 
 ```
 visibleIdeas(viewer, occurrence)    -> ideas filtered and shaped for this viewer
@@ -347,20 +354,21 @@ Primary keys are random UUIDs. Mutable records have timestamps and use soft dele
 
 | Table | Key columns |
 |---|---|
-| `people` | `auth_user_id?`, `name`, `email?` (unique, case-insensitive), `photo_path?`, `email_status`, `all_email_off`, `photo_prompted_at?` |
+| `people` | `auth_user_id?`, `name`, `email?` (unique, case-insensitive), `photo_path?`, `email_status`, `all_email_off`, `photo_prompted_at?`, `event_photo_prompted_at?`, `password_hash?`, `deleted_at?` |
 | `events` | `creator_id`, `title`, `kind`, `image?`, `recurrence` (none, fixed date, nth weekday), `deleted_at?` |
 | `event_members` | `event_id`, `person_id`, `gets_gifts`, `participates`, `digest_on`, `last_digest_at?`, `removed_at?` |
 | `occurrences` | `event_id`, `date` (calendar date, no time zone), `reminded_at?` |
 | `ideas` | `occurrence_id`, `recipient_id`, `suggested_by`, `title`, `email_subject`, `group_position`, `recipient_position?`, `decision`, `decided_by?`, `decided_at?`, `withdrawn_at?` |
 | `idea_givers` | `idea_id`, `person_id` |
-| `comments` | `idea_id`, `author_id`, `body`, `source` (web, email), `email_message_id?` (unique), `edited_at?`, `deleted_at?` |
+| `comments` | `idea_id`, `author_id`, `body`, `source` (web, email), `email_message_id?` (unique per author), `client_token?` (unique per author, so a retried post can't double), `edited_at?`, `deleted_at?` |
 | `comment_images` | `comment_id`, `storage_path`, `content_type` |
 | `comment_tags` | `comment_id`, `person_id` |
 | `idea_subscriptions` | `idea_id`, `person_id`, `state` (on, off) |
-| `login_tokens` | `person_id`, `token_hash`, `purpose` (email link, sensitive), `expires_at`, `used_at?` |
-| `reply_tokens` | `person_id`, `idea_id?` (cleared if the idea is deleted), `token`, `revoked_at?` |
-| `email_outbox` | `person_id`, `kind`, `dedupe_key` (unique), `payload`, `sent_at?`, `attempts` |
+| `login_tokens` | `person_id`, `token_hash`, `purpose` (email link, sensitive, email change), `next`, `new_email?`, `expires_at`, `used_at?` |
+| `reply_tokens` | `person_id`, `kind` (idea, digest), `idea_id?` (cleared if the idea is deleted), `event_id?`, `token`, `revoked_at?` |
+| `email_outbox` | `person_id`, `kind`, `dedupe_key` (unique), `payload`, `sent_at?`, `dropped_at?`, `claimed_at?`, `next_attempt_at?`, `attempts` |
 | `activity_log` | `event_id`, `idea_id?`, `actor_id`, `kind`, `details`, `created_at` |
+| `rate_limits` | `key`, `window_start`, `count` |
 
 Notes:
 
@@ -372,11 +380,11 @@ Notes:
 
 Supabase's own email links don't suit long-lived use: expiry above 24 hours is strongly discouraged and can only be set through its Management API, and the setting applies to all its email links. We therefore issue our own tokens:
 
-1. The email link hits our endpoint with a token, whose hash we look up in `login_tokens`.
-2. The endpoint calls `auth.admin.generateLink` to get a one-time hash, then `verifyOtp` to create a session.
-3. It redirects into the app with that session.
+1. The email link opens a page in the app, which posts the token to our API. A mail scanner fetching the link therefore does nothing, and no token passes through a server redirect.
+2. The API looks up the token's hash in `login_tokens`, calls `auth.admin.generateLink` to get a one-time hash, then `verifyOtp` to create a session.
+3. The page stores that session and carries on to where the link leads.
 
-Passwords and Google use Supabase Auth directly, with accounts linked by verified email. We send all auth email through Resend ourselves.
+Passwords belong to our server, not Supabase Auth: scrypt hashes in `people.password_hash`, checked by our own route. A Supabase session can always set its own Supabase password, so a forwarded link would otherwise become a permanent takeover. Sessions whose `amr` method is `password` are refused. Email signups are disabled at Supabase, and direct signup goes only through our route. Google uses Supabase Auth directly, with accounts linked by verified email. We send all auth email through Resend ourselves.
 
 ### Live updates
 
@@ -401,9 +409,12 @@ Signals are best effort, because a disconnected browser misses them. The app the
 
 ### Sending and jobs
 
-- Requests write to `email_outbox` in the same transaction as the change that caused the email, then try to send right away. A job retries what's left every 5 minutes.
+- Requests write to `email_outbox` in the same transaction as the change that caused the email, then try to send right away, after the response, so its timing shows nothing. A job runs every 5 minutes and sends what's due.
+- A failed send waits longer each time, so six attempts span more than 24 hours: an outage or a run of 429s delays mail rather than losing it. Inviting someone again replaces an invitation that ran out of attempts. A 409 `invalid_idempotent_request` from Resend is treated as already sent.
+- Mail to a list of people is queued in one statement. A recipient's actions on their own ideas take at least 200ms, and sign-in request paths at least 400ms, so response times don't show who gets mail or who has an account. Vercel and Supabase must be in the same region for these floors to hold.
 - `dedupe_key` (such as `digest:<person>:<event>:<date>`) means a retried job can't send twice.
-- Vercel cron calls the job endpoints: send outbox (5 minutes), digests and reminders (daily), rollover (daily). They authenticate with a shared secret.
+- Vercel cron calls the job endpoints: send outbox (5 minutes), and digests, reminders and rollover (hourly from 14:00 to 18:00 UTC, the later runs only catching up). They authenticate with a shared secret.
+- A digest's window ends at 14:00 UTC, so it arrives at 9am Eastern in winter and 10am in summer. "Today" everywhere means the date in New York.
 - Jobs work in small batches so they fit serverless time limits.
 
 ### Files
