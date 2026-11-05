@@ -1,0 +1,160 @@
+import { useQuery } from '@tanstack/react-query'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useParams } from 'react-router-dom'
+import { Button } from '../components/Button'
+import { InviteDialog } from '../components/InviteDialog'
+import { NotFound } from '../components/NotFound'
+import { Paper } from '../components/Paper'
+import { PeoplePanel } from '../components/PeoplePanel'
+import { PhotoOffer } from '../components/PhotoOffer'
+import { RecipientCard } from '../components/RecipientCard'
+import { WishList } from '../components/WishList'
+import { ApiError } from '../lib/api'
+import { daysLabel, daysUntil, formatDay, formatFull } from '../lib/days'
+import { DraggingContext } from '../lib/dragging'
+import { eventQuery, eventViewQuery, type EventDetail, type EventView } from '../lib/events'
+import { useIdeaActions } from '../lib/ideaActions'
+import { paperFor } from '../lib/paper'
+import { useSession } from '../lib/session'
+import './Event.css'
+
+const notFound = (error: unknown) => error instanceof ApiError && error.status === 404
+
+// What the page shows while someone is dragging: the lists as they were when the drag began, so
+// nothing moves under their hand. It catches up when they let go.
+function useHeldWhile<T>(held: boolean, value: T): T {
+  const kept = useRef(value)
+  if (!held) kept.current = value
+  return kept.current
+}
+
+// The event page: a banner, then the viewer's wish list if they have one, then a card for everyone else.
+// /events/:id shows the current occasion; /events/:eventId/o/:occurrenceId a specific one.
+export function Event() {
+  const params = useParams()
+  const eventId = params.id ?? params.eventId ?? ''
+  const detail = useQuery(eventQuery(eventId))
+
+  if (notFound(detail.error)) return <NotFound />
+  if (detail.isError) {
+    return (
+      <div className="event-problem">
+        <p role="alert">We couldn't load this event.</p>
+        <Button onClick={() => void detail.refetch()}>Try again</Button>
+      </div>
+    )
+  }
+  if (!detail.data) return <p role="status">Loading the event</p>
+
+  const known = [detail.data.occurrenceId, ...detail.data.pastOccurrences.map((o) => o.id)]
+  const occurrenceId = params.occurrenceId ?? detail.data.occurrenceId
+  if (!occurrenceId || !known.includes(occurrenceId)) return <NotFound />
+  return <EventBody event={detail.data} occurrenceId={occurrenceId} />
+}
+
+function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: string }) {
+  const { person } = useSession()
+  const view = useQuery(eventViewQuery(event.id, occurrenceId))
+  const [isDragging, setDragging] = useState(false)
+  const [problem, setProblem] = useState<string | null>(null)
+  const [inviting, setInviting] = useState(false)
+  const [added, setAdded] = useState(false)
+  const inviteButton = useRef<HTMLButtonElement>(null)
+
+  const readOnly = occurrenceId !== event.occurrenceId
+  const date = (readOnly ? event.pastOccurrences.find((o) => o.id === occurrenceId)?.date : event.date) ?? undefined
+  const shown = useHeldWhile<EventView | undefined>(isDragging, view.data)
+  const dragging = useMemo(() => ({ isDragging, setDragging }), [isDragging])
+  const justAdded = useCallback(() => setAdded(true), [])
+  const actions = useIdeaActions(event.id, occurrenceId, setProblem, justAdded)
+
+  const names = useMemo(() => {
+    const byId = new Map<string, string>()
+    for (const m of event.members) byId.set(m.person.id, m.person.name)
+    for (const r of event.removedMembers) byId.set(r.person.id, r.person.name)
+    return byId
+  }, [event])
+  const nameOf = (id: string) => (id === person?.id ? 'you' : (names.get(id) ?? 'someone'))
+
+  if (notFound(view.error)) return <NotFound />
+  // After the first idea, once: the server remembers a Skip.
+  const offerPhoto = added && person && !person.photoUrl && !person.photoPromptedAt
+
+  return (
+    <DraggingContext.Provider value={dragging}>
+      <div className="event">
+        <Banner event={event} date={date} past={readOnly}>
+          {!readOnly && (
+            <Button ref={inviteButton} className="event-invite" onClick={() => setInviting(true)}>
+              Invite someone
+            </Button>
+          )}
+        </Banner>
+
+        {problem && (
+          <p className="event-problem-line" role="alert">
+            {problem}
+          </p>
+        )}
+        {offerPhoto && <PhotoOffer />}
+
+        {view.isError && (
+          <div className="event-problem">
+            <p role="alert">We couldn't load the ideas.</p>
+            <Button onClick={() => void view.refetch()}>Try again</Button>
+          </div>
+        )}
+
+        {shown && person && (
+          <div className="event-columns">
+            {shown.wishList && <WishList ideas={shown.wishList} recipientId={person.id} actions={actions} readOnly={readOnly} />}
+            <section className="event-others" aria-labelledby="others-title">
+              <div className="event-others-head">
+                <h2 id="others-title">Everyone else</h2>
+                <p>People only see the ideas they added for themselves, marked in yellow. Everything else here stays hidden from the person it's for.</p>
+              </div>
+              <div className="event-cards">
+                {shown.recipients.map((r) => (
+                  <RecipientCard key={r.person.id} recipient={r} nameOf={nameOf} actions={actions} readOnly={readOnly} />
+                ))}
+              </div>
+            </section>
+          </div>
+        )}
+
+        {!readOnly && person && <PeoplePanel event={event} viewerId={person.id} />}
+      </div>
+      {inviting && (
+        <InviteDialog
+          eventId={event.id}
+          memberNames={event.members.map((m) => m.person.name)}
+          onClose={() => {
+            setInviting(false)
+            // Once the dialog has gone.
+            setTimeout(() => inviteButton.current?.focus())
+          }}
+        />
+      )}
+    </DraggingContext.Provider>
+  )
+}
+
+function Banner({ event, date, past, children }: { event: EventDetail; date: string | undefined; past: boolean; children: ReactNode }) {
+  let when = ''
+  if (date) {
+    when = past ? `${formatFull(date)}. This occasion has passed, so it can't be changed.` : formatDay(date)
+    if (!past && daysUntil(date) >= 0) when += `, ${daysLabel(date)}`
+  }
+  return (
+    <Paper pattern={paperFor(event.kind)} className="event-banner">
+      <span className="event-banner-ribbon" aria-hidden="true" />
+      <div className="event-banner-row">
+        <div className="event-banner-tag">
+          <h1>{event.title}</h1>
+          {when && <p>{when}</p>}
+        </div>
+        {children}
+      </div>
+    </Paper>
+  )
+}

@@ -111,7 +111,14 @@ describe('the viewer-shaped event view', () => {
     expect(boots.givers.map((g: any) => g.id)).toEqual([f.people.sam.id])
     expect(Object.keys(boots.givers[0]).sort()).toEqual(['id', 'name', 'photoUrl'])
     expect(Object.keys(boots).sort()).toEqual(
-      ['commentCount', 'decision', 'givers', 'id', 'isOwn', 'recipientId', 'suggestedBy', 'sunk', 'title', 'withdrawn'])
+      ['canDelete', 'canRename', 'commentCount', 'decision', 'givers', 'id', 'isOwn', 'recipientId', 'suggestedBy', 'sunk', 'title', 'withdrawn'])
+
+    // What the viewer may do: the creator may delete anyone's, a suggester their own, and nobody
+    // but the recipient touches an idea the recipient wrote.
+    expect(boots).toMatchObject({ canDelete: false, canRename: false })
+    expect(cardOf(alex, f.people.priya.id).ideas.find((i: any) => i.title === 'Wool scarf')).toMatchObject({ canDelete: true, canRename: true })
+    expect(cardOf(priya, f.people.zoe.id).ideas[0]).toMatchObject({ canDelete: true, canRename: true })
+    expect(cardOf(priya, f.people.ruth.id).ideas[0]).toMatchObject({ canDelete: false, canRename: true })
 
     // Zoe doesn't participate: no access at all, but she has a card for the others.
     expect(cardOf(alex, f.people.zoe.id).ideas.map((i: any) => i.title)).toEqual(['Wooden dollhouse'])

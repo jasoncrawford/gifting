@@ -1,0 +1,113 @@
+.event {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.event-banner {
+  border-radius: 24px;
+  overflow: hidden;
+}
+.event-banner-ribbon {
+  position: absolute;
+  left: 76%;
+  top: 0;
+  bottom: 0;
+  width: 34px;
+  background: var(--ribbon);
+}
+.event-banner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 24px 16px;
+}
+.event-banner-tag {
+  position: relative;
+  max-width: 100%;
+  padding: 14px 28px 16px 52px;
+  background: var(--white);
+  transform: rotate(-1deg);
+  clip-path: polygon(32px 0, 100% 0, 100% 100%, 32px 100%, 0 50%);
+}
+.event-banner-tag::before {
+  content: '';
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.event-banner-tag h1 {
+  font-size: clamp(32px, 5vw, 48px);
+  line-height: 1;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.event-banner-tag p {
+  margin-top: 8px;
+  color: var(--ribbon-text);
+  font-size: 18px;
+  font-weight: 600;
+}
+.button.event-invite {
+  min-height: 52px;
+  padding: 0 24px;
+  border-radius: 26px;
+  background: var(--butter);
+  color: var(--ink);
+  font-size: 17px;
+}
+.button.event-invite:hover {
+  background: var(--pink);
+}
+
+.event-columns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 28px;
+}
+.event-columns > .wish {
+  flex: 1 1 320px;
+}
+.event-others {
+  flex: 999 1 560px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.event-others-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.event-others h2 {
+  font-size: 32px;
+}
+.event-others-head p {
+  font-weight: 500;
+}
+.event-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.event-problem,
+.event-problem-line {
+  color: var(--ribbon-text);
+  font-weight: 600;
+}
+.event-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}

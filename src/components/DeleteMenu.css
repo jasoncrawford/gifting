@@ -1,0 +1,48 @@
+.delete-menu {
+  position: relative;
+  flex: none;
+}
+.delete-menu-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: pointer;
+}
+.delete-menu-button:hover {
+  background: var(--calm);
+}
+.delete-menu-list {
+  position: absolute;
+  right: 0;
+  top: 46px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 6px;
+  background: var(--white);
+  border-radius: 14px;
+  box-shadow: 0 4px 20px color-mix(in srgb, var(--ink) 20%, transparent);
+}
+.delete-menu-list button {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ribbon-text);
+  font: 700 16px var(--font-body);
+  cursor: pointer;
+}
+.delete-menu-list button:hover {
+  background: var(--calm);
+}

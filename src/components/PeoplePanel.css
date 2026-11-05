@@ -1,0 +1,77 @@
+.people-panel {
+  background: var(--white);
+  border-radius: 20px;
+}
+.people-panel summary {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 20px;
+  font: 800 18px var(--font-heading);
+  cursor: pointer;
+}
+.people-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 20px 20px;
+}
+.people-panel-body h3 {
+  font-size: 18px;
+}
+.people-panel-removed {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.people-panel-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.people-panel-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+  padding: 4px 0;
+  border-top: 1px solid #e2eae6;
+}
+.people-panel-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.people-panel-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 12px;
+  margin-left: auto;
+}
+.people-panel-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  font-size: 15px;
+}
+.people-panel-toggle input {
+  width: 22px;
+  height: 22px;
+}
+.people-panel-rename {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.people-panel-rename input {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 2px solid var(--edge);
+  border-radius: 12px;
+  font: 400 16px var(--font-body);
+}

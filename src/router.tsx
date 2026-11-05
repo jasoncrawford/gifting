@@ -3,6 +3,7 @@ import { Layout } from './components/Layout'
 import { NotFound } from './components/NotFound'
 import { RequireSession } from './components/RequireSession'
 import { CreateEvent } from './pages/CreateEvent'
+import { Event } from './pages/Event'
 import { EmailLink } from './pages/EmailLink'
 import { Home } from './pages/Home'
 import { PastEvents } from './pages/PastEvents'
@@ -27,8 +28,8 @@ export const router = createBrowserRouter([
           { path: '/', element: <Home /> },
           { path: '/past', element: <PastEvents /> },
           { path: '/events/new', element: <CreateEvent /> },
-          { path: '/events/:id', element: <Placeholder title="Event" /> },
-          { path: '/events/:eventId/o/:occurrenceId', element: <Placeholder title="Occasion" /> },
+          { path: '/events/:id', element: <Event /> },
+          { path: '/events/:eventId/o/:occurrenceId', element: <Event /> },
           { path: '/ideas/:id', element: <Placeholder title="Idea" /> },
           { path: '/settings', element: <Placeholder title="Settings" /> },
         ],

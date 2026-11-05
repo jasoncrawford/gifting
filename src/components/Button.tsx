@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes } from 'react'
+import type { ButtonHTMLAttributes, Ref } from 'react'
 import { Link, type LinkProps } from 'react-router-dom'
 import './Button.css'
 
@@ -6,7 +6,7 @@ type Variant = 'primary' | 'secondary' | 'quiet'
 
 const classes = (variant: Variant, extra?: string) => ['button', `button-${variant}`, extra].filter(Boolean).join(' ')
 
-type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean }
+type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & { variant?: Variant; busy?: boolean; ref?: Ref<HTMLButtonElement> }
 
 export function Button({ variant = 'primary', busy = false, className, type = 'button', disabled, ...rest }: ButtonProps) {
   return (

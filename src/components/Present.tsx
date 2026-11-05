@@ -2,26 +2,9 @@ import type { CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { daysLabel, formatDay } from '../lib/days'
 import type { EventSummary } from '../lib/events'
-import { Paper, type PaperPattern } from './Paper'
+import { paperFor, ribbonFor } from '../lib/paper'
+import { Paper } from './Paper'
 import './Present.css'
-
-// Holiday paper is keyed by kind: stars for Christmas, confetti for Valentine's Day and
-// birthdays, flowers for Mother's Day, arcs for Father's Day, clouds for anniversaries.
-const PAPER: Record<string, PaperPattern> = {
-  christmas: 'stars',
-  valentines: 'confetti',
-  mothers_day: 'flowers',
-  fathers_day: 'arcs',
-  birthday: 'confetti',
-  anniversary: 'clouds',
-}
-
-const RIBBONS = [
-  { ribbon: 'var(--ribbon)', knot: 'var(--ribbon-text)' },
-  { ribbon: 'var(--mint)', knot: 'var(--pine)' },
-  { ribbon: 'var(--butter)', knot: '#e8b72e' },
-  { ribbon: 'var(--pink)', knot: 'var(--ribbon)' },
-]
 
 // Sizes repeat down the row, so a few presents look like a stack of different boxes.
 const SIZES = [
@@ -29,12 +12,6 @@ const SIZES = [
   { height: 340, flex: '1 1 280px', tilt: 1.5 },
   { height: 280, flex: '1 1 280px', tilt: -1 },
 ]
-
-// Stable for an id, so an event keeps its ribbon.
-const hash = (id: string) => [...id].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) >>> 0, 7)
-
-export const paperFor = (kind: string): PaperPattern => PAPER[kind] ?? 'stars'
-export const ribbonFor = (id: string) => RIBBONS[hash(id) % RIBBONS.length]
 
 // An upcoming event as a wrapped present, with its name, date and days to go.
 export function Present({ event, index }: { event: EventSummary; index: number }) {

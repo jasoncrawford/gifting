@@ -1,0 +1,11 @@
+.delete-dialog-text {
+  font-size: 18px;
+  font-weight: 600;
+}
+.button.delete-dialog-confirm {
+  background: var(--ribbon-text);
+  color: var(--white);
+}
+.button.delete-dialog-confirm:hover {
+  background: color-mix(in srgb, var(--ribbon-text) 85%, var(--ink));
+}

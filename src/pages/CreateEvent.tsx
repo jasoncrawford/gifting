@@ -4,7 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions'
 import { Button } from '../components/Button'
 import { FormError } from '../components/FormError'
-import { PeopleList, type PeopleListHandle, type PersonEntry } from '../components/PeopleList'
+import { PeopleList, entryBody, type PeopleListHandle, type PersonEntry } from '../components/PeopleList'
 import { PhotoOffer } from '../components/PhotoOffer'
 import { TextField } from '../components/TextField'
 import { api, ApiError } from '../lib/api'
@@ -20,13 +20,6 @@ const OTHER_KINDS = [
   { kind: 'one_time', label: 'One-time event' },
 ]
 const KINDS = [...OCCASIONS.map((o) => ({ kind: o.kind, label: o.title })), ...OTHER_KINDS]
-
-// The body for one person on the list. A contact is added by id; anyone else by name and email.
-function entryBody(e: PersonEntry) {
-  // A contact who has no email is given the one typed, as part of the same request.
-  if (e.personId) return { personId: e.personId, ...(e.email ? { email: e.email } : {}), getsGifts: e.getsGifts, participates: e.participates }
-  return { name: e.name, ...(e.email ? { email: e.email } : {}), getsGifts: e.getsGifts, participates: e.participates }
-}
 
 // Step 1 to 4 on one page: the occasion, its date, the people, then create.
 export function CreateEvent() {

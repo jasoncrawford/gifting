@@ -14,6 +14,13 @@ export type PersonEntry = {
   participates: boolean
 }
 
+// The body for one person on the list. A contact is added by id; anyone else by name and email.
+export function entryBody(e: PersonEntry) {
+  // A contact who has no email is given the one typed, as part of the same request.
+  if (e.personId) return { personId: e.personId, ...(e.email ? { email: e.email } : {}), getsGifts: e.getsGifts, participates: e.participates }
+  return { name: e.name, ...(e.email ? { email: e.email } : {}), getsGifts: e.getsGifts, participates: e.participates }
+}
+
 export type PeopleListHandle = {
   // Adds whoever is half-entered in "Add someone", if there is anyone. Returns the whole list, or null
   // when what was entered isn't valid, after showing what's wrong beside the field.

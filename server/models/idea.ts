@@ -1,5 +1,5 @@
 import { sql, type Db } from '../db.js'
-import { ideaAccess, type IdeaFacts } from '../policy/visibility.js'
+import { canDelete, canRename, ideaAccess, type IdeaFacts } from '../policy/visibility.js'
 import { Event } from './event.js'
 import { Member } from './member.js'
 import { Occurrence } from './occurrence.js'
@@ -18,6 +18,9 @@ export type GroupIdeaView = {
   givers: PersonRef[]
   withdrawn: boolean
   sunk: boolean
+  // What this viewer may do to it, so the page offers only controls that can work.
+  canDelete: boolean
+  canRename: boolean
 }
 // What a recipient sees of their own idea. No other fields, ever.
 export type OwnIdeaView = { id: string; title: string; withdrawn: boolean }
@@ -135,7 +138,9 @@ export class Idea {
     const found = await Idea.resolve(viewer, id, db)
     if (!found) return null
     if (found.access === 'own') return { access: 'own', idea: ownView(found.idea) }
-    return { access: 'group', idea: (await groupViews([found.idea], db))[0] }
+    const event = await Event.getLive(found.idea.eventId, db)
+    const may = (): Powers => ({ delete: !!event && canDelete(viewer.id, found.facts, event.creatorId), rename: canRename(viewer.id, found.facts) })
+    return { access: 'group', idea: (await groupViews([found.idea], db, may))[0] }
   }
 
   // The event page for one viewer, or null for anyone who may not see the event: their wish list if they get gifts, and a card for each other
@@ -144,7 +149,8 @@ export class Idea {
   static async eventView(viewer: Person, occurrenceId: string, db: Db = sql): Promise<EventView | null> {
     if (!isUuid(occurrenceId)) return null
     const occurrence = await Occurrence.get(occurrenceId, db)
-    if (!occurrence || !(await Event.getLive(occurrence.eventId, db))) return null
+    const event = occurrence ? await Event.getLive(occurrence.eventId, db) : null
+    if (!occurrence || !event) return null
     const members = await Member.current(occurrence.eventId, db)
     const byPerson = new Map(members.map((m) => [m.personId, m]))
     if (!byPerson.get(viewer.id)?.isParticipant) return null
@@ -167,7 +173,11 @@ export class Idea {
       : null
 
     const recipientIds = members.filter((m) => m.getsGifts && m.personId !== viewer.id).map((m) => m.personId)
-    const views = new Map((await groupViews([...group.values()].flat(), db)).map((v) => [v.id, v]))
+    const may = (idea: Idea): Powers => {
+      const facts = Member.factsFrom(byPerson.get(idea.recipientId), idea)
+      return { delete: canDelete(viewer.id, facts, event.creatorId), rename: canRename(viewer.id, facts) }
+    }
+    const views = new Map((await groupViews([...group.values()].flat(), db, may)).map((v) => [v.id, v]))
     const people = new Map((await Person.getMany(recipientIds, db)).map((p) => [p.id, p]))
     const recipients = recipientIds.flatMap((id) => {
       const person = people.get(id)
@@ -346,7 +356,9 @@ function ownView(idea: Idea): OwnIdeaView {
 }
 
 // Group views for ideas the caller has already cleared with ideaAccess.
-async function groupViews(ideas: Idea[], db: Db): Promise<GroupIdeaView[]> {
+type Powers = { delete: boolean; rename: boolean }
+
+async function groupViews(ideas: Idea[], db: Db, may: (idea: Idea) => Powers): Promise<GroupIdeaView[]> {
   if (ideas.length === 0) return []
   const ids = ideas.map((i) => i.id)
   const counts = await db<{ idea_id: string; n: number }[]>`
@@ -366,5 +378,7 @@ async function groupViews(ideas: Idea[], db: Db): Promise<GroupIdeaView[]> {
     givers: givers.filter((g) => g.idea_id === i.id).flatMap((g) => people.get(g.person_id) ?? []).map(personRef),
     withdrawn: i.withdrawn,
     sunk: i.decision === 'no' || i.withdrawn,
+    canDelete: may(i).delete,
+    canRename: may(i).rename,
   }))
 }
