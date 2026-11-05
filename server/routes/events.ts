@@ -228,7 +228,7 @@ eventRoutes.get('/', async (c) => {
   const images = await Event.birthdayImages(rows.map((r) => r.id))
   return c.json({
     events: rows.map((r) => ({
-      id: r.id, title: r.title, kind: r.kind, image: images.get(r.id) ?? r.image, date: r.date, occurrenceId: r.occurrenceId,
+      id: r.id, title: r.title, kind: r.kind, image: images.get(r.id) ?? r.image, date: r.date, occurrenceId: r.occurrenceId, digestOn: r.digestOn,
     })),
   })
 })

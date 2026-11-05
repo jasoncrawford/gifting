@@ -108,7 +108,7 @@ export class Event {
       scope === 'upcoming'
         ? await tx`
             select * from (
-              select distinct on (e.id) e.id, e.title, e.kind, e.image, o.id as occurrence_id, o.date
+              select distinct on (e.id) e.id, e.title, e.kind, e.image, m.digest_on, o.id as occurrence_id, o.date
               from events e
               join event_members m on m.event_id = e.id and m.person_id = ${personId}
                 and m.participates and m.removed_at is null
@@ -117,7 +117,7 @@ export class Event {
               order by e.id, o.date) upcoming
             order by date, title, id`
         : await tx`
-            select e.id, e.title, e.kind, e.image, o.id as occurrence_id, o.date
+            select e.id, e.title, e.kind, e.image, m.digest_on, o.id as occurrence_id, o.date
             from events e
             join event_members m on m.event_id = e.id and m.person_id = ${personId}
               and m.participates and m.removed_at is null
@@ -125,7 +125,7 @@ export class Event {
             where e.deleted_at is null
             order by o.date desc, e.title, o.id`
     return rows.map((r) => ({
-      id: r.id, title: r.title, kind: r.kind, image: r.image, occurrenceId: r.occurrence_id, date: r.date,
+      id: r.id, title: r.title, kind: r.kind, image: r.image, digestOn: r.digest_on, occurrenceId: r.occurrence_id, date: r.date,
     }))
   }
 }
@@ -135,6 +135,8 @@ export type EventListRow = {
   title: string
   kind: string
   image: string | null
+  // The viewer's own digest setting for this event.
+  digestOn: boolean
   occurrenceId: string
   date: string
 }

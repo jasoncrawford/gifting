@@ -8,7 +8,7 @@ import { EmailLink } from './pages/EmailLink'
 import { Home } from './pages/Home'
 import { Idea } from './pages/Idea'
 import { PastEvents } from './pages/PastEvents'
-import { Placeholder } from './pages/Placeholder'
+import { Settings } from './pages/Settings'
 import { SignIn } from './pages/SignIn'
 import { Signup } from './pages/Signup'
 import { Unsubscribe } from './pages/Unsubscribe'
@@ -32,7 +32,7 @@ export const router = createBrowserRouter([
           { path: '/events/:id', element: <Event /> },
           { path: '/events/:eventId/o/:occurrenceId', element: <Event /> },
           { path: '/ideas/:id', element: <Idea /> },
-          { path: '/settings', element: <Placeholder title="Settings" /> },
+          { path: '/settings', element: <Settings /> },
         ],
       },
       { path: '*', element: <NotFound /> },

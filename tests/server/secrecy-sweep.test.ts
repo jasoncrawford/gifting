@@ -4,6 +4,7 @@ import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
+import { unsubscribeUrl } from '../../server/email/unsubscribe.js'
 import { setSignalerForTest, type SignalMessage } from '../../server/realtime/signal.js'
 import { service } from '../../server/supabase.js'
 import { bearer, tokenFor } from './helpers/auth.js'
@@ -19,7 +20,8 @@ afterEach(() => {
   setMailerForTest(null)
 })
 
-type Ids = { eventId: string; occurrenceId: string; pastOccurrenceId: string; ideaIds: string[]; random: string }
+// `unsubscribe` are real signed tokens of recipients, for their own ideas, ideas hidden from them (one of them later deleted), a digest and everything.
+type Ids = { eventId: string; occurrenceId: string; pastOccurrenceId: string; ideaIds: string[]; random: string; unsubscribe: string[] }
 
 const ideaRoute = (leaf: string) => (ids: Ids) => [...ids.ideaIds, ids.random].map((id) => `/api/ideas/${id}/${leaf}`)
 
@@ -37,6 +39,7 @@ const ROUTES: Record<string, (ids: Ids) => string[]> = {
   '/api/ideas/:id/comments': ideaRoute('comments'),
   '/api/ideas/:id/taggable': ideaRoute('taggable'),
   '/api/ideas/:id/subscription': ideaRoute('subscription'),
+  '/api/unsubscribe': (ids) => ids.unsubscribe.map((t) => `/api/unsubscribe?t=${t}`),
 }
 const IDEA_TEMPLATES = ['/api/ideas/:id', '/api/ideas/:id/comments', '/api/ideas/:id/taggable', '/api/ideas/:id/subscription']
 // These list the event's people, so a giver's name is allowed to appear in them.
@@ -345,6 +348,15 @@ async function setup(build: typeof christmasFixture): Promise<World> {
       pastOccurrenceId: past.id,
       ideaIds: ideas.map((i) => i.id),
       random: randomUUID(),
+      unsubscribe: recipients.flatMap((r) => {
+        const p = plan[r]
+        const scopes = [
+          ...[p.own[0], p.h1, p.h2].flatMap((ideaId) => (ideaId ? [{ kind: 'idea' as const, ideaId }] : [])),
+          { kind: 'digest' as const, eventId: f.eventId },
+          { kind: 'all' as const },
+        ]
+        return scopes.map((scope) => new URL(unsubscribeUrl(r, scope)).searchParams.get('t')!)
+      }),
     },
     tokens,
     viewers,

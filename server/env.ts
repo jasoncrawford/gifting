@@ -25,4 +25,5 @@ export const env = {
   RESEND_API_KEY: process.env.RESEND_API_KEY ?? '',
   RESEND_WEBHOOK_SECRET: process.env.RESEND_WEBHOOK_SECRET ?? '',
   CRON_SECRET: required('CRON_SECRET'),
+  LINK_SECRET: required('LINK_SECRET'),
 }

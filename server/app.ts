@@ -6,6 +6,7 @@ import { commentRoutes } from './routes/comments.js'
 import { eventRoutes } from './routes/events.js'
 import { ideaRoutes } from './routes/ideas.js'
 import { peopleRoutes } from './routes/people.js'
+import { unsubscribeRoutes } from './routes/unsubscribe.js'
 
 export const app = new Hono().basePath('/api')
 
@@ -13,6 +14,7 @@ app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', authRoutes)
 app.route('/account', accountRoutes)
 app.route('/events', eventRoutes)
+app.route('/unsubscribe', unsubscribeRoutes)
 app.route('/', peopleRoutes)
 app.route('/', ideaRoutes)
 app.route('/', commentRoutes)

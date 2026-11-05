@@ -7,6 +7,8 @@ export type EventSummary = {
   image: string | null
   date: string
   occurrenceId: string
+  // The viewer's own daily digest setting for this event.
+  digestOn: boolean
 }
 export type Suggestion = { kind: string; title: string; date: string }
 export type Contact = { personId: string; name: string; emailKnown: boolean }

@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams, Link } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { messageFor } from '../lib/errors'
 import { nextPath } from '../lib/nextPath'
@@ -16,6 +16,7 @@ type Tokens = { access_token: string; refresh_token: string }
 export function SignIn() {
   const next = nextPath(useSearchParams()[0].get('next'))
   const navigate = useNavigate()
+  const arrivedWith = (useLocation().state ?? {}) as { accountDeleted?: boolean; passwordChanged?: boolean }
   const [usePassword, setUsePassword] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -56,6 +57,8 @@ export function SignIn() {
 
   return (
     <AuthCard title="Welcome back" intro="Sign in to see what your group is planning.">
+      {arrivedWith.accountDeleted && <p role="status">Your account has been deleted.</p>}
+      {arrivedWith.passwordChanged && <p role="status">Your password is saved. Sign in again with it.</p>}
       <form onSubmit={submit} noValidate>
         <TextField
           ref={emailField}

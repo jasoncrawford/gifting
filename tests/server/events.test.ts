@@ -345,7 +345,7 @@ describe('reading events', () => {
     const up = await call(alex, 'GET', '/events?scope=upcoming')
     expect(up.json.events.map((e: any) => e.title)).toEqual(['Today', 'Theo', 'Soon', 'Later'])
     expect(up.json.events[0]).toEqual({
-      id: today.id, title: 'Today', kind: 'one_time', image: null, date: '2026-11-04', occurrenceId: today.occurrenceId,
+      id: today.id, title: 'Today', kind: 'one_time', image: null, date: '2026-11-04', occurrenceId: today.occurrenceId, digestOn: true,
     })
     expect(up.json.events.at(-1).occurrenceId).toBe(later.occurrenceId)
     expect(up.json.events[2].id).toBe(soon.id)
@@ -378,7 +378,7 @@ describe('reading events', () => {
     const { alex, eventId } = await christmas()
     const res = await call(alex, 'GET', '/events')
     const row = res.json.events.find((e: any) => e.id === eventId)
-    expect(Object.keys(row).sort()).toEqual(['date', 'id', 'image', 'kind', 'occurrenceId', 'title'])
+    expect(Object.keys(row).sort()).toEqual(['date', 'digestOn', 'id', 'image', 'kind', 'occurrenceId', 'title'])
   })
 
   it('leaves out events the viewer does not participate in', async () => {
