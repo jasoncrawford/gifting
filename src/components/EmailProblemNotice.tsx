@@ -51,14 +51,13 @@ export function EmailProblemNotice({ event }: { event: EventDetail }) {
           <Button
             key={m.person.id}
             variant="secondary"
-            aria-label={`Correct the address for ${m.person.name}`}
             onClick={() => {
               setCorrecting({ id: m.person.id, name: m.person.name })
               setEmail('')
               setError(null)
             }}
           >
-            Correct the address
+            Correct {m.person.name}'s address
           </Button>
         ))}
       {correcting && (

@@ -176,7 +176,22 @@ function limiter(viewer: Person, ctx: MutationCtx, confirmed: boolean) {
       sendNow: true,
     })
   }
-  return { charge, invite }
+  // After a bounced address is corrected, the earlier invitation is gone with the old address. The
+  // key carries the new address, so entering the same one again sends nothing more. Only this event.
+  const reinvite = async (eventId: string, person: Person) => {
+    if (person.id === viewer.id || !person.email) return
+    const dedupeKey = `invitation:${eventId}:${person.id}:${person.email.toLowerCase()}`
+    if ((await ctx.tx`select 1 from email_outbox where dedupe_key = ${dedupeKey}`).length > 0) return
+    await charge(person)
+    await ctx.queueEmail({
+      personId: person.id,
+      kind: 'invitation',
+      dedupeKey,
+      payload: { eventId, personId: person.id, inviterId: viewer.id },
+      sendNow: true,
+    })
+  }
+  return { charge, invite, reinvite }
 }
 
 function memberView(event: Event, member: Member, person: Person) {
@@ -448,8 +463,11 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
         await person.mergeInto(holder, ctx.tx)
         person = holder
       } else {
+        const corrected = person.email !== null
         await person.changeEmail(email, at, ctx.tx)
         person = (await Person.get(person.id, ctx.tx))!
+        const current = (await Member.get(event.id, person.id, ctx.tx))!
+        if (corrected && current.participates) await limit.reinvite(event.id, person)
       }
       member = (await Member.get(event.id, person.id, ctx.tx))!
       changed = true

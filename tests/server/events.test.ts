@@ -522,6 +522,43 @@ describe('adding people', () => {
     expect((await call(alex, 'GET', `/events/${eventId}`)).json.members).toHaveLength(5)
   })
 
+  it('sends a fresh invitation to a corrected address, once per address, and not for other events', async () => {
+    const { alex, eventId } = await christmas()
+    const other = await call(alex, 'POST', '/events', { kind: 'one_time', title: 'Other', date: '2026-12-01' })
+    const first = addr('dana')
+    const added = { name: 'Dana', email: first, getsGifts: false, participates: true }
+    const dana = (await call(alex, 'POST', `/events/${eventId}/members`, added)).json.member.person.id as string
+    expect((await call(alex, 'POST', `/events/${other.json.id}/members`, { ...added, email: first })).status).toBe(201)
+    await backgroundSettled()
+    const sent: string[] = []
+    setMailerForTest(async (m) => {
+      sent.push(m.to)
+      return { id: randomUUID() }
+    })
+    const otherBefore = await invitations(other.json.id)
+    const bounce = () => sql`update people set email_status = 'bounced' where id = ${dana}`
+    const fixTo = async (email: string) => {
+      await bounce()
+      const res = await call(alex, 'PATCH', `/events/${eventId}/members/${dana}`, { email })
+      expect(res.status).toBe(200)
+      await backgroundSettled()
+    }
+
+    const fixed = addr('Dana-Fixed')
+    await fixTo(fixed)
+    expect(sent).toEqual([fixed])
+    const rows = await invitations(eventId)
+    expect(rows.filter((r) => r.person_id === dana).map((r) => r.dedupe_key).sort()).toEqual(
+      [`invitation:${eventId}:${dana}`, `invitation:${eventId}:${dana}:${fixed.toLowerCase()}`].sort(),
+    )
+    // The same address again (any case), after another bounce: no second mail.
+    await fixTo(fixed.toUpperCase())
+    expect(sent).toEqual([fixed])
+    expect(await invitations(eventId)).toHaveLength(rows.length)
+    // Another event's invitation isn't sent again.
+    expect(await invitations(other.json.id)).toHaveLength(otherBefore.length)
+  })
+
   it('adds someone who only gets gifts without an email, and refuses a participant with none', async () => {
     const { ben, eventId } = await christmas()
     const ok = await call(ben, 'POST', `/events/${eventId}/members`, { name: 'Baby', getsGifts: true, participates: false })

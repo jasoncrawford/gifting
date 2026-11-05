@@ -46,8 +46,8 @@ export function EmailSection({ person }: { person: Account }) {
       <h2 id="settings-email">Email</h2>
       {person.emailStatus === 'bounced' && (
         <p className="settings-note" role="status">
-          Emails to {person.email} are bouncing, so we've stopped sending you notifications. To start them again, change your email below. You can
-          enter the same address if it's working now.
+          Emails to {person.email} are bouncing, so we've stopped sending you notifications. To change the address, you need the link we'll send
+          to it, which may not arrive.
         </p>
       )}
       {person.emailStatus === 'complained' && (

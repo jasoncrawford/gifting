@@ -28,7 +28,7 @@ for (const { label, size } of VIEWPORTS) {
       await expectAccessible(page)
       await expectNoHorizontalScroll(page)
 
-      await notice.getByRole('button', { name: 'Correct the address for Sam' }).click()
+      await notice.getByRole('button', { name: "Correct Sam's address" }).click()
       const field = notice.getByRole('textbox', { name: 'Correct email address for Sam' })
       await expect(field).toBeFocused()
       await field.fill('not an address')

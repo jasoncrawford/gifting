@@ -55,6 +55,7 @@ webhookRoutes.post('/resend', async (c) => {
   const raw = await c.req.text()
   let event: Payload
   try {
+    // Resend's verify checks the timestamp window against real time (Date.now()); this clock isn't injectable.
     event = verifier.webhooks.verify({
       payload: raw,
       headers: {

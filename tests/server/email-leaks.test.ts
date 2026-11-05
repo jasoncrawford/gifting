@@ -239,6 +239,21 @@ describe('every email kind, for every person', () => {
     expect(refused).toBeGreaterThan(10)
   })
 
+  it('can catch the decider and giver markers: forcing one into mail for Priya fails the leak check', async () => {
+    const hidden = await hiddenFrom(world, 'priya')
+    expect(hidden).toContain(DECIDER)
+    expect(hidden).toContain(GIVER)
+    const leaks = (m: RenderedEmail) => hidden.filter((h) => haystack(m).includes(h))
+    const priya = asRecipient(world, 'priya')
+    // The invitation names whoever invited. Naming the decider or the giver as inviter forces the
+    // marker into the mail, and the check must flag it.
+    const inviting = async (inviter: Key) =>
+      render('invitation', { eventId: world.eventId, personId: world.people.priya.id, inviterId: world.people[inviter].id }, priya, NOW)
+    expect(leaks(await inviting('alex'))).toEqual([])
+    expect(leaks(await inviting('dan'))).toContain(DECIDER)
+    expect(leaks(await inviting('gwen'))).toContain(GIVER)
+  })
+
   it('refuses deleted-gift mail to the person the gift was for', async () => {
     for (const c of (HOW.deleted_gift as (w: World, k: Key) => Case[])(world, 'priya')) {
       const forPriya = world.ideas[c.label.replace('deleted gift ', '') as keyof World['ideas']].recipientId === world.people.priya.id
@@ -281,7 +296,8 @@ describe('who is emailed, through the real routes', () => {
         return { id: randomUUID() }
       })
       const viewOf = async () => (await call('priya', 'GET', `/occurrences/${w.occurrenceId}/view`)).text
-      const priyaPage = async () => (await call('priya', 'GET', `/ideas/${w.ideas.own.id}`)).text
+      const priyaPage = async () =>
+        (await call('priya', 'GET', `/ideas/${w.ideas.own.id}`)).text + (await call('priya', 'GET', `/ideas/${w.ideas.own.id}/comments`)).text
       const before = await viewOf()
       const outboxBefore = (await sql`select count(*)::int as n from email_outbox`)[0].n
 
@@ -312,8 +328,21 @@ describe('who is emailed, through the real routes', () => {
       expect(await sql`select 1 from email_outbox where person_id = ${w.people.zoe.id}`).toHaveLength(0)
       expect(sent.length).toBeGreaterThan(0)
       // Nothing that happened out of her sight shows on her pages.
-      expect(await priyaPage()).not.toContain('LEAK-ROUTE-1')
-      expect(await viewOf()).not.toContain(MARK.hiddenTitle)
+      const page = await priyaPage()
+      const view = await viewOf()
+      // Her own note is on the page (so the check can fail); Sam's comment on her idea and the
+      // comments on the idea hidden from her are not, on the page or in the occurrence view.
+      expect(page).toContain('LEAK-ROUTE-NOTE')
+      for (const hiddenText of ['LEAK-ROUTE-2', 'LEAK-ROUTE-1', 'LEAK-ROUTE-TAG', MARK.ownAlex, MARK.hiddenAlex, MARK.hiddenSam]) {
+        expect(page, `her idea page shows "${hiddenText}"`).not.toContain(hiddenText)
+        expect(view, `her view shows "${hiddenText}"`).not.toContain(hiddenText)
+      }
+      // Who is giving and who decided stay off her idea page.
+      expect(page).not.toContain(DECIDER)
+      expect(page).not.toContain(GIVER)
+      // The deleted idea that was hidden from her stays hidden.
+      expect((await call('priya', 'GET', `/ideas/${w.ideas.hidden.id}`)).status).toBe(404)
+      expect(view).not.toContain(MARK.hiddenTitle)
       expect(before).not.toContain(MARK.hiddenTitle)
       expect((await sql`select count(*)::int as n from email_outbox`)[0].n).toBeGreaterThan(outboxBefore)
 

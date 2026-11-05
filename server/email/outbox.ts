@@ -171,9 +171,11 @@ async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<
     await withTimeout(mailer.send({ ...email, to, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
   } catch (err) {
     // A retry renders a little differently (a new Message-ID), so the provider sees the same key
-    // with a different body, which it can only say after it took the first send. It went out.
+    // with a different body, which it can only say after it took the first send. Assumption: this
+    // 409 means an earlier attempt was delivered, so the row is marked sent and not retried. If the
+    // provider ever returns it for another reason, a mail could be lost; the warning is the trace.
     if (!(err instanceof MailError && err.code === 'invalid_idempotent_request')) throw err
-    console.warn(`email ${row.id} (${row.kind}) was already sent under its idempotency key`)
+    console.warn(`email ${row.id} (${row.kind}) marked sent: provider answered 409 invalid_idempotent_request, assuming an earlier attempt was delivered`)
   }
   await sql`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
             where id = ${row.id} and claimed_at = ${now}`
