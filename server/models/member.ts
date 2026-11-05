@@ -96,6 +96,14 @@ export class Member {
     return row ? Member.fromRow(row) : null
   }
 
+  // Live events the person currently takes part in.
+  static async liveEventIdsOf(personId: string, tx: Db = sql): Promise<string[]> {
+    const rows = await tx<{ event_id: string }[]>`
+      select m.event_id from event_members m join events e on e.id = m.event_id
+      where m.person_id = ${personId} and m.participates and m.removed_at is null and e.deleted_at is null`
+    return rows.map((r) => r.event_id)
+  }
+
   // Current participants who have a login: the people a live-update signal can reach.
   static async signalTargets(eventId: string, tx: Db = sql): Promise<{ personId: string; authUserId: string }[]> {
     const rows = await tx<{ person_id: string; auth_user_id: string }[]>`

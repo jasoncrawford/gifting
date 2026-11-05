@@ -186,7 +186,12 @@ function memberView(event: Event, member: Member, person: Person) {
     participates: member.participates,
     isCreator: person.id === event.creatorId,
     canCorrectName: !person.hasSignedIn,
-    emailProblem: person.emailStatus !== 'ok',
+    // Only a bounce is shown to others. A person who complained is not announced as bouncing, and
+    // mail to them simply stops.
+    emailProblem: person.emailStatus === 'bounced',
+    // Anyone on the event can fix the address of someone who has never signed in. A signed-in person
+    // fixes their own in account settings.
+    canCorrectEmail: person.emailStatus === 'bounced' && !person.hasSignedIn,
     emailKnown: person.email !== null,
   }
 }
@@ -431,9 +436,12 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     }
 
     if (email !== undefined) {
-      if (person.email !== null) throw bad('This person already has an email address.')
+      // An address is added where there is none, or corrected where it bounced.
+      if (person.email !== null && person.emailStatus !== 'bounced') throw bad('This person already has an email address.')
       if (person.hasSignedIn) throw forbidden('This person has already signed in.')
-      const holder = await Person.findByEmail(email, ctx.tx)
+      const found = await Person.findByEmail(email, ctx.tx)
+      // Giving back the same address is a correction too (the mailbox may have been full): not a merge.
+      const holder = found?.id === person.id ? null : found
       await limit.charge(holder ?? person)
       if (holder) {
         // The address has an account (or a person): the two become one, and the existing name is shown.

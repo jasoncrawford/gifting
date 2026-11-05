@@ -36,6 +36,7 @@ accountRoutes.get('/', async (c) => {
     email: person.email,
     photoUrl: person.photoUrl,
     emailPreferences: { allEmailOff: person.allEmailOff },
+    emailStatus: person.emailStatus,
     hasPassword: person.passwordHash !== null,
     googleConnected: !!auth?.identities?.some((i) => i.provider === 'google'),
     photoPromptedAt: person.photoPromptedAt,

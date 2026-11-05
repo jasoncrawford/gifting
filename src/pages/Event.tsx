@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../components/Button'
+import { EmailProblemNotice } from '../components/EmailProblemNotice'
 import { InviteDialog } from '../components/InviteDialog'
 import { NotFound } from '../components/NotFound'
 import { Paper } from '../components/Paper'
@@ -127,6 +128,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
           </div>
         )}
 
+        {!readOnly && person && <EmailProblemNotice event={event} />}
         {!readOnly && person && <PeoplePanel event={event} viewerId={person.id} />}
       </div>
       {inviting && (

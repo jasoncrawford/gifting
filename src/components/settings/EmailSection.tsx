@@ -44,6 +44,18 @@ export function EmailSection({ person }: { person: Account }) {
   return (
     <section className="settings-section" aria-labelledby="settings-email">
       <h2 id="settings-email">Email</h2>
+      {person.emailStatus === 'bounced' && (
+        <p className="settings-note" role="status">
+          Emails to {person.email} are bouncing, so we've stopped sending you notifications. To start them again, change your email below. You can
+          enter the same address if it's working now.
+        </p>
+      )}
+      {person.emailStatus === 'complained' && (
+        <p className="settings-note" role="status">
+          You marked an email from us as spam, so we've stopped sending you notifications. To start them again, change your email below. You can
+          enter the same address.
+        </p>
+      )}
       <label className="settings-row">
         <span>Turn off all email from Under Wraps</span>
         <input type="checkbox" checked={off} onChange={(e) => void setAllOff(e.target.checked)} />

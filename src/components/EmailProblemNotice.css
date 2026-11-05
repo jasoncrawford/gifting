@@ -1,0 +1,26 @@
+.email-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 12px 20px;
+  background: var(--soft-pink);
+  border-radius: 20px;
+}
+.email-problem-text {
+  margin: 0;
+  color: var(--ink);
+  font-weight: 600;
+}
+.email-problem-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: 420px;
+}
+.email-problem-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

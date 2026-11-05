@@ -172,6 +172,23 @@ export class Person {
     await tx`update people set email = ${email}, email_status = 'ok', updated_at = ${at} where id = ${this.id}`
   }
 
+  // A provider's report that mail to an address can't be delivered. Matches the person who holds
+  // the address now, ignoring case. Idempotent and safe in any order: a complaint is never
+  // replaced by a bounce, and only a change returns the person (so only a change is announced).
+  static async markUndeliverable(
+    email: string,
+    status: 'bounced' | 'complained',
+    at: Date,
+    tx: Db = sql,
+  ): Promise<string | null> {
+    const [row] = await tx`
+      update people set email_status = ${status}, updated_at = ${at}
+      where lower(email) = lower(${email}) and deleted_at is null
+        and email_status = any(${status === 'bounced' ? ['ok'] : ['ok', 'bounced']})
+      returning id`
+    return row ? (row.id as string) : null
+  }
+
   // Leaves the row in place so comments keep a "Former member" author, and
   // detaches everything else. Events they created go to the earliest-added
   // participant who remains. Returns the events whose people or creator changed.

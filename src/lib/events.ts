@@ -37,6 +37,7 @@ export type Member = {
   isCreator: boolean
   canCorrectName: boolean
   emailProblem: boolean
+  canCorrectEmail: boolean
   emailKnown: boolean
 }
 

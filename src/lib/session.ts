@@ -10,6 +10,7 @@ export type Account = {
   email: string
   photoUrl: string | null
   emailPreferences: { allEmailOff: boolean }
+  emailStatus: 'ok' | 'bounced' | 'complained'
   hasPassword: boolean
   googleConnected: boolean
   photoPromptedAt: string | null
