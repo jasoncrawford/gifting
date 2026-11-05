@@ -7,6 +7,16 @@
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/(.*)", "destination": "/index.html" }
   ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "X-Frame-Options", "value": "DENY" },
+        { "key": "X-Content-Type-Options", "value": "nosniff" },
+        { "key": "Referrer-Policy", "value": "same-origin" }
+      ]
+    }
+  ],
   "crons": [
     { "path": "/api/jobs/outbox", "schedule": "*/5 * * * *" },
     { "path": "/api/jobs/digests", "schedule": "0 14-18 * * *" },

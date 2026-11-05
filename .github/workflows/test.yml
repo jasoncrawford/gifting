@@ -7,12 +7,12 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
           cache: npm
       - uses: supabase/setup-cli@v1
         with:
@@ -22,6 +22,8 @@ jobs:
       - run: npm ci
       - run: npm test
       - run: npm run typecheck
+      - name: Build
+        run: npx env-cmd -f .env.test npm run build
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - name: Upload test output

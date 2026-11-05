@@ -5,6 +5,9 @@ import { env } from './env.js'
 export const sql = postgres(env.DATABASE_URL, {
   prepare: false,
   connection: { search_path: env.DB_SCHEMA },
+  // Each function instance has its own pool. A frozen instance must not sit on pooler connections.
+  max: env.DB_POOL_MAX,
+  idle_timeout: 20,
   // Calendar dates stay 'YYYY-MM-DD' strings: they have no time zone.
   types: { date: { to: 1082, from: [1082], serialize: (x: string) => x, parse: (x: string) => x } },
 })

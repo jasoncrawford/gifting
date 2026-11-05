@@ -2,7 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import ws from 'ws'
 import { env } from './env.js'
 
-// ws: Node 20 has no built-in WebSocket, which supabase-js's realtime client looks for.
+// ws: passed explicitly, so Realtime doesn't depend on whatever WebSocket the runtime has.
 const options = { auth: { persistSession: false, autoRefreshToken: false }, realtime: { transport: ws as never } }
 
 // Admin client: verifies tokens, manages auth users, signs storage URLs.
