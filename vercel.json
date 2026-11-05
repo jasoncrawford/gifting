@@ -1,10 +1,36 @@
 {
   "framework": "vite",
   "functions": {
-    "api/index.ts": { "maxDuration": 30 }
+    "api/index.ts": {
+      "maxDuration": 30
+    }
   },
   "rewrites": [
-    { "source": "/api/(.*)", "destination": "/api" },
-    { "source": "/(.*)", "destination": "/index.html" }
+    {
+      "source": "/api/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/jobs/outbox",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/jobs/digests",
+      "schedule": "0 14-18 * * *"
+    },
+    {
+      "path": "/api/jobs/reminders",
+      "schedule": "0 14-18 * * *"
+    },
+    {
+      "path": "/api/jobs/rollover",
+      "schedule": "0 14-18 * * *"
+    }
   ]
 }

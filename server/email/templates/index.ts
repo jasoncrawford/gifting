@@ -1,4 +1,3 @@
-import { env } from '../../env.js'
 import { headerSet, headerText } from '../headers.js'
 
 // Every kind of email. The leak test goes through this list, so a new kind has to be handled there.
@@ -54,14 +53,3 @@ export async function render(
     headers: headerSet({ 'Auto-Submitted': 'auto-generated', ...mail.headers }),
   }
 }
-
-// Placeholder with no payload content, until a real template is registered.
-const stub: Template = async () => ({
-  subject: 'Under Wraps',
-  html: '<p>Open Under Wraps to see what is new.</p>',
-  text: 'Open Under Wraps to see what is new.',
-  from: `Under Wraps <noreply@${env.MAIL_DOMAIN}>`,
-})
-
-// Digest and reminder arrive with the daily jobs.
-for (const kind of ['digest', 'reminder'] as const) registerTemplate(kind, stub)

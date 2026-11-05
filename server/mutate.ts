@@ -76,9 +76,9 @@ export async function mutate<T>(fn: (ctx: MutationCtx) => Promise<T>, opts: { no
       now,
       async log(a) {
         const [row] = await tx`
-          insert into activity_log (event_id, idea_id, actor_id, kind, details)
+          insert into activity_log (event_id, idea_id, actor_id, kind, details, created_at)
           values (${a.eventId}, ${a.ideaId ?? null}, ${a.actorId}, ${a.kind},
-                  ${tx.json((a.details ?? {}) as postgres.JSONValue)})
+                  ${tx.json((a.details ?? {}) as postgres.JSONValue)}, ${now})
           returning id`
         return row.id as string
       },

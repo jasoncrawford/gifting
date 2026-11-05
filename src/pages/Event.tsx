@@ -13,6 +13,7 @@ import { WishList } from '../components/WishList'
 import { ApiError } from '../lib/api'
 import { daysLabel, daysUntil, formatDay, formatFull } from '../lib/days'
 import { useDragging } from '../lib/dragging'
+import { useFocusFromHash } from '../lib/hashFocus'
 import { eventQuery, eventViewQuery, type EventDetail, type EventView } from '../lib/events'
 import { useIdeaActions } from '../lib/ideaActions'
 import { paperFor } from '../lib/paper'
@@ -79,6 +80,11 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
     return byId
   }, [event])
   const nameOf = (id: string) => (id === person?.id ? 'you' : (names.get(id) ?? 'someone'))
+  // The digest's "Add an idea" link ends in #add-<person>: the keyboard goes to that card's box.
+  useFocusFromHash(!!shown, (hash) => {
+    const id = /^#add-([0-9a-f-]{36})$/.exec(hash)?.[1]
+    return id ? document.getElementById(id === person?.id ? 'add-for-yourself' : `add-for-${id}`) : null
+  })
 
   if (notFound(view.error)) return <NotFound />
   // After the first idea, once: the server remembers a Skip.

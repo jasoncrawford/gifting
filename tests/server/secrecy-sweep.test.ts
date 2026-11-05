@@ -3,6 +3,7 @@ import { afterEach, beforeAll, describe, expect, it } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
+import { setClockForTest } from '../../server/clock.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { unsubscribeUrl } from '../../server/email/unsubscribe.js'
 import { setSignalerForTest, type SignalMessage } from '../../server/realtime/signal.js'
@@ -40,6 +41,8 @@ const ROUTES: Record<string, (ids: Ids) => string[]> = {
   '/api/ideas/:id/taggable': ideaRoute('taggable'),
   '/api/ideas/:id/subscription': ideaRoute('subscription'),
   '/api/unsubscribe': (ids) => ids.unsubscribe.map((t) => `/api/unsubscribe?t=${t}`),
+  // Cron's endpoint: a person's session is not its secret, so every viewer is refused.
+  '/api/jobs/:name': () => ['/api/jobs/outbox', '/api/jobs/digests'],
 }
 const IDEA_TEMPLATES = ['/api/ideas/:id', '/api/ideas/:id/comments', '/api/ideas/:id/taggable', '/api/ideas/:id/subscription']
 // These list the event's people, so a giver's name is allowed to appear in them.
@@ -181,7 +184,8 @@ function statusProblems(snap: Snapshot, viewerId: string, reg: Reg, random: stri
     const idea = /^\/api\/ideas\/([^/]+)(?:\/(\w+))?$/.exec(path)
     const other = /^\/api\/(?:events|occurrences)\/([^/]+)/.exec(path)
     let expected = 200
-    if (idea) {
+    if (path.startsWith('/api/jobs/')) expected = 401
+    else if (idea) {
       // A recipient has nothing to subscribe to, even on their own idea.
       if (idea[1] === random || hidden.has(idea[1]) || (idea[2] === 'subscription' && ownerOf.get(idea[1]) === viewerId)) expected = 404
     } else if (other && other[1] === random) expected = 404
@@ -190,13 +194,25 @@ function statusProblems(snap: Snapshot, viewerId: string, reg: Reg, random: stri
   return bad
 }
 
+// The past occurrence (2020-01-01) is read-only, which the sweep's setup and hidden activity would
+// hit. Writes are made on a clock that starts in December 2019 and then runs at the real pace, so
+// that occurrence is still open for them while every read sees the real date.
+const WRITES_START = Date.UTC(2019, 11, 15, 15)
+const STARTED = Date.now()
+
 async function api(token: string, method: string, path: string, body?: unknown) {
   for (let attempt = 1; ; attempt++) {
-    const res = await app.request(`/api${path}`, {
-      method,
-      headers: { 'content-type': 'application/json', ...bearer(token) },
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
+    setClockForTest(() => new Date(WRITES_START + Date.now() - STARTED))
+    let res: Response
+    try {
+      res = await app.request(`/api${path}`, {
+        method,
+        headers: { 'content-type': 'application/json', ...bearer(token) },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    } finally {
+      setClockForTest()
+    }
     const text = await res.text()
     await backgroundSettled()
     // The same auth overload as in get(): a 500 is retried, loudly, and only a few times.

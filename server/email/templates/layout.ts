@@ -29,6 +29,10 @@ export function link(label: string, url: string): string {
   return `<a href="${esc(url)}" style="${LINK_STYLE}">${esc(label)}</a>`
 }
 
+// A link with room around it, so a thumb can hit it: 44px high.
+const tap = (label: string, url: string): string =>
+  `<a href="${esc(url)}" style="display:inline-block;padding:12px 0;line-height:20px;color:${PINE};text-decoration:underline">${esc(label)}</a>`
+
 // A user's text as html: escaped, with line breaks kept and http(s) addresses linked.
 export function richText(text: string): string {
   return linkSegments(text)
@@ -52,6 +56,31 @@ export function heading(text: string): Part {
     html: `<h1 style="margin:0;font-family:${HEAD_FONT};font-weight:700;font-size:22px;line-height:1.3;color:${INK}">${esc(text)}</h1>`,
     text,
   }
+}
+
+export function subheading(text: string): Part {
+  return {
+    html: `<h2 style="margin:0;font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3;color:${INK}">${esc(text)}</h2>`,
+    text: `${text}\n${'-'.repeat([...text].length)}`,
+  }
+}
+
+// One item with lines under it and, optionally, a link: an idea and what happened to it. The lines
+// are given in both forms already escaped for html.
+export function card(title: string, lines: Part[], action: { label: string; url: string } | null): Part {
+  const rows = lines.map((l) => `<div style="margin-top:6px;font-size:15px;line-height:1.5">${l.html}</div>`).join('')
+  const cta = action ? `<div style="margin-top:4px;font-size:15px;font-weight:600">${tap(action.label, action.url)}</div>` : ''
+  return {
+    html:
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="border:1px solid ${LINE};border-radius:12px;padding:12px 14px;${CELL}">` +
+      `<div style="font-weight:600">${esc(title)}</div>${rows}${cta}</td></tr></table>`,
+    text: [title, ...lines.map((l) => `  ${l.text}`), ...(action ? [`  ${action.label}: ${action.url}`] : [])].join('\n'),
+  }
+}
+
+// A plain link on a line of its own.
+export function linkLine(label: string, url: string): Part {
+  return { html: `<p style="margin:0;font-size:15px">${tap(label, url)}</p>`, text: `${label}: ${url}` }
 }
 
 // The one-line secrecy message on a soft pink ground.

@@ -41,3 +41,7 @@ export function parseEmail(value: unknown): string {
 
 export const badRequest = (error: string) => new HttpError(400, { error })
 export const hiddenError = () => new HttpError(404, NOT_FOUND_BODY)
+
+// A write to a finished occasion. Callers check access first, so only someone who could see the
+// thing is told, and a hidden one still answers as an unknown id.
+export const closedError = () => new HttpError(409, { error: "This occasion has passed, so it can't be changed." })

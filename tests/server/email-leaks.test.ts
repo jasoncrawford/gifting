@@ -4,6 +4,8 @@ import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
+import { flushOutbox } from '../../server/email/outbox.js'
+import { runDigests } from '../../server/jobs/digests.js'
 import { EMAIL_KINDS, render, Withheld, type EmailKind, type RenderedEmail } from '../../server/email/templates/index.js'
 import { service } from '../../server/supabase.js'
 import { Member } from '../../server/models/member.js'
@@ -50,8 +52,36 @@ async function addPhoto(idea: World['ideas'][keyof World['ideas']], authorId: st
   await sql`insert into comment_images (comment_id, storage_path, content_type) values (${commentId}, ${path}, 'image/png')`
 }
 
+// The activity a digest reads. The fixtures write rows directly, so the log is filled here: every idea
+// and comment, a rename, the decisions, a change of mind, and the deletion of ideas whose titles are markers.
+const WHEN = new Date('2026-11-03T12:00:00Z')
+async function plantActivity(w: World): Promise<void> {
+  const log = (actorId: string, kind: string, ideaId: string | null, details: object) =>
+    sql`insert into activity_log (event_id, idea_id, actor_id, kind, details, created_at)
+        values (${w.eventId}, ${ideaId}, ${actorId}, ${kind}, ${sql.json(details as never)}, ${WHEN})`
+  for (const idea of Object.values(w.ideas)) {
+    await log(idea.suggestedBy, 'idea_added', idea.id, { title: idea.title })
+    await log(w.people.alex.id, 'renamed', idea.id, { title: `${idea.title} renamed` })
+    for (const commentId of idea.commentIds) {
+      const [c] = await sql`select author_id from comments where id = ${commentId}`
+      await log(c.author_id, 'comment_added', idea.id, { commentId })
+    }
+  }
+  for (const idea of [w.ideas.hidden, w.ideas.own]) {
+    await log(w.people.dan.id, 'decided', idea.id, { decision: 'yes', giverIds: [w.people.sam.id, w.people.gwen.id] })
+  }
+  await log(w.people.priya.id, 'withdrawn', w.ideas.own.id, {})
+  await log(w.people.priya.id, 'restored', w.ideas.own.id, {})
+  // Deleted ideas leave only this, with the title, and a digest must never print it.
+  for (const idea of [w.ideas.hidden, w.ideas.own]) {
+    await log(idea.suggestedBy, 'deleted', null, { title: `${idea.title} DELETED`, recipientId: idea.recipientId, suggestedBy: idea.suggestedBy })
+  }
+}
+const SINCE = '2026-11-01T00:00:00Z'
+
 async function make(): Promise<World> {
   const w = await buildWorld()
+  await plantActivity(w)
   await addPhoto(w.ideas.hidden, w.people.alex.id, w.ideas.hidden.commentIds[0])
   await addPhoto(w.ideas.own, w.people.alex.id, w.ideas.own.commentIds[1])
   return w
@@ -148,8 +178,8 @@ function haystack(m: RenderedEmail): string {
 const asRecipient = (w: World, k: Key) => ({ id: w.people[k].id, name: w.people[k].name, email: w.people[k].email ?? 'zoe@example.test' })
 
 type Case = { label: string; kind: EmailKind; payload: object }
-// One entry per kind. Digest and reminder arrive in Task 20, which replaces 'later' with its cases.
-const HOW: Record<EmailKind, 'later' | ((w: World, who: Key) => Case[])> = {
+// One entry per kind.
+const HOW: Record<EmailKind, (w: World, who: Key) => Case[]> = {
   sign_in: (_w, _k) => [{ label: 'sign in', kind: 'sign_in', payload: { purpose: 'sign_in', next: '/' } }],
   sensitive_link: () => [{ label: 'sensitive', kind: 'sensitive_link', payload: { purpose: 'sensitive' } }],
   email_change: () => [{ label: 'email change', kind: 'email_change', payload: { newEmail: 'new@example.test' } }],
@@ -181,8 +211,8 @@ const HOW: Record<EmailKind, 'later' | ((w: World, who: Key) => Case[])> = {
         label: `bounce ${reason} ${i}`, kind: 'bounce_back' as const, payload: { reason, ideaId: w.ideas[i].id },
       })),
     ]),
-  digest: 'later',
-  reminder: 'later',
+  digest: (w) => [{ label: 'digest', kind: 'digest', payload: { eventId: w.eventId, since: SINCE, until: NOW.toISOString() } }],
+  reminder: (w) => [{ label: 'reminder', kind: 'reminder', payload: { occurrenceId: w.occurrenceId } }],
 }
 
 beforeAll(async () => {
@@ -201,17 +231,12 @@ describe('every email kind, for every person', () => {
     let photos = 0
     let rendered = 0
     let refused = 0
+    let sawDigest = 0
+    let sawReminder = 0
     for (const who of Object.keys(world.people) as Key[]) {
       const hidden = await hiddenFrom(world, who)
       for (const kind of EMAIL_KINDS) {
-        const how = HOW[kind]
-        if (how === 'later') {
-          // The placeholder carries no content at all.
-          const m = await render(kind, {}, asRecipient(world, who), NOW)
-          for (const h of hidden) expect(haystack(m), `${kind} for ${who}`).not.toContain(h)
-          continue
-        }
-        for (const c of how(world, who)) {
+        for (const c of HOW[kind](world, who)) {
           let m: RenderedEmail
           try {
             m = await render(c.kind, c.payload, asRecipient(world, who), NOW)
@@ -222,9 +247,16 @@ describe('every email kind, for every person', () => {
             continue
           }
           rendered++
+          if (c.kind === 'digest') sawDigest++
+          if (c.kind === 'reminder') sawReminder++
           const all = haystack(m)
           if (/\/storage\/v1\/object\/sign\//.test(all)) photos++
           for (const h of hidden) expect(all, `${c.label} for ${who} shows hidden "${h}"`).not.toContain(h)
+          // A digest prints current titles, and never lists a deletion.
+          if (c.kind === 'digest') {
+            expect(all, `${c.label} for ${who}`).not.toContain(' DELETED')
+            expect(all, `${c.label} for ${who}`).not.toMatch(/LEAK-[A-Z-]+ renamed/)
+          }
           for (const marker of Object.values(MARK)) if (all.includes(marker)) seen.add(marker)
           // One person per email, and no way to widen it.
           expect(Object.keys(m.headers ?? {}).map((x) => x.toLowerCase())).not.toEqual(expect.arrayContaining(['cc']))
@@ -236,6 +268,9 @@ describe('every email kind, for every person', () => {
     expect([...seen].sort()).toEqual(Object.values(MARK).sort())
     expect(photos).toBeGreaterThan(0)
     expect(rendered).toBeGreaterThan(50)
+    // Digests and reminders really were made, for people who may read them, and refused where there is nothing to say.
+    expect(sawDigest).toBeGreaterThanOrEqual(4)
+    expect(sawReminder).toBeGreaterThanOrEqual(5)
     expect(refused).toBeGreaterThan(10)
   })
 
@@ -321,6 +356,13 @@ describe('who is emailed, through the real routes', () => {
       expect((await call('priya', 'POST', `/ideas/${w.ideas.own.id}/restore`)).status).toBe(200)
       // Deleting the hidden idea tells its givers, not her.
       expect((await call('alex', 'DELETE', `/ideas/${w.ideas.hidden.id}`)).status).toBe(200)
+
+      // The daily digest, with all of that behind it. Priya was only ever on the receiving end of
+      // activity she can't see, or did it herself, so she has none; the others have plenty.
+      await runDigests(new Date(), { eventIds: [w.eventId] })
+      const queued = await sql`select id from email_outbox where kind = 'digest' and person_id in ${sql(Object.values(w.people).map((p) => p.id))}`
+      await flushOutbox(100, new Date(), { ids: queued.map((r) => r.id) })
+      expect(sent.filter((m) => m.subject.startsWith("What's new in")).length, 'digests were sent').toBeGreaterThan(0)
 
       const emailOf = (k: Key) => w.people[k].email!
       expect(sent.filter((m) => m.to === emailOf('priya')), `priya, email off=${off}`).toEqual([])

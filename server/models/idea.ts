@@ -55,6 +55,7 @@ type Row = {
 }
 
 type ResolveRow = {
+  occurrence_date: string
   event_deleted_at: Date | null
   viewer_participates: boolean | null
   viewer_removed_at: Date | null
@@ -111,6 +112,17 @@ export class Idea {
     return row ? Idea.fromRow(row) : null
   }
 
+  // The ideas that still exist among `ids`, with their occurrence's date. For a digest, which
+  // does its own policy checks on each; nothing here decides who may see what.
+  static async existing(ids: string[], db: Db = sql): Promise<{ idea: Idea; occurrenceDate: string }[]> {
+    const valid = ids.filter(isUuid)
+    if (valid.length === 0) return []
+    const rows = await db<(Row & { occurrence_date: string })[]>`
+      select i.*, o.event_id, o.date as occurrence_date
+      from ideas i join occurrences o on o.id = i.occurrence_id where i.id in ${db(valid)}`
+    return rows.map((r) => ({ idea: Idea.fromRow(r), occurrenceDate: r.occurrence_date }))
+  }
+
   // The one path to a single idea for a viewer. Null covers every way it can be out of reach:
   // no such idea, a deleted event, a viewer who isn't a current participant, and an idea the
   // secrecy policy hides from them. Callers can't tell these apart, and neither can the viewer:
@@ -119,10 +131,10 @@ export class Idea {
     viewer: Person,
     id: string,
     db: Db = sql,
-  ): Promise<{ idea: Idea; facts: IdeaFacts; access: 'group' | 'own' } | null> {
+  ): Promise<{ idea: Idea; facts: IdeaFacts; access: 'group' | 'own'; occurrenceDate: string } | null> {
     if (!isUuid(id)) return null
     const [row] = await db<(Row & ResolveRow)[]>`
-      select i.*, o.event_id, e.deleted_at as event_deleted_at,
+      select i.*, o.event_id, o.date as occurrence_date, e.deleted_at as event_deleted_at,
              v.participates as viewer_participates, v.removed_at as viewer_removed_at,
              v.person_id as viewer_member, r.person_id as recipient_member,
              r.gets_gifts as recipient_gets_gifts, r.removed_at as recipient_removed_at
@@ -141,7 +153,7 @@ export class Idea {
     const idea = Idea.fromRow(row)
     const facts = Member.factsFrom(recipient, idea)
     const access = ideaAccess(viewer.id, facts)
-    return access === 'none' ? null : { idea, facts, access }
+    return access === 'none' ? null : { idea, facts, access, occurrenceDate: row.occurrence_date }
   }
 
   static async visible(viewer: Person, id: string, db: Db = sql): Promise<VisibleIdea | null> {

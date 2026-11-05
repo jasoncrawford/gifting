@@ -86,6 +86,21 @@ export class Event {
     return images
   }
 
+  // Live events with a repeating rule whose latest occurrence is before `today`, after `afterId`
+  // in id order: the ones due the next occurrence.
+  static async dueRollover(
+    q: { today: string; afterId: string; limit: number; eventIds?: string[] },
+    tx: Db = sql,
+  ): Promise<{ event: Event; lastDate: string }[]> {
+    const rows = await tx<(Row & { last_date: string })[]>`
+      select e.*, max(o.date) as last_date from events e join occurrences o on o.event_id = e.id
+      where e.deleted_at is null and e.recurrence->>'type' <> 'none' and e.id > ${q.afterId}::uuid
+        and (${q.eventIds ?? null}::uuid[] is null or e.id = any(${q.eventIds ?? null}::uuid[]))
+      group by e.id having max(o.date) < ${q.today}
+      order by e.id limit ${q.limit}`
+    return rows.map((r) => ({ event: Event.fromRow(r), lastDate: r.last_date }))
+  }
+
   // Kinds of the person's live events, for leaving out occasions they already have.
   static async kindsFor(personId: string, tx: Db = sql): Promise<string[]> {
     const rows = await tx`

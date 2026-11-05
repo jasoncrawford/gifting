@@ -7,6 +7,7 @@ import { HttpError, badRequest as bad, hiddenError as hidden, isUuid, notFound, 
 import { mutate } from '../mutate.js'
 import { Comment, IMAGE_BUCKET, IMAGE_EXTENSIONS, UNIQUE_VIOLATION, cleanBody } from '../models/comment.js'
 import { Idea } from '../models/idea.js'
+import { Occurrence } from '../models/occurrence.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { Subscription } from '../models/subscription.js'
 import { canComment, canSubscribe } from '../policy/visibility.js'
@@ -38,13 +39,14 @@ commentRoutes.post('/ideas/:id/comments', async (c) => {
   const id = c.req.param('id')
   const first = await Idea.resolve(viewer, id)
   if (!first || !canComment(viewer.id, first.facts)) return notFound(c)
+  const at = now()
+  Occurrence.requireOpen(first.occurrenceDate, at)
   const body = await readJson(c)
   const text = cleanBody(body.body)
   const imagePaths = idList(body.imagePaths, 'Photos')
   const taggedIds = idList(body.taggedIds, 'Tags')
   const clientToken = body.clientToken
   if (clientToken !== undefined && (typeof clientToken !== 'string' || !isUuid(clientToken))) throw bad('Something went wrong. Try again.')
-  const at = now()
   // A draft already posted answers with its comment, and sends nothing more.
   const earlier = async () => {
     if (!clientToken) return null
@@ -88,9 +90,10 @@ commentRoutes.patch('/comments/:id', async (c) => {
   const { viewer, id, first } = await authored(c)
   if (!first) return notFound(c)
   if (first.comment.authorId !== viewer.id) throw notAuthor()
+  const at = now()
+  Occurrence.requireOpen(first.occurrenceDate, at)
   const body = await readJson(c)
   const text = cleanBody(body.body)
-  const at = now()
   const run = () =>
     mutate(
       async (ctx) => {
@@ -114,6 +117,7 @@ commentRoutes.delete('/comments/:id', async (c) => {
   if (!first) return notFound(c)
   if (first.comment.authorId !== viewer.id) throw notAuthor()
   const at = now()
+  Occurrence.requireOpen(first.occurrenceDate, at)
   const run = () =>
     mutate(
       async (ctx) => {
@@ -140,6 +144,7 @@ commentRoutes.post('/uploads', async (c) => {
   const body = await readJson(c)
   const found = typeof body.ideaId === 'string' ? await Idea.resolve(viewer, body.ideaId) : null
   if (!found || !canComment(viewer.id, found.facts)) return notFound(c)
+  Occurrence.requireOpen(found.occurrenceDate, now())
   const ext = typeof body.contentType === 'string' ? IMAGE_EXTENSIONS[body.contentType] : undefined
   if (!ext) throw bad('Photos can be JPEG, PNG, WebP or GIF.')
   const { size } = body
@@ -176,12 +181,14 @@ commentRoutes.put('/ideas/:id/subscription', async (c) => {
   const id = c.req.param('id')
   const found = await Idea.resolve(viewer, id)
   if (!found || !canSubscribe(viewer.id, found.facts)) return notFound(c)
+  const at = now()
+  Occurrence.requireOpen(found.occurrenceDate, at)
   const body = await readJson(c)
   if (typeof body.on !== 'boolean') throw bad('Say whether you want email about this idea.')
   await mutate(async (ctx) => {
     const current = await Idea.resolve(viewer, id, ctx.tx)
     if (!current || !canSubscribe(viewer.id, current.facts)) throw hidden()
     await (body.on ? Subscription.on : Subscription.off)(ctx, id, viewer.id)
-  }, { now: now() })
+  }, { now: at })
   return c.json({ on: body.on })
 })

@@ -7,6 +7,7 @@ import { signedUrls } from '../storage.js'
 import { service } from '../supabase.js'
 import { Idea } from './idea.js'
 import { Member } from './member.js'
+import { Occurrence } from './occurrence.js'
 import { Person, personRef, type PersonRef } from './person.js'
 import { Subscription } from './subscription.js'
 
@@ -102,6 +103,14 @@ export class Comment {
     const found = await Idea.resolve(viewer, row?.idea_id ?? NO_IDEA, db)
     if (!row || !found || !canSeeComment(viewer.id, found.facts, row.author_id)) return null
     return { comment: Comment.fromRow(row), ...found }
+  }
+
+  // The comments among `ids` that haven't been deleted. Callers apply canSeeComment.
+  static async live(ids: string[], db: Db = sql): Promise<Comment[]> {
+    const valid = ids.filter(isUuid)
+    if (valid.length === 0) return []
+    const rows = await db<Row[]>`select * from comments where id in ${db(valid)} and deleted_at is null`
+    return rows.map(Comment.fromRow)
   }
 
   // Whether this person already posted a comment from this email.
@@ -230,6 +239,8 @@ export class Comment {
     const { author, source } = input
     const found = await Idea.resolve(author, input.idea.id, ctx.tx)
     if (!found || !canComment(author.id, found.facts)) throw hidden()
+    // Ordinarily caught earlier; this covers an occasion that ended while the comment was on its way.
+    Occurrence.requireOpen(found.occurrenceDate, ctx.now)
     const { idea, facts } = found
     // A link that signs someone in, from any source, would be shown and mailed to the whole thread.
     const body = await withoutTokens(cleanBody(input.body), ctx.tx)

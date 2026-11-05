@@ -292,7 +292,7 @@ describe('POST /api/ideas/:id/comments', () => {
     // The delete lands after the idea was resolved but before the insert: a foreign-key failure.
     const alex = await personOf(f, 'alex')
     const live = (await Idea.find(f.ideas.scarfForPriya.id))!
-    const stale = { idea: live, facts: { recipientId: live.recipientId, suggestedBy: live.suggestedBy, recipientActive: true }, access: 'group' as const }
+    const stale = { idea: live, facts: { recipientId: live.recipientId, suggestedBy: live.suggestedBy, recipientActive: true }, access: 'group' as const, occurrenceDate: '2999-01-01' }
     await sql`delete from ideas where id = ${live.id}`
     vi.spyOn(Idea, 'resolve').mockResolvedValue(stale)
     const res = await post(t.alex, live.id, { body: 'raced' })

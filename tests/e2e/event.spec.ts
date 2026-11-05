@@ -439,6 +439,24 @@ for (const { label, size } of VIEWPORTS) {
       await expectAccessible(page)
     })
 
+    test('the digest\'s "Add an idea" link scrolls to that card and puts the keyboard in its box', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await signInAs(page, f.people.sam, `/events/${f.eventId}#add-${f.people.walt.id}`)
+      await expect(addBox(card(page, 'Walt'), 'Add an idea for Walt')).toBeFocused()
+      await expect(addBox(card(page, 'Walt'), 'Add an idea for Walt')).toBeInViewport()
+      await signInAs(page, f.people.sam, `/events/${f.eventId}#add-${f.people.ruth.id}`)
+      await expect(addBox(card(page, 'Ruth'), 'Add an idea for Ruth')).toBeFocused()
+      // For the viewer's own wish list.
+      await signInAs(page, f.people.sam, `/events/${f.eventId}#add-${f.people.sam.id}`)
+      await expect(addBox(wishList(page), 'Add an idea for yourself')).toBeFocused()
+      // Not a person on the page, or a past occasion: nothing to focus, and the page still loads.
+      await signInAs(page, f.people.sam, `/events/${f.eventId}#add-${randomUUID()}`)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await expect(page.getByRole('textbox').and(page.locator(':focus'))).toHaveCount(0)
+      await expectNoHorizontalScroll(page)
+    })
+
     test('a past occurrence is read-only', async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.sam)

@@ -1,4 +1,5 @@
 import { sql, type Db } from '../db.js'
+import { MAX_ATTEMPTS } from './outbox.js'
 import type { IdeaFacts } from '../policy/visibility.js'
 
 type Row = {
@@ -112,6 +113,50 @@ export class Member {
       where m.event_id = ${eventId} and m.participates and m.removed_at is null
         and p.auth_user_id is not null`
     return rows.map((r) => ({ personId: r.person_id, authUserId: r.auth_user_id }))
+  }
+
+  // Members the daily digest may be made for, after (eventId, personId) in that order: current
+  // participants of live events who have the digest on and an address that works, who have no digest
+  // queued for `day` or waiting to go, and for whom someone else did something in their window. That
+  // last test only saves work: digestFor decides whether there is anything to read.
+  static async digestCandidates(
+    q: { day: string; until: Date; after: { eventId: string; personId: string }; limit: number; eventIds?: string[] },
+    db: Db = sql,
+  ): Promise<{ eventId: string; personId: string; since: Date }[]> {
+    const rows = await db<{ event_id: string; person_id: string; since: Date }[]>`
+      select m.event_id, m.person_id, coalesce(m.last_digest_at, m.created_at) as since
+      from event_members m
+      join events e on e.id = m.event_id and e.deleted_at is null
+      join people p on p.id = m.person_id
+      where m.participates and m.removed_at is null and m.digest_on
+        and p.email is not null and p.email_status = 'ok' and not p.all_email_off and p.deleted_at is null
+        and (${q.eventIds ?? null}::uuid[] is null or m.event_id = any(${q.eventIds ?? null}::uuid[]))
+        and (m.event_id, m.person_id) > (${q.after.eventId}::uuid, ${q.after.personId}::uuid)
+        and not exists (
+          select 1 from email_outbox o
+          where o.dedupe_key = 'digest:' || m.person_id || ':' || m.event_id || ':' || ${q.day})
+        and not exists (
+          select 1 from email_outbox o
+          where o.kind = 'digest' and o.person_id = m.person_id and o.payload->>'eventId' = m.event_id::text
+            and o.sent_at is null and o.dropped_at is null and o.attempts < ${MAX_ATTEMPTS})
+        and exists (
+          select 1 from activity_log a
+          where a.event_id = m.event_id and a.actor_id <> m.person_id
+            and a.created_at > coalesce(m.last_digest_at, m.created_at) and a.created_at <= ${q.until})
+      order by m.event_id, m.person_id
+      limit ${q.limit}`
+    return rows.map((r) => ({ eventId: r.event_id, personId: r.person_id, since: r.since }))
+  }
+
+  // Current participants of the event who can be emailed: they have an address that works and
+  // haven't turned all email off.
+  static async mailable(eventId: string, db: Db = sql): Promise<string[]> {
+    const rows = await db<{ person_id: string }[]>`
+      select m.person_id from event_members m join people p on p.id = m.person_id
+      where m.event_id = ${eventId} and m.participates and m.removed_at is null
+        and p.email is not null and p.email_status = 'ok' and not p.all_email_off and p.deleted_at is null
+      order by m.created_at, m.id`
+    return rows.map((r) => r.person_id)
   }
 
   // The one place that derives secrecy facts from an idea row: the recipient is

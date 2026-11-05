@@ -1,14 +1,16 @@
 import type postgres from 'postgres'
 import { sql, type Db } from '../db.js'
 import { isUuid } from '../http.js'
+import { Event } from '../models/event.js'
 import { Idea } from '../models/idea.js'
 import { Member } from '../models/member.js'
+import { Occurrence } from '../models/occurrence.js'
+import { MAX_ATTEMPTS } from '../models/outbox.js'
 import { canSeeComment, ideaAccess } from '../policy/visibility.js'
 import { MailError, mailer } from './mailer.js'
 import './templates/all.js'
 import { MalformedPayload, render, Withheld, type EmailKind } from './templates/index.js'
 
-export const MAX_ATTEMPTS = 5
 const SEND_TIMEOUT_MS = 15_000
 // A claimed row is skipped by other flushes for this long, covering the send itself.
 const LEASE_MS = 2 * 60 * 1000
@@ -30,6 +32,15 @@ export function registerStillVisible(kind: EmailKind, fn: StillVisible): void {
 // Everything but sign-in links, invitations and bounce-back notes. These respect a person's
 // settings, which are read when the mail is about to go, not when it was queued.
 const RESPECTS_PREFERENCES: ReadonlySet<EmailKind> = new Set(['comment', 'change_of_mind', 'deleted_gift', 'digest', 'reminder'])
+
+// Work that belongs to a mail having gone out, run in the same transaction that marks it sent.
+export type AfterSent = (payload: Record<string, unknown>, personId: string, db: Db, now: Date) => Promise<void>
+
+const afterSent = new Map<EmailKind, AfterSent>()
+
+export function registerAfterSent(kind: EmailKind, fn: AfterSent): void {
+  afterSent.set(kind, fn)
+}
 
 // Transactional kinds need no recheck.
 function stillVisible(...args: Parameters<StillVisible>): Promise<boolean> {
@@ -77,6 +88,33 @@ registerStillVisible('deleted_gift', async (_kind, payload, personId, db) => {
   const [event] = await db`select 1 from events where id = ${payload.eventId} and deleted_at is null`
   const member = event ? await Member.get(payload.eventId, personId, db) : null
   return !!member?.isParticipant
+})
+
+// A digest goes only to a current participant of a live event who still has the digest on.
+registerStillVisible('digest', async (_kind, payload, personId, db) => {
+  if (typeof payload.eventId !== 'string' || !isUuid(payload.eventId)) return false
+  const [event, member] = await Promise.all([Event.getLive(payload.eventId, db), Member.get(payload.eventId, personId, db)])
+  return !!event && !!member?.isParticipant && member.digestOn
+})
+
+// A digest that has been sent covers its window: the next one starts where this one ended. Sending is
+// the only thing that moves it, so a digest that fails, or is dropped, loses nothing.
+registerAfterSent('digest', async (payload, personId, db, now) => {
+  const until = typeof payload.until === 'string' ? new Date(payload.until) : null
+  if (!until || Number.isNaN(until.getTime()) || typeof payload.eventId !== 'string' || !isUuid(payload.eventId)) return
+  await db`
+    update event_members set last_digest_at = ${until}, updated_at = ${now}
+    where event_id = ${payload.eventId} and person_id = ${personId}
+      and (last_digest_at is null or last_digest_at < ${until})`
+})
+
+// A reminder goes to a current participant of a live event whose date has not passed.
+registerStillVisible('reminder', async (_kind, payload, personId, db, now) => {
+  if (typeof payload.occurrenceId !== 'string' || !isUuid(payload.occurrenceId)) return false
+  const occurrence = await Occurrence.get(payload.occurrenceId, db)
+  if (!occurrence || occurrence.isPast(now)) return false
+  const [event, member] = await Promise.all([Event.getLive(occurrence.eventId, db), Member.get(occurrence.eventId, personId, db)])
+  return !!event && !!member?.isParticipant
 })
 
 export type QueuedEmail = {
@@ -177,8 +215,12 @@ async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<
     if (!(err instanceof MailError && err.code === 'invalid_idempotent_request')) throw err
     console.warn(`email ${row.id} (${row.kind}) marked sent: provider answered 409 invalid_idempotent_request, assuming an earlier attempt was delivered`)
   }
-  await sql`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
-            where id = ${row.id} and claimed_at = ${now}`
+  // Marked sent together with whatever sending was for; both or neither.
+  await sql.begin(async (tx) => {
+    const done = await tx`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
+                          where id = ${row.id} and claimed_at = ${now} returning id`
+    if (done.length > 0) await afterSent.get(row.kind)?.(row.payload, row.person_id, tx, now)
+  })
   return 'sent'
 }
 

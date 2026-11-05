@@ -13,6 +13,7 @@ import { PhotoOffer } from '../components/PhotoOffer'
 import { SubscribeToggle } from '../components/SubscribeToggle'
 import { api, ApiError } from '../lib/api'
 import { eventQuery } from '../lib/events'
+import { useFocusFromHash } from '../lib/hashFocus'
 import { ideaKey, ideaQuery, isNotFound, refreshIdea, threadQuery, withChange, type CommentView, type IdeaPage } from '../lib/idea'
 import { useSession } from '../lib/session'
 import './Idea.css'
@@ -75,12 +76,15 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
     refresh()
   }
 
-  if (absent && !gone) return <NotFound />
-
   const detail = event.data
   const earlier = !!detail && context.occurrenceId !== detail.occurrenceId
   // Nothing can change once the occasion has passed. While that is unknown, or couldn't be found out, nothing is offered.
   const readOnly = detail ? detail.isPast || earlier : true
+  // The digest's Reply link ends in #reply: the keyboard goes to the box for a comment (a note, for a recipient).
+  useFocusFromHash(!readOnly && !gone && !absent, (hash) => (hash === '#reply' ? (mine ? noteField : commentField).current : null))
+
+  if (absent && !gone) return <NotFound />
+
   const eventPath = earlier ? `/events/${context.eventId}/o/${context.occurrenceId}` : `/events/${context.eventId}`
   const recipient = context.recipient.name
   const idea = page.idea

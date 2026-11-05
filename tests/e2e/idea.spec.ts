@@ -95,6 +95,26 @@ for (const { label, size } of VIEWPORTS) {
       await expectAccessible(page)
     })
 
+    test('the digest\'s Reply link puts the keyboard in the box for a comment, or a note for the recipient', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam, f.people.priya)
+      await signInAs(page, f.people.sam, `/ideas/${f.ideas.bootsForPriya.id}#reply`)
+      await expect(box(page, 'Add a comment')).toBeFocused()
+      await expect(box(page, 'Add a comment')).toBeInViewport()
+      // Priya's own idea: her notes.
+      await signInAs(page, f.people.priya, `/ideas/${f.ideas.bootsForPriya.id}#reply`)
+      await expect(box(page, 'Add a note')).toBeFocused()
+      // Without the fragment nothing takes focus.
+      await signInAs(page, f.people.sam, `/ideas/${f.ideas.bootsForPriya.id}`)
+      await expect(page.getByRole('heading', { level: 1, name: 'Waterproof boots' })).toBeVisible()
+      await expect(box(page, 'Add a comment')).not.toBeFocused()
+      // A past event has no box, so the link just opens the page.
+      await sql`update occurrences set date = '2025-12-25' where event_id = ${f.eventId}`
+      await signInAs(page, f.people.sam, `/ideas/${f.ideas.bootsForPriya.id}#reply`)
+      await expect(page.getByRole('heading', { level: 1, name: 'Waterproof boots' })).toBeVisible()
+      await expect(box(page, 'Add a comment')).toHaveCount(0)
+    })
+
     test('Priya on her own idea sees her title, notes and note box, and nothing hidden from her', async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.priya)

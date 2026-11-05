@@ -53,11 +53,12 @@ ideaRoutes.get('/ideas/:id', async (c) => {
 ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
   const viewer = await requireViewer(c)
   const occurrenceId = c.req.param('id')
-  await occurrenceGate(viewer.id, occurrenceId)
-  const body = await readJson(c)
   const at = now()
+  Occurrence.requireOpen((await occurrenceGate(viewer.id, occurrenceId)).occurrence.date, at)
+  const body = await readJson(c)
   const created = await mutate(async (ctx) => {
-    const { event } = await occurrenceGate(viewer.id, occurrenceId, ctx.tx)
+    const { event, occurrence } = await occurrenceGate(viewer.id, occurrenceId, ctx.tx)
+    Occurrence.requireOpen(occurrence.date, at)
     // One message for every way a recipient can be wrong, so it says nothing about who exists.
     const notRecipient = () => bad('Pick someone who gets gifts on this event.')
     if (!isUuid(body.recipientId)) throw notRecipient()
@@ -79,9 +80,11 @@ ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
 ideaRoutes.patch('/ideas/:id', async (c) => {
   const viewer = await requireViewer(c)
   const id = c.req.param('id')
-  if (!(await Idea.resolve(viewer, id))) return notFound(c)
-  const body = await readJson(c)
+  const first = await Idea.resolve(viewer, id)
+  if (!first) return notFound(c)
   const at = now()
+  Occurrence.requireOpen(first.occurrenceDate, at)
+  const body = await readJson(c)
   await mutate(async (ctx) => {
     const found = await Idea.resolve(viewer, id, ctx.tx)
     if (!found) throw hidden()
@@ -98,9 +101,11 @@ ideaRoutes.patch('/ideas/:id', async (c) => {
 ideaRoutes.post('/ideas/:id/move', async (c) => {
   const viewer = await requireViewer(c)
   const id = c.req.param('id')
-  if (!(await Idea.resolve(viewer, id))) return notFound(c)
-  const body = await readJson(c)
+  const first = await Idea.resolve(viewer, id)
+  if (!first) return notFound(c)
   const at = now()
+  Occurrence.requireOpen(first.occurrenceDate, at)
+  const body = await readJson(c)
   const neighbor = (key: 'beforeId' | 'afterId'): string | undefined => {
     if (body[key] === undefined || body[key] === null) return undefined
     if (typeof body[key] !== 'string') throw bad(`${key} must be an idea id.`)
@@ -143,6 +148,8 @@ ideaRoutes.put('/ideas/:id/decision', async (c) => {
   // A recipient can't decide on anything, their own ideas included. That is the same 404 as a
   // missing idea, and comes before the body is read, so nothing about the request can tell them apart.
   if (!found || !canDecide(viewer.id, found.facts)) return notFound(c)
+  const at = now()
+  Occurrence.requireOpen(found.occurrenceDate, at)
   const body = await readJson(c)
   const decision = DECISIONS.find((d) => d === body.decision)
   if (!decision) throw bad('Choose considering, yes or no.')
@@ -150,7 +157,6 @@ ideaRoutes.put('/ideas/:id/decision', async (c) => {
   if (!Array.isArray(given) || !given.every(isUuid)) throw bad('Givers must be a list of people.')
   const giverIds = [...new Set(given as string[])]
   if (decision !== 'yes' && giverIds.length > 0) throw bad('Only a yes can have givers.')
-  const at = now()
   await mutate(async (ctx) => {
     const current = await Idea.resolve(viewer, id, ctx.tx)
     if (!current || !canDecide(viewer.id, current.facts)) throw hidden()
@@ -173,6 +179,7 @@ function changeOfMind(restored: boolean) {
     const first = await Idea.resolve(viewer, id)
     if (!first) return notFound(c)
     const at = now()
+    Occurrence.requireOpen(first.occurrenceDate, at)
     const run = () => mutate(async (ctx) => {
       const found = await Idea.resolve(viewer, id, ctx.tx)
       if (!found) throw hidden()
@@ -207,6 +214,7 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
   const first = await Idea.resolve(viewer, id)
   if (!first) return notFound(c)
   const at = now()
+  Occurrence.requireOpen(first.occurrenceDate, at)
   const run = () => mutate(async (ctx) => {
     const found = await Idea.resolve(viewer, id, ctx.tx)
     if (!found) throw hidden()

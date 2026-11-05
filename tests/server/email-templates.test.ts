@@ -398,10 +398,14 @@ describe('bounce-back note', () => {
   it('sends every kind of mail as auto-generated, so no auto-responder answers it', async () => {
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
+    // Something for Sam's digest to say.
+    await sql`
+      insert into activity_log (event_id, idea_id, actor_id, kind, details, created_at)
+      values (${f.eventId}, ${idea.id}, ${f.people.alex.id}, 'idea_added', '{}', '2026-11-03T12:00:00Z')`
     const cases: [string, object][] = [
       ['sign_in', { next: '/' }],
-      ['digest', {}],
-      ['reminder', {}],
+      ['digest', { eventId: f.eventId, since: '2026-11-01T00:00:00Z', until: NOW.toISOString() }],
+      ['reminder', { occurrenceId: f.occurrenceId }],
       ['bounce_back', { reason: 'empty' }],
       ['comment', { ideaId: idea.id, commentId: (await sql`select id from comments where idea_id = ${idea.id} limit 1`)[0].id }],
     ]

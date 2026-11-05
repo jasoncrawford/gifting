@@ -5,6 +5,7 @@ import { authRoutes } from './routes/auth.js'
 import { commentRoutes } from './routes/comments.js'
 import { eventRoutes } from './routes/events.js'
 import { ideaRoutes } from './routes/ideas.js'
+import { jobRoutes } from './routes/jobs.js'
 import { peopleRoutes } from './routes/people.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { webhookRoutes } from './routes/webhooks.js'
@@ -15,6 +16,7 @@ app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', authRoutes)
 app.route('/account', accountRoutes)
 app.route('/events', eventRoutes)
+app.route('/jobs', jobRoutes)
 app.route('/unsubscribe', unsubscribeRoutes)
 app.route('/webhooks', webhookRoutes)
 app.route('/', peopleRoutes)
