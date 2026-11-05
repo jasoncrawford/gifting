@@ -332,8 +332,15 @@ describe('requireViewer', () => {
     // Auth saying the token is bad still means 401.
     fail(new AuthApiError('invalid JWT', 403, 'bad_jwt'))
     expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
+    fail(new AuthApiError('expired', 401, 'bad_jwt'))
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
     fail(new AuthSessionMissingError())
     expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
+    // Being rate limited or timed out by Auth says nothing about the token.
+    for (const [status, code] of [[429, 'over_request_rate_limit'], [408, 'request_timeout'], [400, 'validation_failed'], [404, 'not_found']] as const) {
+      fail(new AuthApiError('not about the token', status, code))
+      expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
+    }
     quiet.mockRestore()
   })
 

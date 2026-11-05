@@ -1,5 +1,5 @@
 import type { Context } from 'hono'
-import type { User } from '@supabase/supabase-js'
+import { isAuthSessionMissingError, type AuthError, type User } from '@supabase/supabase-js'
 import { sql } from '../db.js'
 import { HttpError } from '../http.js'
 import { Person } from '../models/person.js'
@@ -47,6 +47,11 @@ function signedInWithSupabasePassword(token: string): boolean {
   }
 }
 
+// A bad or revoked token is a 401 or 403 from Auth. The client also reports a missing session, as a 400.
+function tokenRefused(error: AuthError): boolean {
+  return error.status === 401 || error.status === 403 || isAuthSessionMissingError(error)
+}
+
 // Verifies the bearer token with Supabase Auth and finds the Person it belongs to:
 // by auth user id, else by a *verified* email (linking the two), else a new Person
 // for a verified email nobody has used. An unverified email never attaches to, or
@@ -56,9 +61,9 @@ export async function requireViewer(c: Context): Promise<Person> {
   const token = bearerToken(c)
   if (!token) throw unauthorized()
   const { data, error } = await service.auth.getUser(token)
-  // Only Auth saying the token is bad (a 4xx answer, which includes a revoked session) signs someone out. An outage, a timeout or
+  // Only Auth saying the token is bad signs someone out. An outage, a timeout, its rate limit or
   // anything else is our failure, not theirs, and surfaces as a 500.
-  if (error && !(typeof error.status === 'number' && error.status >= 400 && error.status < 500)) {
+  if (error && !tokenRefused(error)) {
     throw new Error(`Verifying the token failed: ${error.name} ${error.status ?? ''} ${error.message}`)
   }
   const user = data?.user
