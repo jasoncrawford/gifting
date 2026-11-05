@@ -8,7 +8,8 @@ export type UnsubscribeClaim = { personId: string; scope: UnsubscribeScope }
 
 const BASE64URL = /^[A-Za-z0-9_-]+$/
 
-const sign = (payload: string) => createHmac('sha256', env.LINK_SECRET).update(payload).digest()
+// The prefix keeps these signatures from being valid for anything else signed with the same secret.
+const sign = (payload: string) => createHmac('sha256', env.LINK_SECRET).update(`unsub:${payload}`).digest()
 
 function tokenFor(personId: string, scope: UnsubscribeScope): string {
   const compact =

@@ -83,6 +83,45 @@ test.describe('settings', () => {
     expect((await sql`select photo_path from people where id = ${people.walt.id}`)[0].photo_path).toBeNull()
   })
 
+  test('the photo picker is a 44px button, and the chosen file name sits on its own line', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await open(page, people.walt)
+    for (const size of [DESKTOP, PHONE]) {
+      await page.setViewportSize(size)
+      const button = page.locator('.file-picker-button').first()
+      expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44)
+      await expectNoHorizontalScroll(page)
+    }
+    await page.getByLabel('Choose a photo').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: PNG })
+    const name = page.getByText('me.png', { exact: true })
+    await expect(name).toBeVisible()
+    const [b, n] = [await page.locator('.file-picker-button').first().boundingBox(), await name.boundingBox()]
+    expect(n!.y).toBeGreaterThanOrEqual(b!.y + b!.height)
+    // Keyboard focus reaches the hidden input and rings the visible button.
+    await page.getByRole('textbox', { name: 'Name', exact: true }).focus()
+    await page.keyboard.press('Tab')
+    await page.keyboard.press('Tab')
+    await expect(page.getByLabel('Choose a photo')).toBeFocused()
+    const ring = await page.locator('.file-picker-button').first().evaluate((el) => getComputedStyle(el).outlineStyle)
+    expect(ring).toBe('solid')
+    await expectAccessible(page)
+  })
+
+  test('a second sensitive link arriving while the page is open replaces the first', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await open(page, people.walt)
+    await page.goto(`/settings?sensitive=${randomUUID()}`)
+    await expect(page.getByRole('heading', { name: 'Set a password' })).toBeVisible()
+    const second = await sensitiveLink(people.walt)
+    await page.evaluate((to) => {
+      history.pushState({}, '', to)
+      dispatchEvent(new PopStateEvent('popstate'))
+    }, second)
+    await page.getByLabel('New password').fill('a long enough one')
+    await page.getByRole('button', { name: 'Set password' }).click()
+    await expect(page.getByText('Your password is saved.')).toBeVisible()
+  })
+
   test('a photo that is the wrong kind is refused before anything is sent', async ({ page }) => {
     const { people } = await seed('christmas')
     await open(page, people.walt)

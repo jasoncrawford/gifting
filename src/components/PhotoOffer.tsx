@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api'
 import { clearPhotoOffer } from '../lib/photoOffer'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
 import { Button } from './Button'
+import { FilePicker } from './FilePicker'
 import { FormError } from './FormError'
 import './PhotoOffer.css'
 
@@ -54,18 +55,15 @@ export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
     <section className="photo-offer" aria-labelledby="photo-offer-title">
       <h2 id="photo-offer-title">Add a photo</h2>
       <p>It helps the group know it's you. You can skip this.</p>
-      <label className="photo-offer-file">
-        <span className="visually-hidden">Choose a photo</span>
-        <input
-          type="file"
-          accept={PHOTO_TYPES.join(',')}
-          onChange={(e) => {
-            const chosen = e.target.files?.[0] ?? null
-            setFile(chosen)
-            setError(chosen && !PHOTO_TYPES.includes(chosen.type) ? 'Photos can be JPEG, PNG, WebP or GIF.' : null)
-          }}
-        />
-      </label>
+      <FilePicker
+        label="Choose a photo"
+        accept={PHOTO_TYPES.join(',')}
+        file={file}
+        onChange={(chosen) => {
+          setFile(chosen)
+          setError(chosen && !PHOTO_TYPES.includes(chosen.type) ? 'Photos can be JPEG, PNG, WebP or GIF.' : null)
+        }}
+      />
       <FormError>{error}</FormError>
       <div className="photo-offer-actions">
         <Button busy={busy} disabled={!file || !PHOTO_TYPES.includes(file.type)} onClick={save}>

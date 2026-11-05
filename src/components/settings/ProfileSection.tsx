@@ -6,6 +6,7 @@ import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../../lib/photos'
 import type { Account } from '../../lib/session'
 import { Avatar } from '../Avatar'
 import { Button } from '../Button'
+import { FilePicker } from '../FilePicker'
 import { FormError } from '../FormError'
 import { TextField } from '../TextField'
 
@@ -82,10 +83,7 @@ export function ProfileSection({ person }: { person: Account }) {
       <div className="settings-photo">
         <Avatar person={person} size={64} alone />
         <div className="settings-photo-controls">
-          <label className="settings-file">
-            <span>Choose a photo</span>
-            <input type="file" accept={PHOTO_TYPES.join(',')} onChange={(e) => void changePhoto(e.target.files?.[0] ?? null)} />
-          </label>
+          <FilePicker label="Choose a photo" accept={PHOTO_TYPES.join(',')} file={file} onChange={(chosen) => void changePhoto(chosen)} />
           <FormError>{photoError}</FormError>
           <div className="settings-actions">
             <Button busy={savingPhoto} disabled={!file || !!photoError} onClick={() => void savePhoto(file)}>

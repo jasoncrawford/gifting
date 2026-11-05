@@ -19,6 +19,12 @@ export function Settings() {
   const [expired, setExpired] = useState(false)
   const [done, setDone] = useState<string | null>(null)
 
+  // A link opened while the page is already showing replaces the token it holds.
+  const arrived = params.get('sensitive')
+  useEffect(() => {
+    if (arrived) setToken(arrived)
+  }, [arrived])
+
   useEffect(() => {
     if (params.has('sensitive') || params.has('confirmEmail')) navigate('/settings', { replace: true })
   }, [params, navigate])
