@@ -10,6 +10,10 @@
   border-radius: 20px 20px 20px 6px;
   background: color-mix(in srgb, var(--bubble-tint) 38%, var(--white));
 }
+.bubble-note {
+  padding: 14px 18px;
+  border-radius: 22px 22px 22px 6px;
+}
 .bubble-head {
   display: flex;
   flex-wrap: wrap;
@@ -37,8 +41,10 @@
   margin-top: 8px;
 }
 .bubble-photos img {
+  width: 280px;
   max-width: 100%;
-  max-height: 320px;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
   border-radius: 12px;
   background: var(--white);
 }
@@ -70,6 +76,7 @@
   resize: vertical;
 }
 .bubble-link {
+  min-width: 44px;
   min-height: 44px;
   padding: 0 12px 0 0;
   border: 0;

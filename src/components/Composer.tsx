@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type SyntheticEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
 import { api, ApiError } from '../lib/api'
 import { isNotFound, taggableQuery, type Taggable } from '../lib/idea'
 import { photoProblem, uploadPhoto, PHOTO_TYPES } from '../lib/photos'
@@ -10,26 +10,21 @@ import './Composer.css'
 
 type Kind = 'comment' | 'note'
 
-const WORDS: Record<Kind, { label: string; button: string; placeholder: string; reason: (name: string) => string }> = {
-  comment: {
-    label: 'Add a comment',
-    button: 'Post comment',
-    placeholder: 'Write a comment. Type @ to tag someone.',
-    reason: (name) => `${name} can't see these comments, so you can't tag ${name} here.`,
-  },
-  note: {
-    label: 'Add a note',
-    button: 'Add note',
-    placeholder: 'Write a note. Type @ to tag someone.',
-    reason: (name) => `${name} can't be tagged here.`,
-  },
+const WORDS: Record<Kind, { label: string; button: string; placeholder: string }> = {
+  comment: { label: 'Add a comment', button: 'Post comment', placeholder: 'Write a comment. Type @ to tag someone.' },
+  note: { label: 'Add a note', button: 'Add note', placeholder: 'Write a note. Type @ to tag someone.' },
 }
+
+// Only a comment's composer can list someone who can't be tagged: the recipient, who can't see the comments.
+const blockedReason = (name: string) => `${name} can't see these comments, so you can't tag ${name} here.`
 
 type Attachment = { key: string; file: File; url: string }
 
 type Props = {
   ideaId: string
   kind: Kind
+  // The text box, for the page to put the keyboard back in after a delete.
+  fieldRef: RefObject<HTMLTextAreaElement | null>
   // The idea was deleted: the draft stays to be copied, but nothing more can be posted.
   gone: boolean
   onPosted: () => void
@@ -39,18 +34,27 @@ type Props = {
   onDraft: (has: boolean) => void
 }
 
+const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Whether @Name is in the text as a whole word, so @Samantha doesn't count as @Sam.
+function isTagged(text: string, name: string): boolean {
+  return new RegExp(`(^|[^\\p{L}\\p{N}_])@${escape(name)}(?![\\p{L}\\p{N}_])`, 'u').test(text)
+}
+
 // What the @ before the caret is asking for, if anything.
 const MENTION = /(^|\s)@([^\s@]{0,40})$/
 
 // Text, photos and @ tags for a comment or note. Everything here is local: a refetch of the thread
 // or the idea can't touch what is being written.
-export function Composer({ ideaId, kind, gone, onPosted, onGone, onDraft }: Props) {
+export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone, onDraft }: Props) {
   const words = WORDS[kind]
   const listId = useId()
-  const field = useRef<HTMLTextAreaElement>(null)
   const picker = useRef<HTMLInputElement>(null)
   const caretTo = useRef<number | null>(null)
   const uploaded = useRef(new Map<string, string>())
+  // One per draft: posting it again after a lost answer gives back the first comment, not a second.
+  const draftToken = useRef(crypto.randomUUID())
+  const current = useRef<Attachment[]>([])
   const [text, setText] = useState('')
   const [caret, setCaret] = useState(0)
   const [dismissed, setDismissed] = useState(false)
@@ -77,10 +81,16 @@ export function Composer({ ideaId, kind, gone, onPosted, onGone, onDraft }: Prop
     onDraft(text.trim() !== '' || attachments.length > 0)
   }, [text, attachments.length, onDraft])
 
+  // Photos still attached when the composer goes away.
   useEffect(() => {
-    const url = attachments.map((a) => a.url)
-    return () => url.forEach((u) => URL.revokeObjectURL(u))
+    current.current = attachments
   }, [attachments])
+  useEffect(() => () => current.current.forEach((a) => URL.revokeObjectURL(a.url)), [])
+
+  // The highlighted option stays in view as the arrows move through a long list.
+  useEffect(() => {
+    if (active) document.getElementById(optionId(listId, active.id))?.scrollIntoView({ block: 'nearest' })
+  }, [active, listId])
 
   // After a pick the caret goes just past the inserted name.
   useEffect(() => {
@@ -140,6 +150,8 @@ export function Composer({ ideaId, kind, gone, onPosted, onGone, onDraft }: Prop
   }
 
   function removePhoto(key: string) {
+    const removed = attachments.find((a) => a.key === key)
+    if (removed) URL.revokeObjectURL(removed.url)
     uploaded.current.delete(key)
     setAttachments((a) => a.filter((x) => x.key !== key))
     setPhotoError(null)
@@ -163,13 +175,18 @@ export function Composer({ ideaId, kind, gone, onPosted, onGone, onDraft }: Prop
         imagePaths.push(path)
       }
       // Only people whose @Name is still in the text are tagged.
-      const taggedIds = tags.filter((t) => text.includes(`@${t.name}`)).map((t) => t.id)
-      await api(`/api/ideas/${ideaId}/comments`, { method: 'POST', json: { body: text.trim(), imagePaths, taggedIds } })
+      const taggedIds = tags.filter((t) => isTagged(text, t.name)).map((t) => t.id)
+      await api(`/api/ideas/${ideaId}/comments`, {
+        method: 'POST',
+        json: { body: text.trim(), imagePaths, taggedIds, clientToken: draftToken.current },
+      })
+      attachments.forEach((a) => URL.revokeObjectURL(a.url))
       setText('')
       setCaret(0)
       setTags([])
       setAttachments([])
       uploaded.current.clear()
+      draftToken.current = crypto.randomUUID()
       setPhotoError(null)
       setBusy(false)
       field.current?.focus()
@@ -177,7 +194,11 @@ export function Composer({ ideaId, kind, gone, onPosted, onGone, onDraft }: Prop
     } catch (err) {
       setBusy(false)
       if (isNotFound(err)) onGone()
-      else setError(err instanceof ApiError && err.status < 500 ? err.message : "We couldn't post that. Your text and photos are still here.")
+      else if (err instanceof ApiError && err.status < 500) {
+        // The server refused the draft as sent. A path it already judged mustn't be reused to repeat that.
+        uploaded.current.clear()
+        setError(err.message)
+      } else setError(err instanceof ApiError && err.status < 500 ? err.message : "We couldn't post that. Your text and photos are still here.")
     }
   }
 
@@ -187,7 +208,7 @@ export function Composer({ ideaId, kind, gone, onPosted, onGone, onDraft }: Prop
         {words.label}
       </label>
       {open && (
-        <MentionMenu id={listId} people={options} activeId={active?.id} reason={words.reason} onPick={pick} />
+        <MentionMenu id={listId} people={options} activeId={active?.id} reason={blockedReason} onPick={pick} />
       )}
       <textarea
         id={`${listId}-field`}

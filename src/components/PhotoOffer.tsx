@@ -2,11 +2,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import { clearPhotoOffer } from '../lib/photoOffer'
+import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
 import { Button } from './Button'
 import { FormError } from './FormError'
 import './PhotoOffer.css'
-
-const TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 
 type Upload = { uploadUrl: string; path: string }
 
@@ -47,11 +46,7 @@ export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
     run(async () => {
       if (!file) return
       const { uploadUrl, path } = await api<Upload>('/api/account/photo', { method: 'POST', json: { contentType: file.type } })
-      const body = new FormData()
-      body.append('cacheControl', '3600')
-      body.append('', file)
-      const res = await fetch(uploadUrl, { method: 'PUT', body, headers: { 'x-upsert': 'false' } })
-      if (!res.ok) throw new Error('Upload failed')
+      await putToSignedUrl(uploadUrl, file)
       await finish(path)
     })
 
@@ -63,17 +58,17 @@ export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
         <span className="visually-hidden">Choose a photo</span>
         <input
           type="file"
-          accept={TYPES.join(',')}
+          accept={PHOTO_TYPES.join(',')}
           onChange={(e) => {
             const chosen = e.target.files?.[0] ?? null
             setFile(chosen)
-            setError(chosen && !TYPES.includes(chosen.type) ? 'Photos can be JPEG, PNG, WebP or GIF.' : null)
+            setError(chosen && !PHOTO_TYPES.includes(chosen.type) ? 'Photos can be JPEG, PNG, WebP or GIF.' : null)
           }}
         />
       </label>
       <FormError>{error}</FormError>
       <div className="photo-offer-actions">
-        <Button busy={busy} disabled={!file || !TYPES.includes(file.type)} onClick={save}>
+        <Button busy={busy} disabled={!file || !PHOTO_TYPES.includes(file.type)} onClick={save}>
           Save photo
         </Button>
         <Button variant="quiet" disabled={busy} onClick={() => run(() => finish(null))}>

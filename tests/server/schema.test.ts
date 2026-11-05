@@ -21,7 +21,7 @@ const COLUMNS: Record<string, string[]> = {
   ideas: ['id', 'occurrence_id', 'recipient_id', 'suggested_by', 'title', 'email_subject', 'group_position',
     'recipient_position', 'decision', 'decided_by', 'decided_at', 'withdrawn_at', 'created_at', 'updated_at'],
   idea_givers: ['idea_id', 'person_id', 'created_at'],
-  comments: ['id', 'idea_id', 'author_id', 'body', 'source', 'email_message_id', 'edited_at', 'deleted_at',
+  comments: ['id', 'idea_id', 'author_id', 'body', 'source', 'email_message_id', 'client_token', 'edited_at', 'deleted_at',
     'created_at', 'updated_at'],
   comment_images: ['id', 'comment_id', 'storage_path', 'content_type', 'created_at'],
   comment_tags: ['comment_id', 'person_id', 'created_at'],

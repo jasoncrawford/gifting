@@ -4,6 +4,7 @@
   padding: 6px;
   max-height: 280px;
   overflow-y: auto;
+  scroll-padding: 6px;
   border-radius: 14px;
   background: var(--calm);
   border: 1.5px solid var(--hairline);

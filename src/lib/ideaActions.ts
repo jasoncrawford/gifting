@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { api } from './api'
+import { sendDecision } from './sendDecision'
 import { eventViewKey, type Decision, type EventView, type GroupIdea } from './events'
 
 export type MoveTo = { afterId?: string; beforeId?: string }
@@ -17,10 +18,6 @@ export const NEXT: Record<Decision, Decision> = { considering: 'yes', yes: 'no',
 
 // Unsunk ideas first, each group in the order it had.
 const sink = (ideas: GroupIdea[]) => [...ideas.filter((i) => !i.sunk), ...ideas.filter((i) => i.sunk)]
-
-// Decisions for one idea go to the server in the order they were tapped.
-const chains = new Map<string, Promise<unknown>>()
-const waiting = new Map<string, number>()
 
 // The things a person does to ideas on the event page. Each changes the list at once and puts it
 // right again from the server if the request fails, saying so through `fail`.
@@ -59,22 +56,11 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
                 },
           ),
         }))
-        waiting.set(idea.id, (waiting.get(idea.id) ?? 0) + 1)
-        const send = () => api(`/api/ideas/${idea.id}/decision`, { method: 'PUT', json: { decision: next, giverIds: [] } })
-        const run = (chains.get(idea.id) ?? Promise.resolve()).catch(() => {}).then(send)
-        chains.set(idea.id, run)
-        run
-          .catch(() => fail("We couldn't save that decision. It's back as it was."))
-          .finally(() => {
-            const left = (waiting.get(idea.id) ?? 1) - 1
-            waiting.set(idea.id, left)
-            // Once the last tap has been answered, take the order and givers from the server.
-            if (left === 0) {
-              chains.delete(idea.id)
-              waiting.delete(idea.id)
-              void refresh()
-            }
-          })
+        // Once the last tap has been answered, take the order and givers from the server.
+        sendDecision(idea.id, next, [], {
+          failed: () => fail("We couldn't save that decision. It's back as it was."),
+          settled: () => void refresh(),
+        })
       },
 
       move(list, id, to, order) {

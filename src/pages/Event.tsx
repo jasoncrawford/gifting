@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
-import { useParams } from 'react-router-dom'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { InviteDialog } from '../components/InviteDialog'
 import { NotFound } from '../components/NotFound'
@@ -144,6 +144,16 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
 }
 
 function Banner({ event, date, past, children }: { event: EventDetail; date: string | undefined; past: boolean; children: ReactNode }) {
+  const { state, pathname, search } = useLocation()
+  const navigate = useNavigate()
+  const heading = useRef<HTMLHeadingElement>(null)
+  // Arriving from somewhere that left the keyboard nowhere (a deleted idea): start at the page's heading.
+  const wanted = !!state?.focusHeading
+  useEffect(() => {
+    if (!wanted) return
+    heading.current?.focus()
+    navigate(pathname + search, { replace: true, state: null })
+  }, [wanted, navigate, pathname, search])
   let when = ''
   if (date) {
     when = past ? `${formatFull(date)}. This occasion has passed, so it can't be changed.` : formatDay(date)
@@ -154,7 +164,7 @@ function Banner({ event, date, past, children }: { event: EventDetail; date: str
       <span className="event-banner-ribbon" aria-hidden="true" />
       <div className="event-banner-row">
         <div className="event-banner-tag">
-          <h1>{event.title}</h1>
+          <h1 ref={heading} tabIndex={-1}>{event.title}</h1>
           {when && <p>{when}</p>}
         </div>
         {children}

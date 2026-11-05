@@ -23,6 +23,9 @@ const TOPPERS: ReactElement[] = [
   <path key="curl" d="M15 18c-2-8 4-12 9-12s11 4 9 12c-2-4-16-4-18 0z" fill="var(--ink)" />,
 ]
 
+// The color a person's avatar is drawn in, for things that should pair with it.
+export const avatarColor = (id: string) => COLORS[hash(id) % COLORS.length]
+
 type Props = {
   person: AvatarPerson
   size?: number
@@ -45,7 +48,7 @@ export function Avatar({ person, size = 40, alone = false }: Props) {
   return (
     <span className="avatar" style={style} {...a11y}>
       <svg viewBox="0 0 48 48" width={size} height={size} aria-hidden="true">
-        <rect width="48" height="48" fill={COLORS[h % COLORS.length]} />
+        <rect width="48" height="48" fill={avatarColor(person.id)} />
         <path d="M6 48c0-10 8-15 18-15s18 5 18 15z" fill="var(--white)" opacity="0.7" />
         <circle cx="24" cy="25" r="10" fill="var(--white)" opacity="0.92" />
         <circle cx="20" cy="24" r="1.6" fill="var(--ink)" />

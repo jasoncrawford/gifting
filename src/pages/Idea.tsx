@@ -1,11 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, LinkButton } from '../components/Button'
 import { CommentBubble } from '../components/CommentBubble'
 import { Composer } from '../components/Composer'
 import { DecisionPanel } from '../components/DecisionPanel'
-import { DeleteIdeaDialog } from '../components/DeleteIdeaDialog'
+import { DeleteMenu } from '../components/DeleteMenu'
 import { FormError } from '../components/FormError'
 import { IdeaTitle } from '../components/IdeaTitle'
 import { NotFound } from '../components/NotFound'
@@ -51,10 +51,9 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const [hasDraft, setHasDraft] = useState(false)
   const [deleted, setDeleted] = useState(false)
   const [posted, setPosted] = useState(false)
-  const [asking, setAsking] = useState(false)
   const [problem, setProblem] = useState<string | null>(null)
-  const deleteButton = useRef<HTMLButtonElement>(null)
-  const wasAsking = useRef(false)
+  const noteField = useRef<HTMLTextAreaElement>(null)
+  const commentField = useRef<HTMLTextAreaElement>(null)
   const notesId = useId()
   const commentsId = useId()
 
@@ -68,18 +67,18 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const onGone = useCallback(() => setDeleted(true), [])
   const onDraft = useCallback((has: boolean) => setHasDraft(has), [])
 
-  // Once the dialog has closed without deleting, the keyboard goes back to the button that opened it.
-  useEffect(() => {
-    if (wasAsking.current && !asking) deleteButton.current?.focus()
-    wasAsking.current = asking
-  }, [asking])
+  // A deleted comment leaves the keyboard nowhere, so it goes to the box for writing the next one.
+  const onRemoved = (noun: 'comment' | 'note') => {
+    ;(noun === 'note' ? noteField : commentField).current?.focus()
+    refresh()
+  }
 
   if (missing && !gone) return <NotFound />
 
   const detail = event.data
   const earlier = !!detail && context.occurrenceId !== detail.occurrenceId
-  // Nothing can change once the occasion has passed. While that is unknown, nothing is offered.
-  const readOnly = detail ? detail.isPast || earlier : !event.isError
+  // Nothing can change once the occasion has passed. While that is unknown, or couldn't be found out, nothing is offered.
+  const readOnly = detail ? detail.isPast || earlier : true
   const eventPath = earlier ? `/events/${context.eventId}/o/${context.occurrenceId}` : `/events/${context.eventId}`
   const recipient = context.recipient.name
   const idea = page.idea
@@ -121,12 +120,13 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
     ) : (
       <div className="idea-thread">
         {list.map((c) => (
-          <CommentBubble key={c.id} comment={c} noun={noun} readOnly={readOnly || gone} onChanged={refresh} onGone={refresh} />
+          <CommentBubble key={c.id} comment={c} noun={noun} readOnly={readOnly || gone} onChanged={refresh} onRemoved={() => onRemoved(noun)} onGone={refresh} />
         ))}
       </div>
     )
 
-  const threadProblem = thread.isError && (
+  // A deleted idea says so once; its thread failing to load too is the same news.
+  const threadProblem = thread.isError && !gone && (
     <div className="idea-problem">
       <p role="alert">We couldn't load the {mine ? 'notes' : 'thread'}.</p>
       <Button onClick={() => void thread.refetch()}>Try again</Button>
@@ -153,6 +153,9 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
         {group?.withdrawn && <p className="idea-tag">{recipient} changed their mind</p>}
       </div>
       {explainer && <p className="idea-explainer">{explainer}</p>}
+      {!detail && event.isError && !gone && (
+        <p className="idea-explainer">We couldn't check this event, so nothing can be changed here. Reload to try again.</p>
+      )}
 
       {!readOnly && !gone && (mine || canDelete) && (
         <div className="idea-actions">
@@ -162,9 +165,12 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
             </Button>
           )}
           {canDelete && (
-            <Button ref={deleteButton} variant="secondary" onClick={() => setAsking(true)}>
-              Delete idea
-            </Button>
+            <DeleteMenu
+              title={idea.title}
+              variant={mine ? 'recipient' : 'group'}
+              ideaId={ideaId}
+              onDeleted={() => navigate(eventPath, { state: { focusHeading: true } })}
+            />
           )}
         </div>
       )}
@@ -178,7 +184,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
               {threadProblem}
               {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
               {mine && !readOnly && (
-                <Composer ideaId={ideaId} kind="note" gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
+                <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
               )}
             </section>
           )}
@@ -188,7 +194,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
               {threadProblem}
               {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
               {!readOnly && (
-                <Composer ideaId={ideaId} kind="comment" gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
+                <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
               )}
             </section>
           )}
@@ -203,14 +209,6 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
         )}
       </div>
 
-      {asking && (
-        <DeleteIdeaDialog
-          variant={mine ? 'recipient' : 'group'}
-          ideaId={ideaId}
-          onDeleted={() => navigate(eventPath)}
-          onClose={() => setAsking(false)}
-        />
-      )}
     </div>
   )
 }

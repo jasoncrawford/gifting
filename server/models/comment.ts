@@ -19,7 +19,7 @@ export const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/gif': 'gif',
 }
 export const TAGS_MAX = 50
-const UNIQUE_VIOLATION = '23505'
+export const UNIQUE_VIOLATION = '23505'
 // A path the upload route handed out for this idea and author, and nothing else.
 const imagePath = (ideaId: string, authorId: string) =>
   new RegExp(`^${ideaId}/${authorId}/${UUID_PATTERN}\\.(${Object.values(IMAGE_EXTENSIONS).join('|')})$`)
@@ -35,7 +35,7 @@ export type CommentView = {
   source: 'web' | 'email'
   createdAt: string
   editedAt: string | null
-  images: { url: string; contentType: string }[]
+  images: { id: string; url: string; contentType: string }[]
   tags: PersonRef[]
   mine: boolean
 }
@@ -63,13 +63,15 @@ export type PostInput = {
   taggedIds: string[]
   source: 'web' | 'email'
   emailMessageId?: string
+  // From the browser, once per draft. Unique per author.
+  clientToken?: string
 }
 
 // Plain text, trimmed. NUL can't be stored, so it goes.
 export function cleanBody(value: unknown): string {
-  if (typeof value !== 'string') throw bad('Write a comment or add a photo.')
+  if (typeof value !== 'string') throw bad('Write something or add a photo.')
   const body = value.replace(/\u0000/g, '').trim()
-  if ([...body].length > BODY_MAX) throw bad(`Keep comments to ${BODY_MAX.toLocaleString('en-US')} characters or fewer.`)
+  if ([...body].length > BODY_MAX) throw bad(`Keep it to ${BODY_MAX.toLocaleString('en-US')} characters or fewer.`)
   return body
 }
 
@@ -98,6 +100,12 @@ export class Comment {
     const found = await Idea.resolve(viewer, row?.idea_id ?? NO_IDEA, db)
     if (!row || !found || !canSeeComment(viewer.id, found.facts, row.author_id)) return null
     return { comment: Comment.fromRow(row), ...found }
+  }
+
+  // The comment this author already made from this draft, if any.
+  static async byToken(authorId: string, clientToken: string, db: Db = sql): Promise<Comment | null> {
+    const [row] = await db<Row[]>`select * from comments where author_id = ${authorId} and client_token = ${clientToken} and deleted_at is null`
+    return row ? Comment.fromRow(row) : null
   }
 
   // What `viewer` may read of an idea's thread: the recipient's notes, and, unless the viewer is
@@ -144,8 +152,8 @@ export class Comment {
   private static async views(viewer: Person, rows: Row[], db: Db): Promise<CommentView[]> {
     if (rows.length === 0) return []
     const ids = rows.map((r) => r.id)
-    const images = await db<{ comment_id: string; storage_path: string; content_type: string }[]>`
-      select comment_id, storage_path, content_type from comment_images
+    const images = await db<{ id: string; comment_id: string; storage_path: string; content_type: string }[]>`
+      select id, comment_id, storage_path, content_type from comment_images
       where comment_id in ${db(ids)} order by created_at, id`
     const tags = await db<{ comment_id: string; person_id: string }[]>`
       select comment_id, person_id from comment_tags where comment_id in ${db(ids)} order by created_at, person_id`
@@ -170,7 +178,7 @@ export class Comment {
         editedAt: r.edited_at?.toISOString() ?? null,
         images: images
           .filter((i) => i.comment_id === r.id && urls.has(i.storage_path))
-          .map((i) => ({ url: urls.get(i.storage_path)!, contentType: i.content_type })),
+          .map((i) => ({ id: i.id, url: urls.get(i.storage_path)!, contentType: i.content_type })),
         tags: tags.filter((t) => t.comment_id === r.id).flatMap((t) => people.get(t.person_id) ?? []).map(personRef),
         mine: r.author_id === viewer.id,
       }]
@@ -182,7 +190,7 @@ export class Comment {
   // transaction: it talks to storage, and a connection mustn't wait on that. A storage outage throws.
   static async verifyImages(ideaId: string, authorId: string, paths: string[]): Promise<VerifiedImage[]> {
     if (paths.length === 0) return []
-    if (paths.length > IMAGES_MAX) throw bad(`Add up to ${IMAGES_MAX} photos to a comment.`)
+    if (paths.length > IMAGES_MAX) throw bad(`Add up to ${IMAGES_MAX} photos.`)
     const unique = [...new Set(paths)]
     if (!unique.every((p) => imagePath(ideaId, authorId).test(p))) throw reupload()
     return Promise.all(
@@ -223,14 +231,14 @@ export class Comment {
     const { idea, facts } = found
     const body = cleanBody(input.body)
     const { images } = input
-    if (!body && images.length === 0) throw bad('Write a comment or add a photo.')
+    if (!body && images.length === 0) throw bad('Write something or add a photo.')
     const taggedIds = await Comment.checkedTags(idea, author, facts, input.taggedIds, ctx.tx)
 
     let row: Row
     try {
       ;[row] = await ctx.tx<Row[]>`
-        insert into comments (idea_id, author_id, body, source, email_message_id, created_at, updated_at)
-        values (${idea.id}, ${author.id}, ${body}, ${source}, ${input.emailMessageId ?? null}, ${ctx.now}, ${ctx.now})
+        insert into comments (idea_id, author_id, body, source, email_message_id, client_token, created_at, updated_at)
+        values (${idea.id}, ${author.id}, ${body}, ${source}, ${input.emailMessageId ?? null}, ${input.clientToken ?? null}, ${ctx.now}, ${ctx.now})
         returning *`
     } catch (err) {
       // The idea was deleted after it was looked up: the same answer as for any missing idea.

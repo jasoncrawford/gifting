@@ -1,6 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { api, ApiError } from './api'
+import { sendDecision } from './sendDecision'
 import type { Decision, GroupIdea, OwnIdea, PersonRef } from './events'
 
 // What the page around an idea needs. None of it is hidden from the recipient of an own idea.
@@ -21,7 +22,7 @@ export type CommentView = {
   source: 'web' | 'email'
   createdAt: string
   editedAt: string | null
-  images: { url: string; contentType: string }[]
+  images: { id: string; url: string; contentType: string }[]
   tags: PersonRef[]
   mine: boolean
 }
@@ -67,10 +68,6 @@ export function refreshIdea(queryClient: QueryClient, ideaId: string, eventId: s
   ])
 }
 
-// Decisions for one idea go to the server in the order they were chosen.
-const chains = new Map<string, Promise<unknown>>()
-const waiting = new Map<string, number>()
-
 export type DecisionActions = {
   // Shows the choice at once and saves it. `fail` is told if it couldn't be saved.
   decide: (next: Decision, givers: PersonRef[]) => void
@@ -88,26 +85,11 @@ export function useDecision(ideaId: string, eventId: string, fail: (message: str
         queryClient.setQueryData<IdeaPage>(key, (page) =>
           page?.access === 'group' ? { ...page, idea: { ...page.idea, decision: next, givers: next === 'yes' ? givers : [] } } : page,
         )
-        waiting.set(ideaId, (waiting.get(ideaId) ?? 0) + 1)
-        const send = () =>
-          api(`/api/ideas/${ideaId}/decision`, {
-            method: 'PUT',
-            json: { decision: next, giverIds: next === 'yes' ? givers.map((g) => g.id) : [] },
-          })
-        const run = (chains.get(ideaId) ?? Promise.resolve()).catch(() => {}).then(send)
-        chains.set(ideaId, run)
-        run
-          .catch((err) => fail(isNotFound(err) ? null : "We couldn't save that decision. It's back as it was."))
-          .finally(() => {
-            const left = (waiting.get(ideaId) ?? 1) - 1
-            waiting.set(ideaId, left)
-            // Once the last choice has been answered, take the truth from the server, whatever happened.
-            if (left === 0) {
-              chains.delete(ideaId)
-              waiting.delete(ideaId)
-              void refreshIdea(queryClient, ideaId, eventId)
-            }
-          })
+        // Once the last choice has been answered, take the truth from the server, whatever happened.
+        sendDecision(ideaId, next, givers.map((g) => g.id), {
+          failed: (err) => fail(isNotFound(err) ? null : "We couldn't save that decision. It's back as it was."),
+          settled: () => void refreshIdea(queryClient, ideaId, eventId),
+        })
       },
     }),
     [queryClient, ideaId, eventId, fail],

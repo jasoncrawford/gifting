@@ -702,6 +702,89 @@ describe('Comment.post for email', () => {
 })
 
 describe('review fixes', () => {
+  it('words its refusals without the word comment, since a recipient may read them', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const blank = await post(t.alex, idea.id, { body: '  ' })
+    const long = await post(t.alex, idea.id, { body: 'x'.repeat(10_001) })
+    const paths = Array.from({ length: 11 }, () => `${idea.id}/${f.people.alex.id}/${randomUUID()}.png`)
+    const many = await post(t.alex, idea.id, { body: 'x', imagePaths: paths })
+    const mine = await post(t.alex, idea.id, { body: 'fine' })
+    const editBlank = await edit(t.alex, mine.json.id, { body: ' ' })
+    expect(blank.json.error).toBe('Write something or add a photo.')
+    expect(long.json.error).toBe('Keep it to 10,000 characters or fewer.')
+    expect(many.json.error).toBe('Add up to 10 photos.')
+    expect(editBlank.json.error).toBe('Write something or add a photo.')
+    for (const r of [blank, long, many, editBlank]) expect(r.json.error).not.toMatch(/comment/i)
+  })
+
+  it('gives each photo a stable id of its own, apart from its changing address', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const path = await uploadFor(t.alex, idea, f.people.alex.id)
+    const made = await post(t.alex, idea.id, { body: '', imagePaths: [path] })
+    const [row] = await sql`select id from comment_images where comment_id = ${made.json.id}`
+    const first = (await list(t.sam, idea.id)).json.comments.find((c: any) => c.id === made.json.id)
+    const second = (await list(t.sam, idea.id)).json.comments.find((c: any) => c.id === made.json.id)
+    expect(first.images[0].id).toBe(row.id)
+    expect(second.images[0].id).toBe(row.id)
+  })
+
+  it('treats a repeated clientToken as the same post: 200, the same comment, no second row or mail', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const sent = captureMail()
+    const clientToken = randomUUID()
+    const first = await post(t.alex, idea.id, { body: 'Once only', clientToken })
+    expect(first.status).toBe(201)
+    await flushOutbox(100, new Date())
+    const mails = sent.length
+    const outbox = (await sql`select count(*)::int as n from email_outbox where kind = 'comment'`)[0].n
+    expect(outbox).toBeGreaterThan(0)
+
+    const again = await post(t.alex, idea.id, { body: 'Once only', clientToken })
+    expect(again.status).toBe(200)
+    expect(again.json.id).toBe(first.json.id)
+    await flushOutbox(100, new Date())
+    expect(sent.length).toBe(mails)
+    expect((await sql`select count(*)::int as n from email_outbox where kind = 'comment'`)[0].n).toBe(outbox)
+    expect((await sql`select count(*)::int as n from comments where idea_id = ${idea.id} and body = 'Once only'`)[0].n).toBe(1)
+    expect((await sql`select count(*)::int as n from activity_log where idea_id = ${idea.id} and kind = 'comment_added'`)[0].n).toBe(1)
+  })
+
+  it('keeps tokens per author, ignores a missing one, refuses a malformed one, and survives two at once', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const clientToken = randomUUID()
+    const a = await post(t.alex, idea.id, { body: 'a', clientToken })
+    const s = await post(t.sam, idea.id, { body: 's', clientToken })
+    expect([a.status, s.status]).toEqual([201, 201])
+    expect(a.json.id).not.toBe(s.json.id)
+    expect((await post(t.alex, idea.id, { body: 'x' })).status).toBe(201)
+    expect((await post(t.alex, idea.id, { body: 'x' })).status).toBe(201)
+    for (const bad of ['nope', 5, '']) expect((await post(t.alex, idea.id, { body: 'x', clientToken: bad })).status).toBe(400)
+
+    const racing = randomUUID()
+    const both = await Promise.all([post(t.alex, idea.id, { body: 'r', clientToken: racing }), post(t.alex, idea.id, { body: 'r', clientToken: racing })])
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201])
+    expect(both[0].json.id).toBe(both[1].json.id)
+    expect((await sql`select count(*)::int as n from comments where client_token = ${racing}`)[0].n).toBe(1)
+  })
+
+  it('does not hand back a comment from another idea for a reused token', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const clientToken = randomUUID()
+    const first = await post(t.alex, f.ideas.scarfForPriya.id, { body: 'here', clientToken })
+    const other = await post(t.alex, f.ideas.dollhouseForZoe.id, { body: 'there', clientToken })
+    expect(first.status).toBe(201)
+    expect(other.status).toBe(400)
+  })
+
   it('lets a person opt out of an idea, be tagged, get one mail, and stay opted out', async () => {
     const f: Any = await christmasFixture()
     const t = await tokens(f)

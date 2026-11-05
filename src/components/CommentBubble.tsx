@@ -2,19 +2,10 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import type { CommentView } from '../lib/idea'
 import { linkify } from '../lib/linkify'
-import { Avatar } from './Avatar'
+import { Avatar, avatarColor } from './Avatar'
 import { Button } from './Button'
 import { FormError } from './FormError'
 import './CommentBubble.css'
-
-const TINTS = ['--pink', '--lilac', '--mint', '--sky']
-
-// The same person always gets the same tint.
-function tintFor(id: string): string {
-  let h = 0
-  for (const ch of id) h = (h * 31 + ch.charCodeAt(0)) >>> 0
-  return `var(${TINTS[h % TINTS.length]})`
-}
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
 
@@ -26,6 +17,19 @@ function whenLabel(iso: string, now = new Date()): string {
   return new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', ...year }).format(at)
 }
 
+// A signed photo address lasts an hour; one older than this is swapped for the fresh one on the next fetch.
+const PHOTO_REFRESH_MS = 40 * 60 * 1000
+
+// A photo that keeps the address it first loaded with, so a refetch of the thread (which signs new
+// addresses) doesn't make the browser load it again. The box is sized before it loads, so nothing moves.
+function Photo({ image, alt }: { image: CommentView['images'][number]; alt: string }) {
+  const [shown, setShown] = useState({ url: image.url, at: Date.now() })
+  if (image.url !== shown.url && Date.now() - shown.at > PHOTO_REFRESH_MS) setShown({ url: image.url, at: Date.now() })
+  // The kept address stopped working: take the newest.
+  const swap = () => image.url !== shown.url && setShown({ url: image.url, at: Date.now() })
+  return <img src={shown.url} alt={alt} loading="lazy" onError={swap} />
+}
+
 type Props = {
   comment: CommentView
   // What it is called to its writer: the recipient's own are notes, and say nothing about comments.
@@ -34,13 +38,15 @@ type Props = {
   readOnly: boolean
   // Called after the thread has changed, to refresh what depends on it.
   onChanged: () => void
+  // The comment was deleted by its author.
+  onRemoved: () => void
   onGone: () => void
 }
 
 type Mode = 'read' | 'edit' | 'confirm'
 
 // One comment: avatar, name, time, text with links, photos, and for its author edit and delete.
-export function CommentBubble({ comment, noun, readOnly, onChanged, onGone }: Props) {
+export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, onGone }: Props) {
   const [mode, setMode] = useState<Mode>('read')
   const [draft, setDraft] = useState(comment.body)
   const [busy, setBusy] = useState(false)
@@ -48,11 +54,13 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onGone }: Pr
   const editor = useRef<HTMLTextAreaElement>(null)
   const editButton = useRef<HTMLButtonElement>(null)
   const deleteButton = useRef<HTMLButtonElement>(null)
+  const keepButton = useRef<HTMLButtonElement>(null)
   const returnTo = useRef<'edit' | 'delete' | null>(null)
   const nameId = useId()
 
   useEffect(() => {
     if (mode === 'edit') editor.current?.focus()
+    else if (mode === 'confirm') keepButton.current?.focus()
     else if (returnTo.current === 'edit') editButton.current?.focus()
     else if (returnTo.current === 'delete') deleteButton.current?.focus()
     if (mode === 'read') returnTo.current = null
@@ -82,14 +90,16 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onGone }: Pr
   const remove = () =>
     run(async () => {
       await api(`/api/comments/${comment.id}`, { method: 'DELETE' })
-      onChanged()
+      onRemoved()
     })
 
-  const tint = comment.author.id ? tintFor(comment.author.id) : 'var(--mint)'
+  const note = noun === 'note'
+  // A person's bubble is the color of their avatar; a note is butter.
+  const tint = note ? 'var(--butter)' : avatarColor(comment.author.id)
   return (
     <article className="bubble-row" aria-labelledby={nameId}>
-      <Avatar person={comment.author} size={44} />
-      <div className="bubble" style={{ ['--bubble-tint' as string]: tint }}>
+      <Avatar person={comment.author} size={note ? 52 : 44} />
+      <div className={note ? 'bubble bubble-note' : 'bubble'} style={{ ['--bubble-tint' as string]: tint }}>
         <div className="bubble-head">
           <strong id={nameId}>{comment.author.name}</strong>
           <time dateTime={comment.createdAt}>{whenLabel(comment.createdAt)}</time>
@@ -127,7 +137,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onGone }: Pr
             {comment.images.length > 0 && (
               <div className="bubble-photos">
                 {comment.images.map((image) => (
-                  <img key={image.url} src={image.url} alt={`Photo from ${comment.author.name}`} loading="lazy" />
+                  <Photo key={image.id} image={image} alt={`Photo from ${comment.author.name}`} />
                 ))}
               </div>
             )}
@@ -153,6 +163,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onGone }: Pr
                 Delete {noun}
               </Button>
               <Button
+                ref={keepButton}
                 variant="secondary"
                 disabled={busy}
                 onClick={() => {

@@ -3,9 +3,9 @@ import { Hono } from 'hono'
 import { afterResponse, atLeast } from '../background.js'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
-import { HttpError, badRequest as bad, hiddenError as hidden, notFound, readJson } from '../http.js'
+import { HttpError, badRequest as bad, hiddenError as hidden, isUuid, notFound, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
-import { Comment, IMAGE_BUCKET, IMAGE_EXTENSIONS, cleanBody } from '../models/comment.js'
+import { Comment, IMAGE_BUCKET, IMAGE_EXTENSIONS, UNIQUE_VIOLATION, cleanBody } from '../models/comment.js'
 import { Idea } from '../models/idea.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { Subscription } from '../models/subscription.js'
@@ -42,14 +42,36 @@ commentRoutes.post('/ideas/:id/comments', async (c) => {
   const text = cleanBody(body.body)
   const imagePaths = idList(body.imagePaths, 'Photos')
   const taggedIds = idList(body.taggedIds, 'Tags')
+  const clientToken = body.clientToken
+  if (clientToken !== undefined && (typeof clientToken !== 'string' || !isUuid(clientToken))) throw bad('Something went wrong. Try again.')
   const at = now()
+  // A draft already posted answers with its comment, and sends nothing more.
+  const earlier = async () => {
+    if (!clientToken) return null
+    const found = await Comment.byToken(viewer.id, clientToken)
+    if (found && found.ideaId !== id) throw bad('Something went wrong. Try again.')
+    return found
+  }
   const run = async () => {
+    const repeat = await earlier()
+    if (repeat) return { made: repeat, repeated: true }
     // Storage is asked before the transaction opens; post re-checks the author's access inside it.
     const images = await Comment.verifyImages(id, viewer.id, imagePaths)
-    return mutate((ctx) => Comment.post(ctx, { idea: first.idea, author: viewer, body: text, images, taggedIds, source: 'web' }), { now: at })
+    try {
+      const made = await mutate(
+        (ctx) => Comment.post(ctx, { idea: first.idea, author: viewer, body: text, images, taggedIds, source: 'web', clientToken }),
+        { now: at },
+      )
+      return { made, repeated: false }
+    } catch (err) {
+      // Two posts of one draft at the same moment: the loser gets the winner's comment.
+      const raced = (err as { code?: string }).code === UNIQUE_VIOLATION && (await earlier())
+      if (raced) return { made: raced, repeated: true }
+      throw err
+    }
   }
-  const made = await (first.access === 'own' ? atLeast(OWN_ACTION_FLOOR_MS, run) : run())
-  return c.json({ id: made.id }, 201)
+  const { made, repeated } = await (first.access === 'own' ? atLeast(OWN_ACTION_FLOOR_MS, run) : run())
+  return c.json({ id: made.id }, repeated ? 200 : 201)
 })
 
 // A comment's author may change or remove it. Someone who can read it but didn't write it is told
@@ -75,7 +97,7 @@ commentRoutes.patch('/comments/:id', async (c) => {
         const found = await Comment.resolve(viewer, id, ctx.tx)
         if (!found) throw hidden()
         if (found.comment.authorId !== viewer.id) throw notAuthor()
-        if (!text && !(await found.comment.hasImages(ctx.tx))) throw bad('Write a comment or add a photo.')
+        if (!text && !(await found.comment.hasImages(ctx.tx))) throw bad('Write something or add a photo.')
         if (!(await found.comment.edit(text, at, ctx.tx))) throw hidden()
         ctx.signal({
           kind: 'comment_changed', eventId: found.idea.eventId, ideaId: found.idea.id, actorId: viewer.id, idea: found.facts,

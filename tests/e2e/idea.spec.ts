@@ -36,6 +36,14 @@ async function open(page: Page, who: FixturePerson, id: string) {
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 }
 
+// Deleting an idea is behind the small menu beside its other actions.
+const ideaMenu = (page: Page, title: string) => page.getByRole('button', { name: `More actions for ${title}` })
+const menuDelete = (page: Page) => page.locator('.delete-menu-list').getByRole('button', { name: 'Delete' })
+async function deleteIdea(page: Page, title: string) {
+  await ideaMenu(page, title).click()
+  await menuDelete(page).click()
+}
+
 const region = (page: Page, name: string) => page.getByRole('region', { name })
 const comment = (page: Page, text: string | RegExp) => page.getByRole('article').filter({ hasText: text })
 const box = (page: Page, label: string) => page.getByRole('textbox', { name: label })
@@ -100,9 +108,17 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('button', { name: 'Add note' })).toBeVisible()
       await expect(page.getByRole('button', { name: 'Rename' })).toBeVisible()
       await expect(page.getByRole('button', { name: 'I changed my mind' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Delete idea' })).toBeVisible()
+      await expect(ideaMenu(page, 'Waterproof boots')).toBeVisible()
       await expect(page.getByText(OWN_EXPLAINER)).toHaveCount(0)
       await expect(page.locator('.idea-explainer')).toHaveCount(0)
+      // Neither are they in what she is told when a note can't be posted.
+      await box(page, 'Add a note').fill('x'.repeat(10_001))
+      await page.getByRole('button', { name: 'Add note' }).click()
+      await expect(page.getByRole('alert')).toContainText('Keep it to 10,000 characters or fewer.')
+      await box(page, 'Add a note').fill('')
+      await page.locator('input[type="file"]').setInputFiles(Array.from({ length: 11 }, (_, i) => png(`p${i}.png`)))
+      await expect(page.getByText('Add up to 10 photos.', { exact: true })).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Photos to post' }).getByRole('listitem')).toHaveCount(10)
       // Others' words and the decision aren't in what she is given, as text, markup or requests.
       const main = page.getByRole('main')
       const text = await main.innerText()
@@ -139,13 +155,14 @@ test("Sam on another person's idea sees the other explainer, and Alex can delete
   await expect(page.getByText(/Priya's notes/)).toHaveCount(0)
   await expect(region(page, 'Comments').getByText('The grey one from that shop on Main Street.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Rename' })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Delete idea' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^More actions/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'I changed my mind' })).toHaveCount(0)
   await expectAccessible(page)
 
   await open(page, f.people.alex, f.ideas.scarfForPriya.id)
   await expect(page.getByText("For Priya, suggested by you")).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Delete idea' })).toBeVisible()
+  await expect(ideaMenu(page, 'Wool scarf')).toBeVisible()
+  await expect(menuDelete(page)).toHaveCount(0)
 })
 
 test("Priya gets the standard not-found page for an idea hidden from her, the same as for an unknown one", async ({ page }) => {
@@ -331,6 +348,38 @@ test('the mention list works from the keyboard: arrows move, Enter picks, Escape
   expect(await input.getAttribute('aria-activedescendant')).toBeNull()
 })
 
+for (const { who, label, field } of [
+  { who: 'sam', label: 'a comment', field: 'Add a comment' },
+  { who: 'priya', label: 'a note', field: 'Add a note' },
+] as const) {
+  test(`the full list of people keeps the active option in view and passes the accessibility check, for ${label}`, async ({ page }) => {
+    const f = await seed('christmas')
+    await quiet(f.people[who])
+    await open(page, f.people[who], f.ideas.bootsForPriya.id)
+    const input = box(page, field)
+    const menu = page.getByRole('listbox', { name: 'People to tag' })
+    await input.pressSequentially('@')
+    const options = menu.getByRole('option')
+    await expect(options).toHaveCount(7)
+    // Taller than the list: it scrolls, and a keyboard user who can't see a row can't choose it.
+    expect(await menu.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
+    await expectAccessible(page)
+    for (let step = 0; step < 6; step++) {
+      await input.press('ArrowDown')
+      const inside = await menu.evaluate((el) => {
+        const row = document.getElementById(el.closest('.composer')!.querySelector('textarea')!.getAttribute('aria-activedescendant')!)!
+        const [a, b] = [row.getBoundingClientRect(), el.getBoundingClientRect()]
+        return a.top >= b.top - 1 && a.bottom <= b.bottom + 1
+      })
+      expect(inside).toBe(true)
+    }
+    // And back to the top.
+    for (let step = 0; step < 6; step++) await input.press('ArrowUp')
+    expect(await menu.evaluate((el) => el.scrollTop)).toBe(0)
+    await expectAccessible(page)
+  })
+}
+
 test('removing the @Name text drops the tag; a name typed without picking is not a tag', async ({ page }) => {
   const f = await seed('christmas')
   await quiet(f.people.sam)
@@ -342,6 +391,24 @@ test('removing the @Name text drops the tag; a name typed without picking is not
   const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/comments'))
   await page.getByRole('button', { name: 'Post comment' }).click()
   expect((await sent).postDataJSON()).toMatchObject({ body: 'hello Ruth, and @Walt too', taggedIds: [] })
+})
+
+test('a picked name counts as a tag only as a whole word: @Ruthless is not @Ruth', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const input = box(page, 'Add a comment')
+  const tagsSent = async (text: string) => {
+    await input.pressSequentially('@Ru')
+    await input.press('Enter')
+    await input.fill(text)
+    const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/comments'))
+    await page.getByRole('button', { name: 'Post comment' }).click()
+    return (await sent).postDataJSON().taggedIds
+  }
+  expect(await tagsSent('so @Ruthless of them')).toEqual([])
+  await expect(comment(page, 'so @Ruthless of them')).toBeVisible()
+  expect(await tagsSent('thanks (@Ruth), and @Ruth.')).toEqual([f.people.ruth.id])
 })
 
 test('links in comments are clickable with rel set, and markup shows as text', async ({ page }) => {
@@ -420,7 +487,7 @@ test('photos must be JPEG, PNG, WebP or GIF, up to 10 MB, and ten at most', asyn
   await expect(thumbs).toHaveCount(0)
 
   await files.setInputFiles(Array.from({ length: 11 }, (_, i) => png(`p${i}.png`)))
-  await expect(page.getByRole('alert')).toHaveText('Add up to 10 photos to a comment.')
+  await expect(page.getByRole('alert')).toHaveText('Add up to 10 photos.')
   await expect(thumbs).toHaveCount(10)
   await page.getByRole('button', { name: 'Remove p0.png' }).click()
   await expect(page.getByRole('alert')).toHaveCount(0)
@@ -497,6 +564,9 @@ test('a draft survives the idea being deleted: Post says so, with the text still
   await expect(draft).toBeVisible()
   await expect(draft).toHaveValue('Half of a long thought')
   await expect(page.getByRole('button', { name: 'Post comment' })).toHaveCount(0)
+  // The thread failing to load is the same news, so it is not said again.
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByRole('alert')).toHaveCount(1)
   // Selectable: the text can be selected and copied.
   await draft.click()
   await page.keyboard.press('ControlOrMeta+a')
@@ -517,6 +587,8 @@ test('the same when the page finds out another way, and with no draft it is the 
   await region(page, 'Decision').getByRole('button', { name: 'No', exact: true }).click()
   await expect(page.getByRole('alert').filter({ hasText: 'This idea was deleted' })).toBeVisible()
   await expect(box(page, 'Add a comment')).toHaveValue('Typing away')
+  await page.waitForLoadState('networkidle')
+  await expect(page.getByRole('alert')).toHaveCount(1)
 
   const g = await seed('christmas')
   await quiet(g.people.sam)
@@ -610,26 +682,30 @@ test('Priya changes her mind and puts it back; the group sees the tag; deleting 
   await expect(page.getByRole('button', { name: 'I changed my mind' })).toBeFocused()
   await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('text-decoration-line', 'none')
 
-  await page.getByRole('button', { name: 'Delete idea' }).click()
+  await deleteIdea(page, 'Waterproof boots')
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText(RECIPIENT_DELETE, { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: 'Delete for everyone' }).click()
   await expect(page).toHaveURL(`/events/${f.eventId}`)
   await expect(page.getByRole('link', { name: 'Waterproof boots' })).toHaveCount(0)
+  // The keyboard lands on the page's heading, not nowhere.
+  await expect(page.getByRole('heading', { level: 1, name: 'Christmas' })).toBeFocused()
 })
 
 test('deleting from the idea page uses the group wording and returns to the event', async ({ page }) => {
   const f = await seed('christmas')
   await quiet(f.people.alex)
   await open(page, f.people.alex, f.ideas.scarfForPriya.id)
-  const trigger = page.getByRole('button', { name: 'Delete idea' })
+  const trigger = ideaMenu(page, 'Wool scarf')
+  await expect(menuDelete(page)).toHaveCount(0)
   await trigger.click()
+  await menuDelete(page).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByText(GROUP_DELETE, { exact: true })).toBeVisible()
   await page.keyboard.press('Escape')
   await expect(dialog).toHaveCount(0)
   await expect(trigger).toBeFocused()
-  await trigger.click()
+  await deleteIdea(page, 'Wool scarf')
   await dialog.getByRole('button', { name: 'Delete for everyone' }).click()
   await expect(page).toHaveURL(`/events/${f.eventId}`)
   await expect(page.getByRole('link', { name: 'Wool scarf' })).toHaveCount(0)
@@ -644,6 +720,12 @@ test('a comment can be edited, marked edited, and deleted after a small confirma
   await expect(theirs.getByRole('button', { name: /Edit|Delete/ })).toHaveCount(0)
   await expect(mine.getByText('edited')).toHaveCount(0)
 
+  // The small buttons are still big enough to touch.
+  for (const name of ['Edit', 'Delete']) {
+    const size = (await mine.getByRole('button', { name }).boundingBox())!
+    expect(size.width).toBeGreaterThanOrEqual(44)
+    expect(size.height).toBeGreaterThanOrEqual(44)
+  }
   await mine.getByRole('button', { name: 'Edit' }).click()
   const editor = mine.getByRole('textbox', { name: 'Edit comment' })
   await expect(editor).toBeFocused()
@@ -662,11 +744,15 @@ test('a comment can be edited, marked edited, and deleted after a small confirma
   const target = comment(page, 'She likes green best')
   await target.getByRole('button', { name: 'Delete' }).click()
   await expect(target.getByText('Delete this comment?')).toBeVisible()
+  // The keyboard moves to the safe choice when the question appears.
+  await expect(target.getByRole('button', { name: 'Keep it' })).toBeFocused()
   await target.getByRole('button', { name: 'Keep it' }).click()
   await expect(target.getByRole('button', { name: 'Delete' })).toBeFocused()
   await target.getByRole('button', { name: 'Delete' }).click()
   await target.getByRole('button', { name: 'Delete comment' }).click()
   await expect(comment(page, 'She likes green best')).toHaveCount(0)
+  // Nothing is left to hold the keyboard, so it goes to the box for the next one.
+  await expect(box(page, 'Add a comment')).toBeFocused()
   await expectAccessible(page)
 })
 
@@ -684,7 +770,7 @@ test('a past occurrence is read-only: no composer, decision, toggle or controls'
   await expect(page.getByText('Yes, from Walt')).toBeVisible()
   await expect(page.getByRole('textbox')).toHaveCount(0)
   await expect(page.getByRole('checkbox')).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /^(Yes|No|Considering|Rename|Delete idea|Post comment)/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Yes|No|Considering|Rename|More actions|Post comment)/ })).toHaveCount(0)
   await expect(page.getByRole('link', { name: 'Back to Christmas' })).toHaveAttribute('href', `/events/${f.eventId}/o/${past.id}`)
   await expectNoHorizontalScroll(page)
   await expectAccessible(page)
@@ -699,4 +785,160 @@ test('a past occurrence is read-only: no composer, decision, toggle or controls'
   await expect(page.getByRole('checkbox')).toHaveCount(0)
   await expect(page.getByRole('button', { name: /^(Yes|No|Considering|Rename|Post comment)/ })).toHaveCount(0)
   await expect(comment(page, 'She mentioned liking green more.').getByRole('button')).toHaveCount(0)
+})
+
+test('Priya deleting her own note puts the keyboard in the note box', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.priya)
+  await open(page, f.people.priya, f.ideas.bootsForPriya.id)
+  const note = comment(page, 'Size 8, any dark colour is fine.')
+  await note.getByRole('button', { name: 'Delete' }).click()
+  await expect(note.getByRole('button', { name: 'Keep it' })).toBeFocused()
+  await note.getByRole('button', { name: 'Delete note' }).click()
+  await expect(note).toHaveCount(0)
+  await expect(box(page, 'Add a note')).toBeFocused()
+})
+
+test('a photo in the thread is the same element after a refetch gives it a new address', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam, f.people.alex)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  await page.locator('input[type="file"]').setInputFiles(png('green.png'))
+  await post(page, 'Add a comment', 'Post comment', 'The green one')
+  const photo = comment(page, 'The green one').getByRole('img', { name: 'Photo from Sam' })
+  await expect.poll(() => photo.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
+
+  // Every fetch of the thread signs the photo afresh; make that visible.
+  let fetches = 0
+  await page.route('**/api/ideas/*/comments', async (route) => {
+    if (route.request().method() !== 'GET') return route.continue()
+    const res = await route.fetch()
+    const thread = await res.json()
+    fetches++
+    for (const c of [...thread.comments, ...thread.notes]) for (const i of c.images) i.url += `&refetch=${fetches}`
+    return route.fulfill({ response: res, json: thread })
+  })
+  const before = await photo.evaluate((i: HTMLImageElement) => {
+    ;(i as unknown as { marked: boolean }).marked = true
+    return i.currentSrc
+  })
+  // Where the photo sits within its bubble.
+  const place = async () => {
+    const [p, b] = await Promise.all([photo.boundingBox(), comment(page, 'The green one').boundingBox()])
+    return { x: p!.x - b!.x, y: p!.y - b!.y, width: p!.width, height: p!.height }
+  }
+  const box0 = await place()
+  // A second comment refreshes the thread.
+  await post(page, 'Add a comment', 'Post comment', 'And a second thing')
+  await expect(comment(page, 'And a second thing')).toBeVisible()
+  expect(fetches).toBeGreaterThan(0)
+  expect(await photo.evaluate((i: HTMLImageElement) => ({ marked: (i as unknown as { marked?: boolean }).marked, src: i.currentSrc }))).toEqual({
+    marked: true,
+    src: before,
+  })
+  // Its space was kept, so nothing below it moved.
+  expect(await place()).toEqual(box0)
+})
+
+test('a bubble is the color of its writer’s avatar, and a note is butter with a larger avatar', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  await expect(comment(page, 'I will get these.')).toBeVisible()
+  const tints = await page.locator('.bubble').evaluateAll((els) =>
+    els.map((el) => ({
+      note: el.classList.contains('bubble-note'),
+      tint: (el as HTMLElement).style.getPropertyValue('--bubble-tint'),
+      avatar: el.parentElement!.querySelector('.avatar rect')!.getAttribute('fill'),
+      size: el.parentElement!.querySelector('.avatar')!.getBoundingClientRect().width,
+    })),
+  )
+  expect(tints).toHaveLength(3)
+  for (const t of tints) {
+    if (t.note) expect(t).toMatchObject({ tint: 'var(--butter)', size: 52 })
+    else expect(t).toMatchObject({ tint: t.avatar, size: 44 })
+  }
+  expect(tints.filter((t) => t.note)).toHaveLength(1)
+})
+
+test('a failure to load the event leaves the idea page read-only', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam, f.people.alex)
+  await page.route(/\/api\/events\/[0-9a-f-]{36}$/, (route) => route.fulfill({ status: 500, json: { error: 'Nope' } }))
+  await open(page, f.people.alex, f.ideas.scarfForPriya.id)
+  await expect(comment(page, 'She mentioned liking green more.')).toBeVisible()
+  await expect(page.getByText(/couldn't check this event/)).toBeVisible()
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Yes|No|Considering|Rename|More actions|Post comment|Attach)/ })).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Edit' })).toHaveCount(0)
+  await expectAccessible(page)
+})
+
+test('posting the same draft twice, after an answer was lost, makes one comment', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const tokens: string[] = []
+  let lose = true
+  await page.route('**/api/ideas/*/comments', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    tokens.push(route.request().postDataJSON().clientToken)
+    if (!lose) return route.continue()
+    lose = false
+    // The server gets it; the answer never arrives.
+    await route.fetch()
+    return route.fulfill({ status: 500, json: { error: 'Nope' } })
+  })
+  await post(page, 'Add a comment', 'Post comment', 'Only once please')
+  const alert = page.getByRole('alert').filter({ hasText: /We couldn't post that/ })
+  await expect(alert).toBeVisible()
+  await alert.getByRole('button', { name: 'Try again' }).click()
+  await expect(alert).toHaveCount(0)
+  await expect(comment(page, 'Only once please')).toHaveCount(1)
+  expect(tokens).toHaveLength(2)
+  expect(tokens[0]).toMatch(/^[0-9a-f-]{36}$/)
+  expect(tokens[1]).toBe(tokens[0])
+  expect((await sql`select count(*)::int as n from comments where idea_id = ${f.ideas.scarfForPriya.id} and body = 'Only once please'`)[0].n).toBe(1)
+
+  // A new draft gets its own token.
+  await post(page, 'Add a comment', 'Post comment', 'A different one')
+  await expect(comment(page, 'A different one')).toBeVisible()
+  expect(tokens).toHaveLength(3)
+  expect(tokens[2]).not.toBe(tokens[0])
+})
+
+test('a photo the server refused is uploaded again on the next try', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  let uploads = 0
+  let refuse = true
+  page.on('request', (r) => r.method() === 'POST' && r.url().endsWith('/api/uploads') && uploads++)
+  await page.route('**/api/ideas/*/comments', (route) => {
+    if (route.request().method() !== 'POST' || !refuse) return route.continue()
+    refuse = false
+    return route.fulfill({ status: 400, json: { error: 'Upload the photo again, then post.' } })
+  })
+  await page.locator('input[type="file"]').setInputFiles(png('a.png'))
+  await post(page, 'Add a comment', 'Post comment', 'With a photo')
+  await expect(page.getByRole('alert')).toHaveText(/Upload the photo again, then post\./)
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(comment(page, 'With a photo').getByRole('img', { name: 'Photo from Sam' })).toBeVisible()
+  expect(uploads).toBe(2)
+})
+
+test('adding more photos leaves the earlier thumbnails working', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const files = page.locator('input[type="file"]')
+  const thumbs = page.getByRole('list', { name: 'Photos to post' }).getByRole('img')
+  await files.setInputFiles(png('one.png'))
+  await files.setInputFiles(png('two.png'))
+  await expect(thumbs).toHaveCount(2)
+  await page.getByRole('button', { name: 'Remove two.png' }).click()
+  // A thumbnail whose address was revoked can no longer be read.
+  const readable = await thumbs.first().evaluate((i: HTMLImageElement) => fetch(i.src).then((r) => r.ok, () => false))
+  expect(readable).toBe(true)
 })

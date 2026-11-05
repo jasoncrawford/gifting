@@ -15,7 +15,7 @@ export const optionId = (listId: string, personId: string) => `${listId}-${perso
 // The people an @ can name. Someone who can't be tagged is struck through with the reason, and can't be chosen.
 export function MentionMenu({ id, people, activeId, reason, onPick }: Props) {
   return (
-    <ul className="mention-menu" id={id} role="listbox" aria-label="People to tag">
+    <ul className="mention-menu" id={id} role="listbox" aria-label="People to tag" tabIndex={0}>
       {people.map((p) => (
         <li
           key={p.id}
