@@ -459,10 +459,13 @@ describe.each(FIXTURES)('secrecy sweep: %s', (_name, build) => {
   it('leaves every recipient’s responses, mail and signals untouched by hidden activity', async () => {
     for (const r of w.recipients) {
       const token = w.tokens[r]
-      // Every idea for this recipient, and one for somebody else if there is one.
+      // Every idea for this recipient, and one for somebody else if there is one. It is another
+      // recipient's own idea, picked by plan: hiddenActivity deletes each recipient's h2 in turn, and
+      // an idea picked by table order could be one of those already gone, which answers 404.
+      const other = w.recipients.find((o) => o !== r)
       const ids = {
         ...w.ids,
-        ideaIds: [...w.reg.ideas.filter((i) => i.recipientId === r).map((i) => i.id), ...w.reg.ideas.filter((i) => i.recipientId !== r).slice(0, 1).map((i) => i.id)],
+        ideaIds: [...w.reg.ideas.filter((i) => i.recipientId === r).map((i) => i.id), ...(other ? [w.plan[other].own[0]] : [])],
       }
       const before = await snapshot(token, ids)
       const outboxBefore = await outboxOf(r)
