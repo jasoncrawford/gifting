@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions'
 import { Button } from '../components/Button'
 import { FormError } from '../components/FormError'
+import { PaperBand } from '../components/PaperBand'
 import { PeopleList, entryBody, type PeopleListHandle, type PersonEntry } from '../components/PeopleList'
 import { PhotoOffer } from '../components/PhotoOffer'
 import { TextField } from '../components/TextField'
@@ -95,6 +96,7 @@ export function CreateEvent() {
 
   return (
     <form className="create" onSubmit={create} noValidate>
+      <PaperBand pattern="confetti" />
       <h1>New event</h1>
 
       <div className="create-field">

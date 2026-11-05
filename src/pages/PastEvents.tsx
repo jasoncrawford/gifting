@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
 import { formatFull } from '../lib/days'
+import { PaperBand } from '../components/PaperBand'
 import { eventsQuery } from '../lib/events'
 import './PastEvents.css'
 
@@ -10,6 +11,7 @@ export function PastEvents() {
   const rows = past.data?.events ?? null
   return (
     <div className="past">
+      <PaperBand pattern="clouds" />
       <h1>Past events</h1>
       {past.isError && <p role="alert">We couldn't load your past events. Reload the page to try again.</p>}
       {rows && rows.length === 0 && <p>Nothing here yet. An event shows up here once its date has passed.</p>}

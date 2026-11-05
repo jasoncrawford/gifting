@@ -29,6 +29,23 @@ const mailsTo = async (address: string): Promise<SentMail[]> =>
   (await readTestMail()).filter((m) => m.to.toLowerCase() === address.toLowerCase())
 const idOf = async (email: string): Promise<string> => (await sql`select id from people where email = ${email}`)[0].id
 
+// Mail and signals go out after the server answers. Everything queued for these people has been sent
+// once none of it is waiting in the outbox, so a check for "nothing arrived" is made after that.
+async function mailDrained(...addresses: string[]): Promise<void> {
+  await expect
+    .poll(
+      async () =>
+        (
+          await sql`select count(*)::int as n from email_outbox
+            where sent_at is null and dropped_at is null
+              and person_id in (select id from people where lower(email) = any(${addresses.map((a) => a.toLowerCase())}))`
+        )[0].n,
+      { message: 'mail still waiting in the outbox', timeout: 15_000 },
+    )
+    .toBe(0)
+  await backgroundSettled()
+}
+
 async function waitForMailCount(address: string, count: number): Promise<SentMail[]> {
   const deadline = Date.now() + 15_000
   for (;;) {
@@ -196,12 +213,12 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const signals = priya.signals
   const priyaMailBefore = (await mailsTo(priyaEmail)).length
   const ids = { eventId, occurrenceId, ideaId }
-  await eventPage.waitForTimeout(1500)
+  await mailDrained(samEmail, priyaEmail, ruthEmail)
   signals.length = 0
   const base = await snapshot(eventPage, ideaPage, ids)
   expect(base.api[`/api/ideas/${ideaId}`]).toMatch(/^200 /)
   const unchanged = async (what: string) => {
-    await eventPage.waitForTimeout(1500)
+    await mailDrained(samEmail, priyaEmail, ruthEmail)
     const now = await snapshot(eventPage, ideaPage, ids)
     expect(now.event, `her event page, ${what}`).toBe(base.event)
     expect(now.idea, `her idea page, ${what}`).toBe(base.idea)
@@ -233,7 +250,7 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   await decision.getByRole('button', { name: 'Yes', exact: true }).click()
   await decision.getByRole('group', { name: "Who's giving it?" }).getByRole('button', { name: 'Ruth' }).click()
   await expect(decision.getByText('Yes, from Ruth')).toBeVisible()
-  await expect(card(sam.page, 'Priya').or(sam.page.getByText('Yes, from Ruth'))).toBeVisible()
+  await expect(sam.page.getByRole('region', { name: 'Decision' }).getByText('Yes, from Ruth')).toBeVisible()
   await unchanged('after Ruth decides')
 
   // --- Ruth gets mail when Sam replies, and answers it by email.
@@ -267,6 +284,20 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   }
   await unchanged('after Ruth replies again')
 
+  // --- The group talks about Priya's own idea, the main hidden channel: Ruth comments on the boots and
+  // says yes to them. Priya has the idea open and sees none of it.
+  await ruth.page.goto(`/ideas/${ideaId}`)
+  await ruth.page.getByRole('textbox', { name: 'Add a comment' }).fill('Boots are a safe bet. Dark green, size 8.')
+  await ruth.page.getByRole('button', { name: 'Post comment' }).click()
+  await expect(ruth.page.getByRole('article').filter({ hasText: 'Boots are a safe bet.' })).toBeVisible()
+  const bootsDecision = ruth.page.getByRole('region', { name: 'Decision' })
+  await bootsDecision.getByRole('button', { name: 'Yes', exact: true }).click()
+  await bootsDecision.getByRole('group', { name: "Who's giving it?" }).getByRole('button', { name: 'Ruth' }).click()
+  await expect(bootsDecision.getByText('Yes, from Ruth')).toBeVisible()
+  await unchanged("after Ruth comments on and decides Priya's own idea")
+  const hers = await snapshot(eventPage, ideaPage, ids)
+  expect(`${hers.event}\n${hers.idea}\n${JSON.stringify(hers.api)}`).not.toContain('Boots are a safe bet')
+
   // --- Something Priya may see does reach her: Ruth adds an idea for herself. This also shows the
   // recorder would have caught a signal.
   await ruth.page.goto(`/events/${eventId}`)
@@ -279,7 +310,7 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   await runDigests(tomorrow)
   await runOutbox(tomorrow)
   await backgroundSettled()
-  const digestOf = async (address: string) => (await mailsTo(address)).filter((m) => /digest|today|new on/i.test(m.subject) || /daily digest/i.test(m.text))
+  const digestOf = async (address: string) => (await mailsTo(address)).filter((m) => m.subject === "What's new in Christmas")
   const [samDigest] = await digestOf(samEmail)
   expect(samDigest, 'Sam gets a digest').toBeDefined()
   const text = samDigest.text
@@ -304,7 +335,7 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   expect(priyaDigests).toHaveLength(1)
   const priyaText = `${priyaDigests[0].subject}\n${priyaDigests[0].text}\n${priyaDigests[0].html}\n${JSON.stringify(priyaDigests[0].headers)}`
   expect(priyaText).toContain('Garden book')
-  for (const hidden of ['Silk scarf', 'She wears green', 'check the size', 'chip in', 'decided yes', 'Giving:', 'Can you check']) {
+  for (const hidden of ['Silk scarf', 'She wears green', 'check the size', 'chip in', 'Boots are a safe bet', 'decided yes', 'Giving:', 'Can you check']) {
     expect(priyaText).not.toContain(hidden)
   }
 
@@ -333,7 +364,7 @@ test('a four-year-old who only gets gifts is never emailed and cannot get in, on
   const zoeEmail = `zoe-${uniq()}@example.test`
   const benEmail = `ben-${uniq()}@example.test`
   await page.getByRole('link', { name: 'Add a birthday' }).click()
-  await page.getByLabel('Event name').fill("Zoe's fourth birthday").catch(() => undefined)
+  await page.getByLabel('Event name').fill("Zoe's fourth birthday")
   await page.getByLabel('Date').fill(addDays(today(new Date()), 40))
   const form = page.getByRole('group', { name: 'Add someone' })
   await form.getByLabel('Name').fill('Zoe')

@@ -44,16 +44,20 @@
   font-size: 18px;
   font-weight: 600;
 }
+.event-banner-tag .event-banner-togo {
+  margin-top: 0;
+}
 .button.event-invite {
   min-height: 52px;
   padding: 0 24px;
   border-radius: 26px;
-  background: var(--butter);
+  border-color: var(--ink);
+  background: var(--white);
   color: var(--ink);
   font-size: 17px;
 }
 .button.event-invite:hover {
-  background: var(--pink);
+  background: var(--butter);
 }
 
 .event-columns {

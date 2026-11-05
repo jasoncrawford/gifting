@@ -165,17 +165,15 @@ function Banner({ event, date, past, children }: { event: EventDetail; date: str
     heading.current?.focus()
     navigate(pathname + search, { replace: true, state: null })
   }, [wanted, navigate, pathname, search])
-  let when = ''
-  if (date) {
-    when = past ? `${formatFull(date)}. This occasion has passed, so it can't be changed.` : formatDay(date)
-    if (!past && daysUntil(date) >= 0) when += `, ${daysLabel(date)}`
-  }
+  const when = date ? (past ? `${formatFull(date)}. This occasion has passed, so it can't be changed.` : formatDay(date)) : ''
+  const togo = date && !past && daysUntil(date) >= 0 ? daysLabel(date) : ''
   return (
     <PaperHeader pattern={paperFor(event.kind)} ribbonAt={76} ribbonColor="var(--ribbon)">
       <div className="event-banner-row">
         <div className="event-banner-tag">
           <h1 ref={heading} tabIndex={-1}>{event.title}</h1>
           {when && <p>{when}</p>}
+          {togo && <p className="event-banner-togo">{togo}</p>}
         </div>
         {children}
       </div>

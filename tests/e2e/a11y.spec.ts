@@ -30,8 +30,9 @@ async function quiet(...people: FixturePerson[]) {
 }
 
 // Interactive things smaller than 44px in either direction. A checkbox or radio is measured by its label
-// (or the row it sits in). Inline links inside a sentence are exempt, as WCAG's own target-size exception
-// allows, and so are things that aren't on screen.
+// (or the row it sits in). Only a link inside a paragraph or list item, with text of its own beside it in the
+// same element, is exempt, as WCAG's own target-size exception for a link in a sentence allows. Things that
+// aren't on screen are left out too.
 async function smallTargets(page: Page): Promise<string[]> {
   return page.evaluate(() => {
     const MIN = 44
@@ -52,8 +53,9 @@ async function smallTargets(page: Page): Promise<string[]> {
       if (r.width >= MIN - 0.5 && r.height >= MIN - 0.5) continue
       if (el instanceof HTMLAnchorElement && style.display === 'inline') {
         const parent = el.parentElement
-        const around = (parent?.textContent ?? '').replace(el.textContent ?? '', '').trim()
-        if (around.length > 0) continue
+        const inSentence = parent && ['P', 'LI'].includes(parent.tagName)
+        const siblingText = [...(parent?.childNodes ?? [])].some((n) => n.nodeType === Node.TEXT_NODE && (n.textContent ?? '').trim().length > 0)
+        if (inSentence && siblingText) continue
       }
       const label = (el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 30)
       bad.push(`${el.tagName.toLowerCase()} "${label}" ${Math.round(r.width)}x${Math.round(r.height)}`)
@@ -80,11 +82,22 @@ async function atBothSizes(page: Page, what: string, setup: () => Promise<void>)
 const heading = (page: Page, name: string | RegExp) => page.getByRole('heading', { name }).first()
 
 test('the touch target check itself notices a small button and lets a link in a sentence be', async ({ page }) => {
-  await page.setContent('<main><button style="width:20px;height:20px">x</button><p>Read <a href="#">this</a> now.</p><a href="#" style="display:inline-block">Lonely</a></main>')
+  await page.setContent(`<main>
+    <button style="width:20px;height:20px">x</button>
+    <p>Read <a href="#">this</a> now.</p>
+    <ul><li>Also <a href="#">that one</a></li></ul>
+    <a href="#" style="display:inline-block">Lonely</a>
+    <p><a href="#">Only a link in a paragraph</a></p>
+    <div>Words in a <a href="#">div, not a sentence</a></div>
+    <p><em>Text</em> and <a href="#"><span>link</span></a> next to a nested element</p>
+  </main>`)
   const bad = await smallTargets(page)
-  expect(bad).toHaveLength(2)
-  expect(bad[0]).toContain('button')
-  expect(bad[1]).toContain('Lonely')
+  expect(bad.map((b) => b.split(' ')[0] + ' ' + b.split('"')[1])).toEqual([
+    'button x',
+    'a Lonely',
+    'a Only a link in a paragraph',
+    'a div, not a sentence',
+  ])
 })
 
 test.describe('signed out', () => {
@@ -265,6 +278,54 @@ test.describe('settings', () => {
   })
 })
 
+// Tabs through a page, checking that every interactive element is reached, on screen, and shows a ring
+// that its unfocused self does not have.
+async function expectKeyboardReach(page: Page, minimum: number): Promise<void> {
+  const tabbable = await page.evaluate(() => {
+    const selector = 'a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])'
+    const visible = (el: HTMLElement) => {
+      const r = el.getBoundingClientRect()
+      const s = getComputedStyle(el)
+      return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.closest('[inert]')
+    }
+    const all = [...document.querySelectorAll<HTMLElement>(selector)].filter(visible)
+    const looks: string[] = []
+    all.forEach((el, i) => {
+      el.setAttribute('data-probe', String(i))
+      const s = getComputedStyle(el)
+      looks.push(`${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset} ${s.boxShadow}`)
+    })
+    return all.map((el, i) => ({ label: `${el.tagName.toLowerCase()} ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}`, unfocused: looks[i] }))
+  })
+  expect(tabbable.length).toBeGreaterThanOrEqual(minimum)
+
+  const reached = new Set<string>()
+  const unfocused: string[] = []
+  await page.locator('body').click({ position: { x: 1, y: 1 } })
+  for (let i = 0; i < tabbable.length + 15; i++) {
+    await page.keyboard.press('Tab')
+    const state = await page.evaluate(() => {
+      const el = document.activeElement as HTMLElement | null
+      if (!el || el === document.body) return null
+      const s = getComputedStyle(el)
+      const r = el.getBoundingClientRect()
+      return {
+        probe: el.getAttribute('data-probe'),
+        look: `${s.outlineStyle} ${s.outlineWidth} ${s.outlineColor} ${s.outlineOffset} ${s.boxShadow}`,
+        label: `${el.tagName.toLowerCase()} ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}`,
+        onScreen: r.bottom > 0 && r.top < innerHeight,
+      }
+    })
+    if (!state) continue
+    if (state.probe) reached.add(state.probe)
+    const was = state.probe ? tabbable[Number(state.probe)].unfocused : ''
+    if (state.look === was || !state.onScreen) unfocused.push(state.label)
+  }
+  const missed = tabbable.filter((_, i) => !reached.has(String(i))).map((t) => t.label)
+  expect(missed, 'interactive elements the Tab key never reached').toEqual([])
+  expect(unfocused, 'focused elements whose look does not change, or that are off screen').toEqual([])
+}
+
 test.describe('keyboard', () => {
   test('tabbing through the event page reaches every action, with a visible focus', async ({ page }) => {
     const f = await seed('christmas')
@@ -275,40 +336,23 @@ test.describe('keyboard', () => {
     // The people panel is folded away until opened; its controls are part of the page once it is.
     await page.getByRole('region', { name: 'People' }).getByText(/^People \(/).click()
     await expect(page.getByRole('button', { name: 'Leave this event' })).toBeVisible()
+    await expectKeyboardReach(page, 20)
+  })
 
-    const tabbable = await page.evaluate(() => {
-      const selector = 'a[href], button:not([disabled]), input:not([type=hidden]):not([disabled]), select, textarea, summary, [tabindex]:not([tabindex="-1"])'
-      const visible = (el: HTMLElement) => {
-        const r = el.getBoundingClientRect()
-        const s = getComputedStyle(el)
-        return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !el.closest('[inert]')
-      }
-      const all = [...document.querySelectorAll<HTMLElement>(selector)].filter(visible)
-      all.forEach((el, i) => el.setAttribute('data-probe', String(i)))
-      return all.map((el) => `${el.tagName.toLowerCase()} ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}`)
-    })
-    expect(tabbable.length).toBeGreaterThan(20)
-
-    const reached = new Set<string>()
-    const unfocused: string[] = []
-    await page.locator('body').click({ position: { x: 1, y: 1 } })
-    for (let i = 0; i < tabbable.length + 15; i++) {
-      await page.keyboard.press('Tab')
-      const state = await page.evaluate(() => {
-        const el = document.activeElement as HTMLElement | null
-        if (!el || el === document.body) return null
-        const s = getComputedStyle(el)
-        const ring = (s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== 'none'
-        const r = el.getBoundingClientRect()
-        return { probe: el.getAttribute('data-probe'), ring, label: `${el.tagName.toLowerCase()} ${(el.getAttribute('aria-label') ?? el.textContent ?? '').trim().slice(0, 40)}`, onScreen: r.bottom > 0 && r.top < innerHeight }
-      })
-      if (!state) continue
-      if (state.probe) reached.add(state.probe)
-      if (!state.ring || !state.onScreen) unfocused.push(state.label)
+  test('the same on home, an idea, create event and settings', async ({ page }) => {
+    const f = await seed('christmas')
+    await quiet(...Object.values(f.people))
+    await signInAs(page, f.people.sam)
+    for (const [path, ready, minimum] of [
+      ['/', page.getByRole('region', { name: 'Upcoming events' }), 4],
+      [`/ideas/${f.ideas.bootsForPriya.id}`, page.getByRole('region', { name: 'Decision' }), 8],
+      ['/events/new', page.getByLabel('Occasion'), 6],
+      ['/settings', page.getByRole('heading', { level: 1, name: 'Settings' }), 4],
+    ] as const) {
+      await page.goto(path)
+      await expect(ready, path).toBeVisible()
+      await expectKeyboardReach(page, minimum)
     }
-    const missed = tabbable.filter((_, i) => !reached.has(String(i)))
-    expect(missed, 'interactive elements the Tab key never reached').toEqual([])
-    expect(unfocused, 'focused elements with no visible focus ring').toEqual([])
   })
 
   test('nothing moves for someone who asks for reduced motion', async ({ page }) => {

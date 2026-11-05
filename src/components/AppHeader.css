@@ -8,10 +8,10 @@
   padding: 12px clamp(16px, 4vw, 40px);
 }
 
-/* On paper the header spans the full width, as the paper does. */
+/* On paper the paper spans the full width, but the header sits in the same container as the page, so its
+   edges line up with the content below. */
 .app-header-on-paper {
   position: relative;
-  max-width: none;
   padding: 18px clamp(16px, 4vw, 40px);
 }
 .app-header-on-paper .logo,
