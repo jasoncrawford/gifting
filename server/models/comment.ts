@@ -1,3 +1,4 @@
+import { scrubTokenLinks } from '../auth/token-links.js'
 import { sql, type Db } from '../db.js'
 import { UUID_PATTERN, badRequest as bad, hiddenError as hidden, isUuid } from '../http.js'
 import type { MutationCtx } from '../mutate.js'
@@ -68,12 +69,13 @@ export type PostInput = {
   clientToken?: string
 }
 
-// Plain text, trimmed. NUL can't be stored, so it goes.
+// Plain text, trimmed. NUL can't be stored, so it goes. A link that signs someone in, pasted from
+// any source, comes out, since it would otherwise be shown and mailed to the whole thread.
 export function cleanBody(value: unknown): string {
   if (typeof value !== 'string') throw bad('Write something or add a photo.')
   const body = value.replace(/\u0000/g, '').trim()
   if ([...body].length > BODY_MAX) throw bad(`Keep it to ${BODY_MAX.toLocaleString('en-US')} characters or fewer.`)
-  return body
+  return scrubTokenLinks(body)
 }
 
 export class Comment {
@@ -103,9 +105,9 @@ export class Comment {
     return { comment: Comment.fromRow(row), ...found }
   }
 
-  // Whether a comment was already posted from this email.
-  static async existsForEmail(messageId: string, db: Db = sql): Promise<boolean> {
-    return (await db`select 1 from comments where email_message_id = ${messageId}`).length > 0
+  // Whether this person already posted a comment from this email.
+  static async existsForEmail(authorId: string, messageId: string, db: Db = sql): Promise<boolean> {
+    return (await db`select 1 from comments where author_id = ${authorId} and email_message_id = ${messageId}`).length > 0
   }
 
   // The comment this author already made from this draft, if any.

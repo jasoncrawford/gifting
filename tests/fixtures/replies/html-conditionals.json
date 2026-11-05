@@ -1,0 +1,6 @@
+{
+  "client": "Outlook-style HTML with a doctype and downlevel conditionals",
+  "text": null,
+  "html": "<!DOCTYPE html PUBLIC \"-//W3C//DTD XHTML 1.0 Transitional//EN\"><html><body><!--[if mso]><p>mso only</p><![endif]--><![if !mso]><div>Saturday works.</div><![endif]></body></html>",
+  "expected": "Saturday works."
+}

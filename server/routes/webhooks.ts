@@ -56,10 +56,10 @@ const handlers: Record<string, (event: Payload) => Promise<void>> = {
   },
   'email.complained': ({ data }) => markUndeliverable(addressesOf(data), 'complained'),
   // A reply to one of our emails. It finishes before the response, so that a real failure, such as
-  // the database being down, answers 500 and Resend delivers it again; a rejected reply is a
-  // normal outcome and answers 200. A repeat is safe: the same message posts once. The wait is
-  // bounded by the timeouts on the two Resend calls, which keeps it well inside the time Resend
-  // allows a webhook, so Resend doesn't give up on a slow reply and send it again.
+  // the database being down, answers 500 and Resend delivers it again; a rejected reply is a normal
+  // outcome and answers 200. The wait is the two Resend calls, on timeouts of their own, plus the
+  // time budget for photos, which is about 26 seconds at worst and fits the 30 in vercel.json.
+  // Resend may stop waiting sooner and deliver again; that is safe, as the same message posts once.
   'email.received': async (event) => {
     const outcome = await processInbound(event, { ...(fetchersForTest ?? resendFetchers()), now: now() })
     const emailId = (event.data as { email_id?: unknown } | null)?.email_id

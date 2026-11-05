@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
-import { processInbound, type InboundDeps, type Outcome, type ReceivedAttachment } from '../../server/email/inbound.js'
+import { processInbound, resendFetchers, type InboundDeps, type Outcome, type ReceivedAttachment } from '../../server/email/inbound.js'
 import { replyAddress } from '../../server/email/headers.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { env } from '../../server/env.js'
@@ -56,6 +56,7 @@ type Msg = {
   to?: string[]
   cc?: string[]
   headers?: Record<string, string> | null
+  authentication?: Record<string, unknown> | null
   text?: string | null
   html?: string | null
   attachments?: Att[]
@@ -64,7 +65,7 @@ type Msg = {
 type Run = { outcome: Outcome; fetched: { email: number; attachments: number; downloads: number } }
 
 // Runs one delivery through processInbound with the fetches replaced, then lets background mail go out.
-async function deliver(msg: Msg, now = NOW): Promise<Run> {
+async function deliver(msg: Msg, now = NOW, budget: Partial<InboundDeps> = {}): Promise<Run> {
   const emailId = msg.emailId ?? randomUUID()
   const atts = msg.attachments ?? []
   const event = {
@@ -98,6 +99,7 @@ async function deliver(msg: Msg, now = NOW): Promise<Run> {
         text: msg.text === undefined ? 'Sounds good to me.' : msg.text,
         html: msg.html ?? null,
         headers: msg.headers === undefined ? {} : msg.headers,
+        authentication: msg.authentication === undefined ? { dmarc: 'pass', dkim: 'pass', spf: 'pass' } : msg.authentication,
       }
     },
     fetchAttachments: async () => {
@@ -116,7 +118,7 @@ async function deliver(msg: Msg, now = NOW): Promise<Run> {
       }))
     },
   }
-  const outcome = await processInbound(event, deps)
+  const outcome = await processInbound(event, { ...deps, ...budget })
   await backgroundSettled()
   return { outcome, fetched }
 }
@@ -308,7 +310,6 @@ describe('processInbound: step 3, automatic mail', () => {
     ['Precedence: auto_reply', { precedence: 'auto_reply' }],
     ['Precedence: list', { Precedence: 'list' }],
     ['Precedence: junk', { Precedence: 'Junk' }],
-    ['X-Auto-Response-Suppress', { 'X-Auto-Response-Suppress': 'All' }],
     ['empty Return-Path', { 'Return-Path': '<>' }],
     ['blank Return-Path', { 'Return-Path': '' }],
   ]
@@ -333,6 +334,13 @@ describe('processInbound: step 3, automatic mail', () => {
     expect((await deliver({ from: f.people.ruth.email!, to, headers: { 'Auto-Submitted': 'auto-replied' } })).outcome).toBe('dropped:automatic')
     expect((await deliver({ from: 'robot@example.test', to, headers: { Precedence: 'bulk' } })).outcome).toBe('dropped:automatic')
     expect(sent).toHaveLength(0)
+  })
+
+  it('takes X-Auto-Response-Suppress as no sign of an auto-reply, since Outlook puts it on real replies', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const run = await reply(f.people.ruth, f.ideas.scarfForPriya.id, { headers: { 'X-Auto-Response-Suppress': 'All' } })
+    expect(run.outcome).toBe('posted')
   })
 
   it('accepts Auto-Submitted: no and ordinary headers', async () => {
@@ -425,36 +433,293 @@ describe('processInbound: step 4, the sender', () => {
     expect(notesTo(sent, f.people.ruth)).toHaveLength(2)
   })
 
-  const forgedAuth: [string, string][] = [
-    ['dmarc fail', 'mx.example.test; dmarc=fail header.from=example.test; spf=pass smtp.mailfrom=example.test'],
-    ['no pass at all', 'mx.example.test; dkim=none; spf=none'],
-    ['spf pass for someone else\'s domain', 'mx.example.test; spf=pass smtp.mailfrom=bounce@evil.test'],
-    ['dkim pass for someone else\'s domain', 'mx.example.test; dkim=pass header.d=evil.test'],
+  const refused: [string, Record<string, unknown>, Record<string, string>?][] = [
+    ['dmarc fail', { dmarc: 'fail', dkim: 'fail', spf: 'fail' }],
+    ['all gray', { dmarc: 'gray', dkim: 'gray', spf: 'gray' }],
+    ['all unknown', { dmarc: 'unknown', dkim: 'unknown', spf: 'unknown' }],
+    ['processing failed', { dmarc: 'processing_failed', dkim: 'processing_failed', spf: 'processing_failed' }],
+    ['a pass spelled oddly', { dmarc: 'PASS', dkim: true, spf: 1 }],
+    ['spf pass with no Return-Path', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }],
+    ['spf pass for another domain', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }, { 'Return-Path': '<bounce@evil.test>' }],
+    ['spf pass for a lookalike domain', { spf: 'pass' }, { 'Return-Path': '<bounce@notexample.test>' }],
+    ['spf pass with an unreadable Return-Path', { spf: 'pass' }, { 'Return-Path': 'evil.test: ruth@example.test;' }],
+    // The header is written by whoever sent the mail. These are the ones the old parser believed.
+    ['a forged header saying pass', { dmarc: 'fail', dkim: 'fail', spf: 'fail' }, { 'Authentication-Results': 'mx; dmarc=pass header.from=example.test' }],
+    ['a pass smuggled into a value', { dmarc: 'fail' }, { 'Authentication-Results': 'mx.resend; spf=pass smtp.mailfrom=dmarc=pass@evil.test; dmarc=fail' }],
   ]
-  for (const [label, value] of forgedAuth) {
-    it(`refuses a From that failed authentication: ${label}`, async () => {
+  for (const [label, authentication, headers] of refused) {
+    it(`refuses a From the receiving server did not vouch for: ${label}`, async () => {
       captureMail()
       const f: Any = await christmasFixture()
       const idea = f.ideas.scarfForPriya
-      const run = await reply(f.people.ruth, idea.id, { headers: { 'Authentication-Results': value } })
+      const from = `ruth-${randomUUID().slice(0, 8)}@example.test`
+      await sql`update people set email = ${from} where id = ${f.people.ruth.id}`
+      const run = await reply(f.people.ruth, idea.id, { from, authentication, headers: headers ?? {} })
       expect(run.outcome).toBe('noted:sender_mismatch')
       expect(await commentsOn(idea.id)).toHaveLength(0)
     })
   }
 
-  const goodAuth: [string, string][] = [
-    ['dmarc pass', 'mx.example.test; dkim=pass header.d=other.test; dmarc=pass header.from=example.test'],
-    ['aligned dkim pass', 'mx.example.test; dkim=pass header.d=example.test header.s=s1; dmarc=none'],
-    ['aligned spf pass', 'mx.example.test; spf=pass (domain ok) smtp.mailfrom=ruth@mail.example.test'],
+  const accepted: [string, Record<string, unknown>, Record<string, string>?][] = [
+    ['dmarc pass', { dmarc: 'pass', dkim: 'fail', spf: 'fail' }],
+    ['dkim pass', { dmarc: 'gray', dkim: 'pass', spf: 'gray' }],
+    ['spf pass, aligned', { dmarc: 'gray', dkim: 'gray', spf: 'pass' }, { 'Return-Path': '<bounce@example.test>' }],
+    ['spf pass, aligned on a subdomain', { dkim: 'fail', spf: 'pass' }, { 'return-path': 'bounce@mail.example.test' }],
   ]
-  for (const [label, value] of goodAuth) {
-    it(`accepts a From that passed authentication: ${label}`, async () => {
+  for (const [label, authentication, headers] of accepted) {
+    it(`accepts a From the receiving server vouched for: ${label}`, async () => {
+      captureMail()
+      const f: Any = await christmasFixture()
+      const from = `ruth-${randomUUID().slice(0, 8)}@example.test`
+      await sql`update people set email = ${from} where id = ${f.people.ruth.id}`
+      expect((await reply(f.people.ruth, f.ideas.scarfForPriya.id, { from, authentication, headers: headers ?? {} })).outcome).toBe('posted')
+    })
+  }
+
+  for (const [label, authentication] of [['null', null], ['an empty object', {}], ['a string', 'pass' as unknown as Record<string, unknown>]] as const) {
+    it(`fails closed and logs a count when authentication is ${label}`, async () => {
+      captureMail()
+      const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      expect((await reply(f.people.ruth, idea.id, { authentication })).outcome).toBe('noted:sender_mismatch')
+      expect(await commentsOn(idea.id)).toHaveLength(0)
+      expect(warn.mock.calls.flat().join(' ')).toMatch(/authentication.*\b\d+\b/)
+    })
+  }
+
+  const noisyFrom: [string, (ruth: string) => Msg][] = [
+    ['headers.from is someone else', (ruth) => ({ from: ruth, headers: { From: 'mallory@evil.test' } })],
+    ['headers.from holds two addresses', (ruth) => ({ from: ruth, headers: { From: `${ruth}, mallory@evil.test` } })],
+    ['headers.from is unreadable', (ruth) => ({ from: ruth, headers: { from: 'not an address' } })],
+    ['headers repeat From under two spellings', (ruth) => ({ from: ruth, headers: { From: ruth, from: 'mallory@evil.test' } })],
+    ['group syntax in from', (ruth) => ({ from: `mallory@evil.test: ${ruth}` })],
+    ['group syntax closed', (ruth) => ({ from: `evil.test:${ruth};` })],
+    ['group syntax in headers.from', (ruth) => ({ from: ruth, headers: { From: `Team: ${ruth};` } })],
+    ['two angle addresses', (ruth) => ({ from: `<mallory@evil.test> <${ruth}>` })],
+  ]
+  for (const [label, msg] of noisyFrom) {
+    it(`refuses when ${label}`, async () => {
       captureMail()
       const f: Any = await christmasFixture()
       const idea = f.ideas.scarfForPriya
-      expect((await reply(f.people.ruth, idea.id, { headers: { 'Authentication-Results': value } })).outcome).toBe('posted')
+      expect((await reply(f.people.ruth, idea.id, { text: 'Forged', ...msg(f.people.ruth.email!) })).outcome).toBe('noted:sender_mismatch')
+      expect(await commentsOn(idea.id)).toHaveLength(0)
     })
   }
+
+  it('accepts headers.from when it reads as the same address', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const e = f.people.ruth.email!
+    expect((await reply(f.people.ruth, f.ideas.scarfForPriya.id, { from: e, headers: { From: `"Ruth" <${e.toUpperCase()}>` } })).outcome).toBe('posted')
+  })
+
+  describe('who hears about a refused sender', () => {
+    it('stays silent when the owner\'s mail is bouncing or complained about', async () => {
+      for (const status of ['bounced', 'complained']) {
+        const sent = captureMail()
+        const f: Any = await christmasFixture()
+        const idea = f.ideas.scarfForPriya
+        await sql`update people set email_status = ${status} where id = ${f.people.ruth.id}`
+        expect((await reply(f.people.ruth, idea.id, { from: 'mallory@example.test' })).outcome, status).toBe('dropped:sender_mismatch')
+        expect(sent).toHaveLength(0)
+        expect(await sql`select 1 from email_outbox where person_id = ${f.people.ruth.id} and kind = 'bounce_back'`).toHaveLength(0)
+      }
+    })
+
+    it('stays silent when the owner turned all email off, though their own replies still get notes', async () => {
+      const sent = captureMail()
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      await sql`update people set all_email_off = true where id = ${f.people.ruth.id}`
+      expect((await reply(f.people.ruth, idea.id, { from: 'mallory@example.test' })).outcome).toBe('dropped:sender_mismatch')
+      expect(sent).toHaveLength(0)
+      expect((await reply(f.people.ruth, idea.id, { text: '> only a quote' })).outcome).toBe('noted:empty')
+      expect(sent.map((m) => m.to)).toEqual([f.people.ruth.email])
+    })
+
+    it('stays silent for the wrong sender on a dead token, which can post nothing', async () => {
+      const sent = captureMail()
+      const f: Any = await christmasFixture()
+      const scarf = f.ideas.scarfForPriya
+      const revoked = await ReplyToken.forPerson(f.people.ruth.id, scarf.id)
+      await sql`update reply_tokens set revoked_at = now() where token = ${revoked}`
+      expect((await deliver({ from: 'mallory@example.test', to: [replyAddress(revoked)] })).outcome).toBe('dropped:dead_token')
+
+      const puzzle = f.ideas.puzzleForRuth
+      const walt = await ReplyToken.forPerson(f.people.walt.id, puzzle.id)
+      await sql`delete from ideas where id = ${puzzle.id}`
+      expect((await deliver({ from: 'mallory@example.test', to: [replyAddress(walt)] })).outcome).toBe('dropped:dead_token')
+      expect(sent).toHaveLength(0)
+    })
+  })
+})
+
+describe('processInbound: several tokens on one message', () => {
+  it('uses the one whose owner wrote, wherever it sits', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const alex = await ReplyToken.forPerson(f.people.alex.id, idea.id)
+    const ruth = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    const run = await deliver({ from: f.people.ruth.email!, to: [replyAddress(alex)], cc: [replyAddress(ruth)] })
+    expect(run.outcome).toBe('posted')
+    const [c] = await commentsOn(idea.id)
+    expect(c.author_id).toBe(f.people.ruth.id)
+  })
+
+  it('prefers the owner\'s live token to their revoked one', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const old = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    await sql`update reply_tokens set revoked_at = now() where token = ${old}`
+    const live = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    expect((await deliver({ from: f.people.ruth.email!, to: [replyAddress(old), replyAddress(live)] })).outcome).toBe('posted')
+  })
+
+  it('falls back to the first known token when no owner wrote', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const alex = await ReplyToken.forPerson(f.people.alex.id, idea.id)
+    const ruth = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    expect((await deliver({ from: 'mallory@example.test', to: [replyAddress(alex), replyAddress(ruth)] })).outcome).toBe('noted:sender_mismatch')
+    expect(sent.map((m) => m.to)).toEqual([f.people.alex.email])
+  })
+})
+
+describe('processInbound: Message-ID is chosen by the sender', () => {
+  it('lets two people post with the same Message-ID, so nobody can burn another person\'s', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const messageId = `<${randomUUID()}@attacker.test>`
+    expect((await reply(f.people.alex, idea.id, { messageId })).outcome).toBe('posted')
+    expect((await reply(f.people.ruth, idea.id, { messageId })).outcome).toBe('posted')
+    expect((await reply(f.people.ruth, idea.id, { messageId })).outcome).toBe('dropped:duplicate')
+    expect(await commentsOn(idea.id)).toHaveLength(2)
+  })
+
+  it('falls back to the email id when there is no Message-ID', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const emailId = randomUUID()
+    expect((await reply(f.people.ruth, idea.id, { emailId, messageId: '   ' })).outcome).toBe('posted')
+    expect((await commentsOn(idea.id))[0].email_message_id).toBe(emailId)
+  })
+
+  it('hashes it in the note\'s dedupe key, which becomes the provider\'s idempotency key', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const messageId = `<${'x'.repeat(490)}@attacker.test>`
+    await reply(f.people.ruth, idea.id, { messageId, text: '> only a quote' })
+    const [row] = await sql`select dedupe_key from email_outbox where person_id = ${f.people.ruth.id} and kind = 'bounce_back'`
+    expect(row.dedupe_key).not.toContain('attacker')
+    expect(row.dedupe_key.length).toBeLessThanOrEqual(256)
+  })
+
+  it('keeps one person\'s note from being used up by a Message-ID sent to another', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const messageId = `<${randomUUID()}@attacker.test>`
+    await reply(f.people.alex, idea.id, { messageId, text: '> only a quote' })
+    await reply(f.people.ruth, idea.id, { messageId, text: '> only a quote' })
+    expect(sent.map((m) => m.to).sort()).toEqual([f.people.alex.email, f.people.ruth.email].sort())
+  })
+})
+
+describe('processInbound: the hourly cap', () => {
+  it('posts 30 in an hour, drops the rest with one note, and lets the person back in after the hour', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    for (let i = 0; i < 30; i += 1) expect((await reply(f.people.ruth, idea.id)).outcome).toBe('posted')
+    const before = mailsTo(sent, f.people.ruth).length
+    expect((await reply(f.people.ruth, idea.id, { text: 'Thirty-one' })).outcome).toBe('noted:rate_limited')
+    expect((await reply(f.people.ruth, idea.id, { text: 'Thirty-two' })).outcome).toBe('dropped:rate_limited')
+    expect(await commentsOn(idea.id)).toHaveLength(30)
+    const notes = mailsTo(sent, f.people.ruth).slice(before)
+    expect(notes).toHaveLength(1)
+    expect(notes[0].text).toMatch(/30/)
+    // Someone else is not held back.
+    expect((await reply(f.people.alex, idea.id)).outcome).toBe('posted')
+    expect((await reply(f.people.ruth, idea.id, {}, new Date(NOW.getTime() + 3_601_000))).outcome).toBe('posted')
+  })
+})
+
+describe('processInbound: the Resend wrappers', () => {
+  const original = env.RESEND_API_KEY
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    env.RESEND_API_KEY = original
+  })
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
+
+  it('maps a received email, including the authentication field the SDK does not declare', async () => {
+    env.RESEND_API_KEY = 're_test_key'
+    const seen: string[] = []
+    vi.stubGlobal('fetch', async (url: string | URL | Request) => {
+      seen.push(String(url))
+      return json({
+        object: 'email', id: 'e1', from: 'Ruth <ruth@example.test>', to: ['a@b.test'], cc: null, text: 'hi', html: '<p>hi</p>',
+        headers: { 'Return-Path': '<r@example.test>' }, authentication: { spf: 'pass', dkim: 'fail', dmarc: 'gray' }, attachments: [],
+      })
+    })
+    const email = await resendFetchers().fetchEmail('e1')
+    expect(email).toEqual({
+      from: 'Ruth <ruth@example.test>', to: ['a@b.test'], cc: [], text: 'hi', html: '<p>hi</p>',
+      headers: { 'Return-Path': '<r@example.test>' }, authentication: { spf: 'pass', dkim: 'fail', dmarc: 'gray' },
+    })
+    expect(seen[0]).toContain('/e1')
+    expect(seen[0]).toContain('html_format=cid')
+  })
+
+  it('leaves authentication null when the provider sends none', async () => {
+    env.RESEND_API_KEY = 're_test_key'
+    vi.stubGlobal('fetch', async () => json({ object: 'email', id: 'e1', from: 'x@y.test', to: [], cc: [], text: '', html: null, headers: null, attachments: [] }))
+    expect((await resendFetchers().fetchEmail('e1')).authentication).toBeNull()
+  })
+
+  it('maps attachments and downloads at most one byte past the limit', async () => {
+    env.RESEND_API_KEY = 're_test_key'
+    const limit = 10 * 1024 * 1024
+    const chunk = new Uint8Array(1024 * 1024)
+    let pulled = 0
+    vi.stubGlobal('fetch', async (url: string | URL | Request) => {
+      if (String(url).includes('files.example.test')) {
+        return new Response(new ReadableStream({
+          pull(controller) {
+            pulled += 1
+            controller.enqueue(chunk)
+          },
+        }))
+      }
+      return json({
+        object: 'list', has_more: false,
+        data: [{ id: 'a1', filename: 'p.png', size: 5, content_type: 'image/png', content_disposition: 'inline', content_id: 'c1', download_url: 'https://files.example.test/a1' }],
+      })
+    })
+    const [file] = await resendFetchers().fetchAttachments('e1')
+    expect(file).toMatchObject({ id: 'a1', filename: 'p.png', contentType: 'image/png', disposition: 'inline', contentId: 'c1', size: 5 })
+    const bytes = await file.download()
+    expect(bytes.length).toBe(limit + 1)
+    expect(pulled).toBeLessThan(15)
+  })
+
+  it('refuses an attachment link that is not https', async () => {
+    env.RESEND_API_KEY = 're_test_key'
+    vi.stubGlobal('fetch', async () => json({
+      object: 'list', has_more: false,
+      data: [{ id: 'a1', filename: 'p.png', size: 5, content_type: 'image/png', content_disposition: 'attachment', download_url: 'http://files.example.test/a1' }],
+    }))
+    const [file] = await resendFetchers().fetchAttachments('e1')
+    await expect(file.download()).rejects.toThrow(/https/)
+  })
 })
 
 describe('processInbound: step 5, access', () => {
@@ -472,21 +737,63 @@ describe('processInbound: step 5, access', () => {
     expect(all).not.toContain(idea.id)
   })
 
-  it('treats a person who became the idea\'s recipient, by a merge, as unable to see it', async () => {
+  it('turns away a merged-in recipient, whose token a merge revokes, with nothing about the idea', async () => {
     const sent = captureMail()
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
-    // Priya held no token while the idea was hidden from her; this is the token a merged-in
-    // person would carry from before.
     const old = randomUUID().replaceAll('-', '') + 'abcdef01'
-    await sql`insert into reply_tokens (person_id, idea_id, kind, token) values (${f.people.priya.id}, ${idea.id}, 'idea', ${old})`
+    await sql`insert into reply_tokens (person_id, idea_id, kind, token, revoked_at) values (${f.people.priya.id}, ${idea.id}, 'idea', ${old}, now())`
     const run = await deliver({ from: f.people.priya.email!, to: [replyAddress(old)], text: 'I can see this!' })
-    expect(run.outcome).toBe('noted:no_access')
+    expect(run.outcome).toBe('noted:revoked')
     expect(await commentsOn(idea.id)).toHaveLength(0)
     expect(sent).toHaveLength(1)
     expect(sent[0].to).toBe(f.people.priya.email)
     expect(everything(sent[0])).not.toContain('Wool scarf')
     expect(everything(sent[0])).not.toContain(idea.id)
+  })
+
+  it('still refuses that recipient if a token somehow escaped the revoke', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const old = randomUUID().replaceAll('-', '') + 'abcdef02'
+    await sql`insert into reply_tokens (person_id, idea_id, kind, token) values (${f.people.priya.id}, ${idea.id}, 'idea', ${old})`
+    const run = await deliver({ from: f.people.priya.email!, to: [replyAddress(old)], text: 'I can see this!' })
+    expect(run.outcome).toBe('noted:no_access')
+    expect(await commentsOn(idea.id)).toHaveLength(0)
+    expect(everything(sent[0])).not.toContain('Wool scarf')
+    expect(everything(sent[0])).not.toContain(idea.id)
+  })
+
+  it('gives a former participant the generic note, not news of a deleted idea', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const token = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.ruth.id}`
+    await sql`delete from ideas where id = ${idea.id}`
+    expect((await deliver({ from: f.people.ruth.email!, to: [replyAddress(token)] })).outcome).toBe('noted:no_access')
+    expect(sent).toHaveLength(1)
+    expect(sent[0].text).not.toMatch(/deleted/i)
+  })
+
+  it('gives the generic note for a deleted event, with its idea still there or gone', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const scarf = f.ideas.scarfForPriya
+    const boots = f.ideas.dollhouseForZoe
+    const kept = await ReplyToken.forPerson(f.people.ruth.id, scarf.id)
+    const gone = await ReplyToken.forPerson(f.people.sam.id, boots.id)
+    await sql`update events set deleted_at = now() where id = ${f.eventId}`
+    await sql`delete from ideas where id = ${boots.id}`
+    expect((await deliver({ from: f.people.ruth.email!, to: [replyAddress(kept)] })).outcome).toBe('noted:no_access')
+    expect((await deliver({ from: f.people.sam.email!, to: [replyAddress(gone)] })).outcome).toBe('noted:no_access')
+    expect(await commentsOn(scarf.id)).toHaveLength(0)
+    expect(sent).toHaveLength(2)
+    for (const m of sent) {
+      expect(m.text).not.toMatch(/deleted/i)
+      expect(everything(m)).not.toContain('Wool scarf')
+    }
   })
 
   it('refuses a reply to a past occurrence with a closed note', async () => {
@@ -511,6 +818,29 @@ describe('processInbound: steps 6 and 7, the text and the photos', () => {
     expect((await reply(f.people.ruth, idea.id, { text })).outcome).toBe('noted:empty')
     expect(await commentsOn(idea.id)).toHaveLength(0)
     expect(mailsTo(sent, f.people.ruth)).toHaveLength(1)
+  })
+
+  it('counts mail over the size cap as too long', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    expect((await reply(f.people.ruth, idea.id, { text: 'x '.repeat(150_000) })).outcome).toBe('noted:too_long')
+    expect((await reply(f.people.ruth, idea.id, { text: null, html: `<p>${'x'.repeat(1_100_000)}</p>` })).outcome).toBe('noted:too_long')
+    expect(await commentsOn(idea.id)).toHaveLength(0)
+  })
+
+  it('posts no token: a pasted sign-in link is taken out, and a token it cannot place refuses the reply', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const secret = 'S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123'
+    const link = `${env.APP_URL}/l/${secret}`
+    expect((await reply(f.people.ruth, idea.id, { text: `Use ${link} to get in` })).outcome).toBe('posted')
+    expect((await commentsOn(idea.id))[0].body).toBe('Use [link removed] to get in')
+    expect(sent.map((m) => everything(m)).join('')).not.toContain(secret)
+
+    expect((await reply(f.people.ruth, idea.id, { text: `Use ${env.APP_URL}/l/\n${secret}\nto get in` })).outcome).toBe('noted:empty')
+    expect(await commentsOn(idea.id)).toHaveLength(1)
   })
 
   it('refuses a reply that is too long, rather than cutting it short', async () => {
@@ -567,7 +897,7 @@ describe('processInbound: steps 6 and 7, the text and the photos', () => {
       { filename: 'tiny.png', contentType: 'image/png', disposition: 'attachment', bytes: png(4_000) },
       { filename: 'big-inline.png', contentType: 'image/png', disposition: 'inline', contentId: 'big', bytes: png(20_000) },
     ]
-    await reply(f.people.ruth, idea.id, { attachments })
+    await reply(f.people.ruth, idea.id, { attachments, html: '<div>Look<img src="cid:logo1"><img src="cid:logo2"><img src="cid:big"></div>' })
     const [c] = await commentsOn(idea.id)
     expect(await sql`select 1 from comment_images where comment_id = ${c.id}`).toHaveLength(2)
     expect(notesTo(sent, f.people.ruth)).toHaveLength(0)
@@ -656,6 +986,139 @@ describe('processInbound: steps 6 and 7, the text and the photos', () => {
     ).rejects.toThrow('database went away')
     const stored = await service.storage.from('comment-images').list(`${idea.id}/${f.people.ruth.id}`)
     expect(stored.data ?? []).toHaveLength(0)
+  })
+
+  it('keeps an inline image only if the reply itself shows it', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const inline = (contentId: string): Att => ({ filename: `${contentId}.png`, contentType: 'image/png', disposition: 'inline', contentId, bytes: png(20_000) })
+    const html = '<div>Look<img src="cid:mine@x"></div><blockquote><img src="cid:quoted@x"></blockquote>'
+    // Mail apps write the content id with or without angle brackets.
+    const attachments = [{ ...inline('<mine@x>') }, inline('quoted@x'), inline('nowhere@x')]
+    expect((await reply(f.people.ruth, idea.id, { text: 'Look', html, attachments })).outcome).toBe('posted')
+    const [c] = await commentsOn(idea.id)
+    expect(await sql`select 1 from comment_images where comment_id = ${c.id}`).toHaveLength(1)
+  })
+
+  it('treats an attachment with a content id, as Gmail sends them, as a photo', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const attachments: Att[] = [{ filename: 'p.jpg', contentType: 'image/jpeg', disposition: 'attachment', contentId: 'f_abc', bytes: jpeg(4_000) }]
+    expect((await reply(f.people.ruth, idea.id, { text: 'x', attachments })).outcome).toBe('posted')
+    const [c] = await commentsOn(idea.id)
+    expect(await sql`select 1 from comment_images where comment_id = ${c.id}`).toHaveLength(1)
+  })
+
+  it('treats an inline image with no content id as a photo', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const attachments: Att[] = [{ filename: 'p.jpg', contentType: 'image/jpeg', disposition: 'inline', bytes: jpeg() }]
+    expect((await reply(f.people.ruth, idea.id, { text: '', attachments })).outcome).toBe('posted')
+  })
+
+  it('sends the empty note for a text-free reply holding only a logo from the quote', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const attachments: Att[] = [{ filename: 'logo.png', contentType: 'image/png', disposition: 'inline', contentId: 'logo', bytes: png(30_000) }]
+    const html = '<blockquote>The grey one.<img src="cid:logo"></blockquote>'
+    expect((await reply(f.people.ruth, idea.id, { text: null, html, attachments })).outcome).toBe('noted:empty')
+    expect(await commentsOn(idea.id)).toHaveLength(0)
+    expect(mailsTo(sent, f.people.ruth)[0].text).not.toContain('logo.png')
+  })
+
+  for (const contentType of ['image/jpg', 'image/pjpeg', 'image/x-png', 'application/octet-stream', 'binary/octet-stream', 'IMAGE/JPEG; name="a"', '']) {
+    it(`keeps a real picture declared as ${contentType || 'nothing'}`, async () => {
+      captureMail()
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      const attachments: Att[] = [{ filename: 'a.jpg', contentType, bytes: jpeg() }]
+      expect((await reply(f.people.ruth, idea.id, { text: 'x', attachments })).outcome).toBe('posted')
+      const [c] = await commentsOn(idea.id)
+      const rows = await sql`select content_type from comment_images where comment_id = ${c.id}`
+      expect(rows.map((r) => r.content_type)).toEqual(['image/jpeg'])
+    })
+  }
+
+  it('names octet-stream and image-like files that are not pictures, and never downloads a declared PDF', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const attachments: Att[] = [
+      { filename: 'blob.bin', contentType: 'application/octet-stream', bytes: pdf() },
+      { filename: 'v.svg', contentType: 'image/svg+xml', bytes: new TextEncoder().encode('<svg></svg>') },
+      { filename: 'plan.pdf', contentType: 'application/pdf', bytes: pdf() },
+    ]
+    const run = await reply(f.people.ruth, idea.id, { attachments })
+    expect(run.outcome).toBe('posted')
+    expect(run.fetched.downloads).toBe(2)
+    const [note] = notesTo(sent, f.people.ruth)
+    for (const name of ['blob.bin', 'v.svg', 'plan.pdf']) expect(note.text).toContain(name)
+  })
+
+  describe('the time budget for photos', () => {
+    const slow = (ms: number, bytes: Uint8Array) => () => new Promise<Uint8Array>((done) => setTimeout(() => done(bytes), ms))
+
+    it('names photos past the budget in the note, and posts the rest', async () => {
+      const sent = captureMail()
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      const token = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+      const event = {
+        data: {
+          email_id: randomUUID(), message_id: `<${randomUUID()}@m.test>`, from: f.people.ruth.email, to: [replyAddress(token)], cc: [],
+          attachments: [{ id: '1' }, { id: '2' }, { id: '3' }],
+        },
+      }
+      const file = (id: string, download: () => Promise<Uint8Array>): ReceivedAttachment => ({
+        id, filename: `${id}.jpg`, contentType: 'image/jpeg', disposition: null, contentId: null, size: 20_000, download,
+      })
+      const started = Date.now()
+      const outcome = await processInbound(event, {
+        now: NOW,
+        photoBudgetMs: 1000,
+        fetchEmail: async () => ({
+          from: f.people.ruth.email!, to: [], cc: [], text: 'Hi', html: null, headers: {}, authentication: { dmarc: 'pass' },
+        }),
+        fetchAttachments: async () => [
+          file('fast', async () => jpeg()),
+          // Never finishes.
+          file('hung', () => new Promise(() => undefined)),
+          file('late', slow(1, jpeg())),
+        ],
+      })
+      await backgroundSettled()
+      expect(outcome).toBe('posted')
+      expect(Date.now() - started).toBeLessThan(5000)
+      const [c] = await commentsOn(idea.id)
+      expect(await sql`select 1 from comment_images where comment_id = ${c.id}`).toHaveLength(1)
+      const [note] = notesTo(sent, f.people.ruth)
+      expect(note.text).toContain('hung.jpg')
+      expect(note.text).toContain('late.jpg')
+      expect(note.text).not.toContain('fast.jpg')
+    })
+
+    it('gives up on an upload that does not finish, naming the photo', async () => {
+      const sent = captureMail()
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      const real = service.storage.from.bind(service.storage)
+      vi.spyOn(service.storage, 'from').mockImplementation((bucket: string) => {
+        const api = real(bucket)
+        api.upload = (() => new Promise(() => undefined)) as typeof api.upload
+        return api
+      })
+      const run = await deliver(
+        { from: f.people.ruth.email!, to: [replyAddress(await ReplyToken.forPerson(f.people.ruth.id, idea.id))], text: 'Hi', attachments: [{ filename: 'stuck.jpg', contentType: 'image/jpeg', bytes: jpeg() }] },
+        NOW,
+        { photoBudgetMs: 200 },
+      )
+      expect(run.outcome).toBe('posted')
+      expect(notesTo(sent, f.people.ruth)[0].text).toContain('stuck.jpg')
+    })
   })
 
   it('does not fetch attachments when the message has none', async () => {

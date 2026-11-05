@@ -1,0 +1,6 @@
+{
+  "client": "Fastmail, HTML only",
+  "text": null,
+  "html": "<div>Count me in.</div><div>On Tue, Ruth wrote:</div><div id=\"qt\" style=\"\"><div class=\"qt-x\">The grey one.</div></div>",
+  "expected": "Count me in."
+}

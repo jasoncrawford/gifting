@@ -1,18 +1,20 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { Resend } from 'resend'
 import { env } from '../env.js'
 import { HttpError } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { Comment, cleanBody, IMAGES_MAX, IMAGE_BUCKET, UNIQUE_VIOLATION, type VerifiedImage } from '../models/comment.js'
+import { Event } from '../models/event.js'
 import { Idea } from '../models/idea.js'
+import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { ReplyToken, type ReplyTokenRow } from '../models/reply-token.js'
 import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
-import { parseAddresses } from './address.js'
-import { parseReply } from './parse-reply.js'
+import { parseAddresses, parseSender } from './address.js'
+import { ReplyTooLong, cidKey, parseReply, visibleCids } from './parse-reply.js'
 
 // Reply by email: a message sent to reply+<token>@<mail domain> becomes a comment. Anyone on the
 // internet can send mail to that address, so every step here assumes the sender is a stranger
@@ -21,12 +23,15 @@ import { parseReply } from './parse-reply.js'
 export const PHOTO_MAX_BYTES = 10 * 1024 * 1024
 // Inline images smaller than this are taken to be signature logos.
 export const LOGO_MAX_BYTES = 10 * 1024
+const POSTS_PER_PERSON_PER_HOUR = 30
 const NOTES_PER_PERSON_PER_HOUR = 10
 const FORGED_NOTES_PER_PERSON_PER_HOUR = 3
 const HOUR_SECONDS = 3600
 const TOKENS_LOOKED_UP = 5
 const API_TIMEOUT_MS = 8000
 const DOWNLOAD_TIMEOUT_MS = 15_000
+// All the photos in one reply share this much time, so ten slow ones can't hold the webhook open.
+const PHOTO_BUDGET_MS = 10_000
 
 export type ReceivedEmail = {
   from: string
@@ -36,6 +41,9 @@ export type ReceivedEmail = {
   html: string | null
   // Every header Resend kept, by its own spelling.
   headers: Record<string, string> | null
+  // Resend's own SPF, DKIM and DMARC results: pass, fail, gray, processing_failed or unknown. They
+  // come from the receiving server, unlike any header, which the sender writes. Not in the SDK's types.
+  authentication: unknown
 }
 
 export type ReceivedAttachment = {
@@ -55,13 +63,14 @@ export type InboundDeps = {
   fetchEmail(emailId: string): Promise<ReceivedEmail>
   fetchAttachments(emailId: string): Promise<ReceivedAttachment[]>
   now: Date
+  photoBudgetMs?: number
 }
 
 // What happened to a message, for the tests and the log. Never anything the sender wrote.
 export type Outcome = `posted` | `dropped:${string}` | `noted:${string}`
 
 type NoteReason =
-  | 'revoked' | 'idea_deleted' | 'sender_mismatch' | 'no_access' | 'empty' | 'files_skipped' | 'digest_reply' | 'too_long' | 'closed'
+  | 'revoked' | 'idea_deleted' | 'sender_mismatch' | 'no_access' | 'empty' | 'files_skipped' | 'digest_reply' | 'too_long' | 'closed' | 'rate_limited'
 
 type EventData = { emailId: string; messageId: string; from: string; to: string[]; cc: string[]; attachmentCount: number }
 
@@ -74,7 +83,7 @@ function readEvent(event: unknown): EventData | null {
   const messageId = typeof data.message_id === 'string' && data.message_id.trim() ? data.message_id.trim() : data.email_id
   return {
     emailId: data.email_id,
-    messageId: messageId.slice(0, 500),
+    messageId: messageId.replace(/\u0000/g, '').slice(0, 500),
     from: typeof data.from === 'string' ? data.from : '',
     to: strings(data.to),
     cc: strings(data.cc),
@@ -95,10 +104,29 @@ function tokensIn(addresses: string[]): string[] {
   return found.slice(0, TOKENS_LOOKED_UP)
 }
 
+// Of the tokens on a message, the one held by whoever claims to have written it, since a reply-all
+// can carry other people's. The claim is only a preference here; the sender check comes later.
+async function chooseToken(candidates: string[], claimedFrom: string): Promise<ReplyTokenRow | null> {
+  const rows: ReplyTokenRow[] = []
+  for (const candidate of candidates) {
+    const row = await ReplyToken.find(candidate)
+    if (row) rows.push(row)
+  }
+  const sender = parseSender(claimedFrom)
+  if (rows.length < 2 || !sender) return rows[0] ?? null
+  const owners = new Map((await Person.getMany(rows.map((r) => r.personId))).map((p) => [p.id, p]))
+  const theirs = rows.filter((r) => owners.get(r.personId)?.email?.toLowerCase() === sender)
+  return theirs.find((r) => !r.revokedAt) ?? theirs[0] ?? rows[0]
+}
+
+// By lowercase name. A header repeated, as an array or under two spellings, keeps every value, so
+// that reading it as one address fails rather than picking whichever came last.
 function headerMap(headers: Record<string, string> | null): Map<string, string> {
   const map = new Map<string, string>()
   for (const [name, value] of Object.entries(headers ?? {})) {
-    map.set(name.toLowerCase(), Array.isArray(value) ? value.join('; ') : String(value))
+    const key = name.toLowerCase()
+    const text = Array.isArray(value) ? value.join('; ') : String(value)
+    map.set(key, map.has(key) ? `${map.get(key)}; ${text}` : text)
   }
   return map
 }
@@ -108,30 +136,29 @@ function isAutomatic(h: Map<string, string>): boolean {
   const auto = h.get('auto-submitted')
   if (auto !== undefined && auto.split(';')[0].trim().toLowerCase() !== 'no') return true
   if (/^(bulk|auto_reply|list|junk)$/i.test(h.get('precedence')?.trim() ?? '')) return true
-  if (h.has('x-auto-response-suppress')) return true
   const path = h.get('return-path')
   return path !== undefined && /^(<\s*>)?$/.test(path.trim())
 }
 
 const sameOrganization = (a: string, b: string): boolean => a === b || a.endsWith(`.${b}`) || b.endsWith(`.${a}`)
 
-// Whether the receiving server vouched for the From address. From is only a claim: anyone can
-// type any address there. When the provider passes along an Authentication-Results header, a DMARC
-// pass, or an aligned DKIM or SPF pass, is required. With no such header there is nothing to check
-// and the token and the From match are the only factors.
-function authenticated(h: Map<string, string>, fromDomain: string): boolean {
-  const raw = h.get('authentication-results')
-  if (raw === undefined) return true
-  const results = raw.replace(/\([^)]*\)/g, ' ').toLowerCase()
-  if (/\bdmarc=pass\b/.test(results)) return true
-  if (/\bdmarc=(fail|temperror|permerror)\b/.test(results)) return false
-  for (const m of results.matchAll(/\bdkim=pass\b[^;]*?\bheader\.[di]=@?([^\s;]+)/g)) {
-    if (sameOrganization(m[1].replace(/^.*@/, ''), fromDomain)) return true
+let missingAuthentication = 0
+
+// Whether the receiving server vouched for the From address. From is only a claim: anyone can type
+// any address there. No result at all refuses the mail and is counted in the log, so that a change
+// in the provider's response can't quietly turn this check off.
+function vouchedFor(authentication: unknown, fromDomain: string, h: Map<string, string>): boolean {
+  const results = (authentication && typeof authentication === 'object' ? authentication : {}) as Record<string, unknown>
+  if (!('dmarc' in results || 'dkim' in results || 'spf' in results)) {
+    missingAuthentication += 1
+    console.warn(`inbound: received email has no authentication results, refused (${missingAuthentication} since start)`)
+    return false
   }
-  for (const m of results.matchAll(/\bspf=pass\b[^;]*?\bsmtp\.mailfrom=([^\s;]+)/g)) {
-    if (sameOrganization(m[1].replace(/^.*@/, ''), fromDomain)) return true
-  }
-  return false
+  if (results.dmarc === 'pass' || results.dkim === 'pass') return true
+  if (results.spf !== 'pass') return false
+  // SPF speaks for the Return-Path's domain, so it says nothing about From unless they line up.
+  const path = parseSender(h.get('return-path') ?? '')
+  return !!path && sameOrganization(path.split('@')[1], fromDomain)
 }
 
 // The real type of a file, from its first bytes. Whatever the sender's mail app declared is ignored.
@@ -148,16 +175,44 @@ const EXTENSION: Record<string, string> = { 'image/jpeg': 'jpg', 'image/png': 'p
 
 type Saved = { images: VerifiedImage[]; skipped: string[]; extra: number }
 
-// Saves the photos in a reply to storage, ready for Comment.post. Non-images, disguised files and
-// oversized ones are named for the note; signature logos and photos past the limit are not saved.
-// `uploaded` collects the paths as they are written, so a caller can remove them if posting fails.
-async function savePhotos(files: ReceivedAttachment[], ideaId: string, personId: string, uploaded: string[]): Promise<Saved> {
+// Null once `ms` has passed. The work carries on unwatched; nothing waits for it.
+async function within<T>(work: Promise<T>, ms: number): Promise<T | null> {
+  let timer: NodeJS.Timeout
+  const late = new Promise<null>((done) => {
+    timer = setTimeout(() => done(null), Math.max(ms, 0))
+  })
+  return Promise.race([work, late]).finally(() => clearTimeout(timer))
+}
+
+// Mail apps declare pictures loosely (image/jpg, image/x-png, application/octet-stream), so anything
+// that might be one is fetched and its bytes decide.
+function mayBeImage(contentType: string): boolean {
+  const declared = contentType.split(';')[0].trim().toLowerCase()
+  return declared === '' || declared.startsWith('image/') || declared.endsWith('/octet-stream')
+}
+
+// Saves the photos in a reply to storage, ready for Comment.post. Non-images, disguised files, oversized
+// ones and any past the time budget are named for the note; signature logos, pictures that belong to
+// the quote and photos past the limit are not saved. Gmail gives plain attachments a content id too,
+// so only one that isn't marked as an attachment counts as inline. `shown` holds the content ids the
+// reply itself displays. `uploaded` collects the paths as they are written, so a caller can remove
+// them if posting fails.
+async function savePhotos(
+  files: ReceivedAttachment[],
+  ideaId: string,
+  personId: string,
+  uploaded: string[],
+  shown: Set<string>,
+  budgetMs: number,
+): Promise<Saved> {
   const saved: Saved = { images: [], skipped: [], extra: 0 }
+  const deadline = performance.now() + budgetMs
+  const left = () => deadline - performance.now()
   for (const file of files) {
     const label = file.filename?.trim() || 'Unnamed file'
-    const declared = file.contentType.split(';')[0].trim().toLowerCase()
-    const inline = file.disposition?.toLowerCase() === 'inline' || !!file.contentId
-    if (!(declared in EXTENSION)) {
+    const disposition = file.disposition?.toLowerCase() ?? null
+    const inline = disposition === 'inline' || (disposition === null && !!file.contentId)
+    if (!mayBeImage(file.contentType)) {
       saved.skipped.push(label)
       continue
     }
@@ -166,11 +221,16 @@ async function savePhotos(files: ReceivedAttachment[], ideaId: string, personId:
       continue
     }
     if (inline && file.size !== null && file.size < LOGO_MAX_BYTES) continue
+    if (inline && file.contentId && !shown.has(cidKey(file.contentId))) continue
     if (saved.images.length >= IMAGES_MAX) {
       saved.extra += 1
       continue
     }
-    const bytes = await file.download()
+    const bytes = left() > 0 ? await within(file.download(), left()) : null
+    if (!bytes) {
+      saved.skipped.push(label)
+      continue
+    }
     const type = bytes.length <= PHOTO_MAX_BYTES ? sniffImage(bytes) : null
     if (!type) {
       saved.skipped.push(label)
@@ -178,8 +238,14 @@ async function savePhotos(files: ReceivedAttachment[], ideaId: string, personId:
     }
     if (inline && bytes.length < LOGO_MAX_BYTES) continue
     const path = `${ideaId}/${personId}/${randomUUID()}.${EXTENSION[type]}`
-    const { error } = await service.storage.from(IMAGE_BUCKET).upload(path, bytes, { contentType: type })
-    if (error) throw new Error(`photo upload failed: ${error.message}`)
+    const result = await within(service.storage.from(IMAGE_BUCKET).upload(path, bytes, { contentType: type }), left())
+    if (!result) {
+      saved.skipped.push(label)
+      // In case it arrives after all. If it lands later than this, it is an unused object and no more.
+      removeObjects(IMAGE_BUCKET, [path]).catch(() => undefined)
+      continue
+    }
+    if (result.error) throw new Error(`photo upload failed: ${result.error.message}`)
     uploaded.push(path)
     saved.images.push({ path, contentType: type })
   }
@@ -197,7 +263,10 @@ async function queueNote(
   messageId: string,
   payload: Record<string, unknown> = {},
 ): Promise<void> {
-  const dedupeKey = `bounce:${messageId}:${reason}`
+  // The sender chooses the Message-ID, and this key becomes the provider's idempotency key, so it is
+  // hashed to a known size, and scoped so a message sent to one person can't use up another's note.
+  const hash = createHash('sha256').update(messageId).digest('hex')
+  const dedupeKey = `bounce:${owner.id}:${hash}:${reason}`
   if ((await ctx.tx`select 1 from email_outbox where dedupe_key = ${dedupeKey}`).length > 0) return
   // Forged mail is counted on its own first, so it can't use up the notes a real reply is owed.
   if (reason === 'sender_mismatch') {
@@ -218,25 +287,29 @@ async function note(
   return `noted:${reason}`
 }
 
+// Whether "that idea was deleted" is news this person may have. Someone who has left, or whose event
+// has gone, is told only that they can't comment there.
+async function stillTakesPart(token: ReplyTokenRow, owner: Person): Promise<boolean> {
+  if (!token.eventId || !(await Event.getLive(token.eventId))) return false
+  return (await Member.current(token.eventId)).some((m) => m.personId === owner.id && m.isParticipant)
+}
+
 // The pipeline from the spec's "Reply by email", in order. Rejections answer normally (the caller
 // replies 200, so the provider doesn't retry them); a real failure, such as the database being
-// down, throws so that the provider tries again. Retrying is safe: a message posts once, because
-// its Message-ID is unique on comments, and a note is queued once, by its dedupe key.
+// down, throws so that the provider tries again. Retrying is safe: a person posts a message once,
+// because of the unique index on author and Message-ID, and a note is queued once, by its dedupe key.
 export async function processInbound(event: unknown, deps: InboundDeps): Promise<Outcome> {
   const data = readEvent(event)
   if (!data) return 'dropped:malformed'
   const { now } = deps
 
   // 1. Find the token. An unknown one is dropped without a word: answering strangers is backscatter.
-  let token: ReplyTokenRow | null = null
-  for (const candidate of tokensIn([...data.to, ...data.cc])) {
-    token = await ReplyToken.find(candidate)
-    if (token) break
-  }
+  const token = await chooseToken(tokensIn([...data.to, ...data.cc]), data.from)
   if (!token) return 'dropped:no_token'
 
-  // 2. Duplicates. The check here only saves work; the unique index is what guarantees it.
-  if (await Comment.existsForEmail(data.messageId)) return 'dropped:duplicate'
+  // 2. Duplicates, per person, since anyone can send mail with someone else's Message-ID. The check
+  // here only saves work; the unique index is what guarantees it.
+  if (await Comment.existsForEmail(token.personId, data.messageId)) return 'dropped:duplicate'
 
   const email = await deps.fetchEmail(data.emailId)
   const headers = headerMap(email.headers)
@@ -246,20 +319,30 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
 
   const owner = await Person.get(token.personId)
   if (!owner || owner.deletedAt || !owner.email) return 'dropped:no_owner'
+  const idea = token.ideaId ? await Idea.find(token.ideaId) : null
 
-  // 4. The sender must be the token's person. Having the token is not enough: a forwarded email
-  // carries it, and would let the forwardee post as someone else.
-  const senders = parseAddresses(email.from || data.from)
-  const sender = senders?.length === 1 ? senders[0] : null
-  if (!sender || sender !== owner.email.toLowerCase() || !authenticated(headers, sender.split('@')[1])) {
+  // 4. The sender must be the token's person, and the receiving server must vouch for that. Having
+  // the token is not enough: a forwarded email carries it, and would let the forwardee post as
+  // someone else. The note goes to the owner, and only when the token could have posted and their
+  // mail is working, so that a stranger can't use it to write to someone who stopped our mail.
+  const sender = parseSender(email.from || data.from)
+  const fromHeader = headers.get('from')
+  const verified =
+    sender !== null &&
+    sender === owner.email.toLowerCase() &&
+    (fromHeader === undefined || parseSender(fromHeader) === sender) &&
+    vouchedFor(email.authentication, sender.split('@')[1], headers)
+  if (!verified) {
+    if (token.revokedAt || (token.kind === 'idea' && !idea)) return 'dropped:dead_token'
+    if (owner.emailStatus !== 'ok' || owner.allEmailOff) return 'dropped:sender_mismatch'
     return note(owner, 'sender_mismatch', data.messageId, now)
   }
 
-  // From here the sender is the owner, so notes may say what went wrong.
+  // From here the sender is the owner, so notes may say what went wrong. These come after the check
+  // and not before, so that a stranger holding a dead token can't make us write to its owner.
   if (token.revokedAt) return note(owner, 'revoked', data.messageId, now, token.ideaId ? { ideaId: token.ideaId } : {})
   if (token.kind === 'digest') return note(owner, 'digest_reply', data.messageId, now)
-  const idea = token.ideaId ? await Idea.find(token.ideaId) : null
-  if (!idea) return note(owner, 'idea_deleted', data.messageId, now)
+  if (!idea) return note(owner, (await stillTakesPart(token, owner)) ? 'idea_deleted' : 'no_access', data.messageId, now)
 
   // 5. Still a participant, and the idea still visible to them. The note gives no title.
   if (!(await Idea.resolve(owner, idea.id))) return note(owner, 'no_access', data.messageId, now)
@@ -267,24 +350,35 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
   if (occurrence?.isPast(now)) return note(owner, 'closed', data.messageId, now)
 
   // 6. What the sender wrote. Too long is refused, as it is on the web, not cut short.
-  const body = parseReply({ text: email.text, html: email.html })
+  let body: string
   try {
+    body = parseReply({ text: email.text, html: email.html })
     cleanBody(body)
   } catch (err) {
-    if (err instanceof HttpError) return note(owner, 'too_long', data.messageId, now, { ideaId: idea.id })
+    if (err instanceof ReplyTooLong || err instanceof HttpError) return note(owner, 'too_long', data.messageId, now, { ideaId: idea.id })
     throw err
   }
 
-  // 7. Photos.
+  // 7. The hourly cap, and one note about it however many replies go over.
+  if (body !== '' || data.attachmentCount > 0) {
+    if (!(await RateLimit.hit(`inbound-post:${owner.id}`, POSTS_PER_PERSON_PER_HOUR, HOUR_SECONDS, now))) {
+      if (!(await RateLimit.hit(`inbound-post-capped:${owner.id}`, 1, HOUR_SECONDS, now))) return 'dropped:rate_limited'
+      return note(owner, 'rate_limited', data.messageId, now, { ideaId: idea.id })
+    }
+  }
+
+  // 8. Photos.
   const uploaded: string[] = []
   try {
     const files = data.attachmentCount > 0 ? await deps.fetchAttachments(data.emailId) : []
-    const { images, skipped, extra } = await savePhotos(files, idea.id, owner.id, uploaded)
+    const { images, skipped, extra } = await savePhotos(
+      files, idea.id, owner.id, uploaded, visibleCids(email.html), deps.photoBudgetMs ?? PHOTO_BUDGET_MS,
+    )
     if (body === '' && images.length === 0) {
       return await note(owner, 'empty', data.messageId, now, { ideaId: idea.id, ...(skipped.length > 0 ? { skipped } : {}) })
     }
 
-    // 8. Post. Mentions in email are never tags: taggedIds stays empty and @name stays text.
+    // 9. Post. Mentions in email are never tags: taggedIds stays empty and @name stays text.
     await mutate(async (ctx) => {
       await Comment.post(ctx, {
         idea, author: owner, body, images, taggedIds: [], source: 'email', emailMessageId: data.messageId,
@@ -300,7 +394,7 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
     await removeObjects(IMAGE_BUCKET, uploaded)
     const pg = err as { code?: string; constraint_name?: string }
     // Another delivery of the same message won the race: one comment, no error.
-    if (pg.code === UNIQUE_VIOLATION && pg.constraint_name === 'comments_email_message_id_key') return 'dropped:duplicate'
+    if (pg.code === UNIQUE_VIOLATION && pg.constraint_name === 'comments_author_email_message_id_key') return 'dropped:duplicate'
     // Access was lost between the check and the post.
     if (err instanceof HttpError && err.status === 404) return note(owner, 'no_access', data.messageId, now)
     throw err
@@ -348,7 +442,11 @@ export function resendFetchers(): Pick<InboundDeps, 'fetchEmail' | 'fetchAttachm
       // 'cid' keeps inline pictures as references instead of inlining them into the html as data.
       const { data, error } = await withTimeout(resend().emails.receiving.get(emailId, { html_format: 'cid' }), API_TIMEOUT_MS, 'receiving.get')
       if (error || !data) throw new Error(`Resend receiving.get failed: ${error?.name ?? 'no data'}`)
-      return { from: data.from, to: data.to ?? [], cc: data.cc ?? [], text: data.text, html: data.html, headers: data.headers }
+      const { authentication } = data as unknown as { authentication?: unknown }
+      return {
+        from: data.from, to: data.to ?? [], cc: data.cc ?? [], text: data.text, html: data.html, headers: data.headers,
+        authentication: authentication ?? null,
+      }
     },
     async fetchAttachments(emailId) {
       const { data, error } = await withTimeout(

@@ -5,6 +5,7 @@ import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { flushOutbox } from '../../server/email/outbox.js'
+import { env } from '../../server/env.js'
 import { mutate } from '../../server/mutate.js'
 import { Comment } from '../../server/models/comment.js'
 import { Idea } from '../../server/models/idea.js'
@@ -670,6 +671,38 @@ describe('pending comment mail', () => {
     const hidden = await queue(f, idea.commentIds[1], 'priya', idea.id)
     expect(await flushOutbox(10, new Date(), { ids: [hidden] })).toMatchObject({ sent: 0, dropped: 1 })
     expect(mail).toHaveLength(0)
+  })
+})
+
+describe('token links in comments, from any source', () => {
+  const secret = 'S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123'
+
+  it('replaces a sign-in link pasted on the web, and mails only the replacement', async () => {
+    const sent: OutgoingMail[] = []
+    setMailerForTest(async (m) => {
+      sent.push(m)
+      return { id: randomUUID() }
+    })
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const res = await post(t.sam, idea.id, { body: `Get in with ${env.APP_URL}/l/${secret}?next=%2F and https://shop.test/boots` })
+    expect(res.status).toBe(201)
+    await backgroundSettled()
+    const [row] = await sql`select body from comments where idea_id = ${idea.id} and source = 'web' order by created_at desc limit 1`
+    expect(row.body).toBe('Get in with [link removed] and https://shop.test/boots')
+    expect(sent.map((m) => `${m.html}${m.text}`).join('')).not.toContain(secret)
+  })
+
+  it('replaces one added by an edit', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const made = await post(t.sam, idea.id, { body: 'First' })
+    const { id } = JSON.parse(made.text) as { id: string }
+    expect((await edit(t.sam, id, { body: `Now ${env.APP_URL}/settings?sensitive=${secret}` })).status).toBe(200)
+    const [row] = await sql`select body from comments where id = ${id}`
+    expect(row.body).toBe('Now [link removed]')
   })
 })
 

@@ -247,6 +247,19 @@ describe('person.mergeInto', () => {
     expect(await revoked(existing)).toBeNull()
   })
 
+  it('survives both people having posted with the same Message-ID, which a sender chooses', async () => {
+    const f = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const mid = `<${randomUUID()}@attacker.test>`
+    for (const author of [f.people.alex.id, f.people.ruth.id]) {
+      await sql`insert into comments (idea_id, author_id, body, source, email_message_id) values (${idea.id}, ${author}, 'x', 'email', ${mid})`
+    }
+    await merge(f.people.alex, f.people.ruth)
+    const rows = await sql`select author_id from comments where idea_id = ${idea.id} and source = 'email' and body = 'x'`
+    expect(rows.map((r) => r.author_id)).toEqual([f.people.ruth.id, f.people.ruth.id])
+    expect(await sql`select 1 from comments where email_message_id = ${mid}`).toHaveLength(1)
+  })
+
   it('removes the target from comment tags on ideas they now receive', async () => {
     const f = await christmasFixture()
     // Sam is tagged on a comment on the scarf for Priya; merging Sam into Priya must drop it.

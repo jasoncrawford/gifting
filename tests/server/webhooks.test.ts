@@ -345,7 +345,7 @@ describe('POST /api/webhooks/resend: email.received', () => {
   })
   const serve = (headers: Record<string, string> = {}, text = 'Count me in.') =>
     setInboundFetchersForTest({
-      fetchEmail: async () => ({ from: '', to: [], cc: [], text, html: null, headers }),
+      fetchEmail: async () => ({ from: '', to: [], cc: [], text, html: null, headers, authentication: { dmarc: 'pass' } }),
       fetchAttachments: async () => [],
     })
   const posted = async (ideaId: string) =>

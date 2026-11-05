@@ -71,6 +71,15 @@ const NOTES: Record<string, Note> = {
     lines: ['Past events are read-only, so your reply was not added.'],
     idea: false,
   },
+  rate_limited: {
+    subject: "We couldn't post your reply",
+    heading: "You've sent a lot of replies this hour",
+    lines: [
+      "We add up to 30 replies by email an hour, so this one was not added. Others this hour won't be either, and we won't send another note about them.",
+      'You can still comment in Under Wraps.',
+    ],
+    idea: true,
+  },
   digest_reply: {
     subject: 'About replying to the digest',
     heading: "Replies to the digest aren't posted",

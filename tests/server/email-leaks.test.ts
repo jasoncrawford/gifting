@@ -175,7 +175,7 @@ const HOW: Record<EmailKind, 'later' | ((w: World, who: Key) => Case[])> = {
       payload: { title: w.ideas[i].title, recipientId: w.ideas[i].recipientId, eventId: w.eventId, own: w.ideas[i].recipientId === w.ideas[i].suggestedBy },
     })),
   bounce_back: (w) =>
-    ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply', 'too_long', 'closed'].flatMap((reason) => [
+    ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply', 'too_long', 'closed', 'rate_limited'].flatMap((reason) => [
       { label: `bounce ${reason}`, kind: 'bounce_back' as const, payload: { reason } },
       ...(Object.keys(w.ideas) as (keyof World['ideas'])[]).map((i) => ({
         label: `bounce ${reason} ${i}`, kind: 'bounce_back' as const, payload: { reason, ideaId: w.ideas[i].id },

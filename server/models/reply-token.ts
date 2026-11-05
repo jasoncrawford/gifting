@@ -11,6 +11,8 @@ export type ReplyTokenRow = {
   personId: string
   // Null for a digest token, and for an idea token once its idea is deleted.
   ideaId: string | null
+  // Kept after the idea is deleted, to tell who may hear about that. Null for a digest token.
+  eventId: string | null
   kind: 'idea' | 'digest'
   revokedAt: Date | null
 }
@@ -18,8 +20,8 @@ export type ReplyTokenRow = {
 export class ReplyToken {
   // The token's row, or null if no such token was ever issued.
   static async find(token: string, tx: Db = sql): Promise<ReplyTokenRow | null> {
-    const [row] = await tx`select id, person_id, idea_id, kind, revoked_at from reply_tokens where token = ${token}`
-    return row ? { id: row.id, personId: row.person_id, ideaId: row.idea_id, kind: row.kind, revokedAt: row.revoked_at } : null
+    const [row] = await tx`select id, person_id, idea_id, event_id, kind, revoked_at from reply_tokens where token = ${token}`
+    return row ? { id: row.id, personId: row.person_id, ideaId: row.idea_id, eventId: row.event_id, kind: row.kind, revokedAt: row.revoked_at } : null
   }
 
   // The person's live token for this idea, made on first use.
@@ -30,7 +32,8 @@ export class ReplyToken {
       order by created_at, id limit 1`
     if (live) return live.token
     const [row] = await tx`
-      insert into reply_tokens (person_id, idea_id, kind, token) values (${personId}, ${ideaId}, 'idea', ${newToken()})
+      insert into reply_tokens (person_id, idea_id, event_id, kind, token)
+      values (${personId}, ${ideaId}, (select o.event_id from ideas i join occurrences o on o.id = i.occurrence_id where i.id = ${ideaId}), 'idea', ${newToken()})
       returning token`
     return row.token
   }

@@ -263,6 +263,10 @@ export class Person {
     await tx`update ideas set recipient_id = ${to} where recipient_id = ${from}`
     await tx`update ideas set suggested_by = ${to} where suggested_by = ${from}`
     await tx`update ideas set decided_by = ${to} where decided_by = ${from}`
+    // A Message-ID is the sender's choice and unique per author, so both people may have used one.
+    await tx`update comments set email_message_id = null
+             where author_id = ${from} and email_message_id in
+               (select email_message_id from comments where author_id = ${to} and email_message_id is not null)`
     await tx`update comments set author_id = ${to} where author_id = ${from}`
     await tx`update login_tokens set person_id = ${to} where person_id = ${from}`
     await tx`update reply_tokens set person_id = ${to} where person_id = ${from}`

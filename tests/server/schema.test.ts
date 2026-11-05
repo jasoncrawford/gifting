@@ -27,7 +27,7 @@ const COLUMNS: Record<string, string[]> = {
   comment_tags: ['comment_id', 'person_id', 'created_at'],
   idea_subscriptions: ['idea_id', 'person_id', 'state', 'created_at', 'updated_at'],
   login_tokens: ['id', 'person_id', 'token_hash', 'purpose', 'next', 'new_email', 'expires_at', 'used_at', 'created_at', 'updated_at'],
-  reply_tokens: ['id', 'person_id', 'idea_id', 'kind', 'token', 'revoked_at', 'created_at', 'updated_at'],
+  reply_tokens: ['id', 'person_id', 'idea_id', 'event_id', 'kind', 'token', 'revoked_at', 'created_at', 'updated_at'],
   email_outbox: ['id', 'person_id', 'kind', 'dedupe_key', 'payload', 'sent_at', 'dropped_at', 'claimed_at', 'attempts', 'created_at', 'updated_at'],
   rate_limits: ['key', 'window_start', 'count'],
   activity_log: ['id', 'event_id', 'idea_id', 'actor_id', 'kind', 'details', 'created_at'],
@@ -127,17 +127,18 @@ describe('constraints', () => {
     await expect(insert()).rejects.toThrow(new RegExp(`${table}_${column}_key`))
   })
 
-  it('comments.email_message_id is unique when present', async () => {
+  it('comments.email_message_id is unique per author when present', async () => {
     const f = await christmasFixture()
     const idea = f.ideas.scarfForPriya
-    const insert = (mid: string | null) =>
+    const insert = (author: string, mid: string | null) =>
       sql`insert into comments (idea_id, author_id, body, source, email_message_id)
-          values (${idea.id}, ${f.people.alex.id}, 'x', 'email', ${mid})`
+          values (${idea.id}, ${author}, 'x', 'email', ${mid})`
     const mid = `<${randomUUID()}@mail.example>`
-    await insert(mid)
-    await expect(insert(mid)).rejects.toThrow(/email_message_id_key/)
-    await insert(null)
-    await insert(null)
+    await insert(f.people.alex.id, mid)
+    await expect(insert(f.people.alex.id, mid)).rejects.toThrow(/email_message_id_key/)
+    await insert(f.people.ruth.id, mid)
+    await insert(f.people.alex.id, null)
+    await insert(f.people.alex.id, null)
   })
 
   it('email_outbox.dedupe_key is unique', async () => {

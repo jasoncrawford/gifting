@@ -5,8 +5,12 @@
 const ADDRESS = /^[^\s@<>()[\]",;:\\]+@[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$/i
 const MAX_LENGTH = 2000
 
-export function parseAddresses(value: string): string[] | null {
+type Scanned = { addresses: string[]; group: boolean }
+
+function scan(value: string): Scanned | null {
   if (value.length > MAX_LENGTH) return null
+  let group = false
+  let angles = 0
   const segments: string[] = []
   let current = ''
   let quoted = false
@@ -33,6 +37,9 @@ export function parseAddresses(value: string): string[] | null {
       comment = 1
     } else if (ch === '<' && !angle) {
       angle = true
+      // Two bracketed addresses in one entry: which one counts would be anyone's guess.
+      angles += 1
+      if (angles > 1) return null
       current += ch
     } else if (ch === '>' && angle) {
       angle = false
@@ -40,9 +47,12 @@ export function parseAddresses(value: string): string[] | null {
     } else if (!angle && (ch === ',' || ch === ';')) {
       segments.push(current)
       current = ''
+      angles = 0
     } else if (!angle && ch === ':') {
       // A group name, "Team: a@x.test, b@x.test;". The members are the addresses.
       current = ''
+      angles = 0
+      group = true
     } else {
       current += ch
     }
@@ -59,5 +69,16 @@ export function parseAddresses(value: string): string[] | null {
     if (!ADDRESS.test(address)) return null
     out.push(address.toLowerCase())
   }
-  return out
+  return { addresses: out, group }
+}
+
+export function parseAddresses(value: string): string[] | null {
+  return scan(value)?.addresses ?? null
+}
+
+// The one address a From header names, or null. Group syntax is refused: "mallory@evil.test:
+// ruth@example.com" must not read as Ruth.
+export function parseSender(value: string): string | null {
+  const scanned = scan(value)
+  return scanned && !scanned.group && scanned.addresses.length === 1 ? scanned.addresses[0] : null
 }

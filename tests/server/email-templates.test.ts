@@ -363,7 +363,7 @@ describe('bounce-back note', () => {
 
   it('explains every reason', async () => {
     const f: Any = await christmasFixture()
-    const reasons = ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply', 'too_long', 'closed']
+    const reasons = ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply', 'too_long', 'closed', 'rate_limited']
     const subjects = new Set<string>()
     const texts = new Set<string>()
     for (const reason of reasons) {

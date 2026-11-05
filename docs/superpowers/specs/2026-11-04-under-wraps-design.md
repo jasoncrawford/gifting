@@ -236,14 +236,18 @@ Each invitation is written according to the person's toggles. A recipient's expl
 
 Resend's `email.received` webhook only includes metadata, so we fetch the body and attachments through its API.
 
-1. Find the token in the `to` address. Drop the message if it's unknown. If the token is revoked or its idea was deleted, send a bounce-back note saying so.
-2. Ignore duplicates using `message_id`.
-3. Ignore auto-replies, based on the `Auto-Submitted` and `Precedence` headers.
-4. Confirm that `From` matches the person the token belongs to. If not, send a bounce-back note. The token alone must not post a comment, because a forwarded email could then let a recipient post as someone else and learn it's a live thread.
-5. Check again that the person is still a participant and can see the idea.
-6. Strip quoted text and signatures. If nothing is left and there's no photo, send a bounce-back note.
-7. Save photo attachments (JPEG, PNG, WebP, GIF, up to 10 MB each). Skip inline images under about 10 KB as likely signature logos. Mention any skipped non-image files in a bounce-back note.
-8. Post the comment. This subscribes the sender and notifies the other subscribers as usual.
+1. Find the token in the `to` or `cc` addresses, preferring the one whose owner matches `From` when there are several. Drop the message silently if it's unknown.
+2. Ignore duplicates using `message_id`, per person, because a sender chooses their own `message_id`.
+3. Ignore auto-replies, based on the `Auto-Submitted` and `Precedence` headers and an empty `Return-Path`.
+4. Confirm that `From` is one address, matches the person the token belongs to, and is vouched for by the receiving server. That means Resend's `authentication` result, never a header: DMARC or DKIM passes, or SPF passes with a `Return-Path` aligned to `From`. A missing result is refused. The token alone must not post a comment, because a forwarded email could then let a recipient post as someone else and learn it's a live thread. If this fails, send the token's owner a bounce-back note, unless the token is revoked or its idea is deleted, or the owner's email is bouncing or turned off. Those stay silent.
+5. If the token is revoked or its idea was deleted, send a bounce-back note saying so. This comes after step 4, so a stranger can't use a dead token to make us write to its owner. Someone no longer taking part gets the generic note instead of hearing an idea was deleted.
+6. Check again that the person is still a participant and can see the idea.
+7. Strip quoted text and signatures, then remove anything that signs someone in (see below). If nothing is left and there's no photo, send a bounce-back note. Over the size limit counts as too long.
+8. Apply the limit of 30 emailed comments per person per hour. Over it, the reply is dropped, with one bounce-back note.
+9. Save photo attachments (JPEG, PNG, WebP, GIF, up to 10 MB each), judged by their bytes, within about 10 seconds for the whole message. Skip inline images under about 10 KB as likely signature logos, and inline images that don't appear in the reply outside the quote. Mention any skipped non-image files, and photos past the time limit, in a bounce-back note.
+10. Post the comment. This subscribes the sender and notifies the other subscribers as usual.
+
+Comment text from any source, web or email, never holds a token. A link on our host that signs someone in or unsubscribes them, or a reply address, is replaced with "[link removed]", including inside SafeLinks or urldefense wrappers. In an emailed reply, everything from the first line of our own footer down is cut, and a reply that still holds something token-shaped is refused with the bounce-back note for an empty reply.
 
 `@name` in an emailed reply stays as plain text and notifies no one, so a typed `@Priya` can't cause a leak or a false impression of tagging. Bounce-back notes always include a link to comment in the app.
 
