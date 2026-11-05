@@ -160,15 +160,43 @@ describe('parseReply: nothing that signs someone in gets through', () => {
     for (const item of kept) expect(parseReply({ text: `x ${item} y`, html: null }), item).toBe(`x ${item} y`)
   })
 
-  it('refuses, by returning nothing, when something token-shaped is left after a link broke across lines', () => {
-    expect(parseReply({ text: `Have a look ${env.APP_URL}/l/\n${SECRET}\nthanks`, html: null })).toBe('')
-    expect(parseReply({ text: `Write to reply+${'a'.repeat(40)} ok`, html: null })).toBe('')
+  it('leaves what it cannot recognise for the real-token check, and does not guess from shape', () => {
+    expect(parseReply({ text: 'ThisIsAReallyLongCamelCaseIdentifierName123', html: null })).toBe('ThisIsAReallyLongCamelCaseIdentifierName123')
+    expect(parseReply({ text: `Write to reply+${'a'.repeat(40)} ok`, html: null })).toBe(`Write to reply+${'a'.repeat(40)} ok`)
   })
 
-  it('does not take an ordinary long word for a token', () => {
-    const word = 'a'.repeat(30)
-    expect(parseReply({ text: `Have a look ${word}`, html: null })).toBe(`Have a look ${word}`)
-  })
+  const ownWords = [
+    'Reply to this email to add a comment, it says, but does it work?',
+    'Open in Under Wraps and look at the grey one.',
+    'Stop emails about this idea please, I get too many.',
+    'Stop all email from Under Wraps is what I did.',
+    "You're getting this because I asked Sam to add you.",
+    "You're getting this because you follow this idea, sorry about that.",
+  ]
+  for (const line of ownWords) {
+    it(`keeps a person's own words: ${line}`, () => {
+      expect(parseReply({ text: `Hello.\n\n${line}\nMore from me.`, html: null })).toBe(`Hello.\n\n${line}\nMore from me.`)
+    })
+  }
+
+  const ourLines = [
+    'Reply to this email to add a comment.',
+    'Reply to this email to add a comment',
+    '*Reply to this email to add a comment.*',
+    'Open in Under Wraps',
+    'Open in Under Wraps: x',
+    'Open in Under Wraps<x>',
+    'Open in Under Wraps <x>',
+    'Open in Under Wraps http://x.test',
+    'Stop emails about this idea https://x.test',
+    "You're getting this because you follow this idea or are down to give it.",
+    "You're getting this because you're down to give this gift.",
+  ]
+  for (const line of ourLines) {
+    it(`cuts at our own line: ${line}`, () => {
+      expect(parseReply({ text: `Hello.\n\n${line}\nanything`, html: null })).toBe('Hello.')
+    })
+  }
 
   const quotedHtml: Record<string, string> = {
     'stray close inside a blockquote': `<div>Ok</div><div><blockquote>q1</div>LEAK ${L}</blockquote>`,

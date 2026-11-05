@@ -16,7 +16,7 @@ type Row = {
   used_at: Date | null
 }
 
-const hash = (token: string) => createHash('sha256').update(token).digest('hex')
+export const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 
 const BAD_CHARS = /[\u0000-\u001f\u007f-\u009f\\]/
 const stays = (path: string) => !BAD_CHARS.test(path) && /^\/(?!\/)/.test(path)

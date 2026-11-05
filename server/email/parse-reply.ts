@@ -1,5 +1,5 @@
 import EmailReplyParser from 'email-reply-parser'
-import { hasTokenShape, scrubTokenLinks } from '../auth/token-links.js'
+import { scrubTokenLinks } from '../auth/token-links.js'
 
 // Reads what the sender wrote in a reply: no quoted message, no signature, no markup. Pure, so the
 // constructed fixtures in tests/fixtures/replies can pin it. The caller decides what an empty or
@@ -187,13 +187,14 @@ const SIGN_OFF = new RegExp(
 )
 
 // The first line of our own mail, however a mail app quoted or rewrote it: it and all below it go,
-// because what follows is ours and holds links that sign the reader in. A label may be followed by
-// ":", by "<url>", by " <url>" or by nothing at all, as when HTML became text.
+// because what follows is ours and holds links that sign the reader in. These match only what our
+// mail says, so a person's own sentence that starts the same way stays. A label may be followed by
+// ":", by "<url>", by " <url>", by " http..." or by nothing at all, as when HTML became text.
 const QUOTE_PREFIX = String.raw`^[\s>|*_[(]*`
 const OUR_MAIL = [
-  new RegExp(String.raw`${QUOTE_PREFIX}Reply\s+to\s+this\s+email\s+to\s+add\s+a\s+comment`, 'i'),
-  new RegExp(String.raw`${QUOTE_PREFIX}(?:Open\s+in\s+Under\s+Wraps|Stop\s+emails\s+about\s+this\s+idea|Stop\s+all\s+email\s+from\s+Under\s+Wraps)(?:$|[:<\s\]*_)])`, 'i'),
-  new RegExp(String.raw`${QUOTE_PREFIX}You.re\s+getting\s+this\s+because\s+(?:you\s+follow\s+this\s+idea|you.re\s+down\s+to\s+give)`, 'i'),
+  new RegExp(String.raw`${QUOTE_PREFIX}Reply\s+to\s+this\s+email\s+to\s+add\s+a\s+comment[.*_\s]*$`, 'i'),
+  new RegExp(String.raw`${QUOTE_PREFIX}(?:Open\s+in\s+Under\s+Wraps|Stop\s+emails\s+about\s+this\s+idea|Stop\s+all\s+email\s+from\s+Under\s+Wraps)(?:\s*$|:|<|\s+<|\s+http)`, 'i'),
+  new RegExp(String.raw`${QUOTE_PREFIX}You.re\s+getting\s+this\s+because\s+(?:you\s+follow\s+this\s+idea\s+or\s+are\s+down\s+to\s+give\s+it|you.re\s+down\s+to\s+give\s+this\s+gift)[.*_\s]*$`, 'i'),
 ]
 
 // How mail apps stand in for a picture they did not keep: [image: name.png], [cid:...], cid:... .
@@ -227,9 +228,9 @@ function visibleText(clean: string): string {
   return new EmailReplyParser().read(shortened).getVisibleText().replace(/\ue000(\d+)\ue001/g, (_, i: string) => held[Number(i)])
 }
 
-// What the sender wrote, or '' if there is nothing to post. `refused` means something token-shaped
-// was left in it, so nothing from this message may be posted. Throws ReplyTooLong past the size cap.
-export function readReply(body: { text: string | null; html: string | null }): { body: string; refused: boolean } {
+// What the sender wrote, before any token link is taken out, or '' if there is nothing. Throws
+// ReplyTooLong past the size cap.
+export function readReply(body: { text: string | null; html: string | null }): string {
   const useText = !!body.text?.trim()
   if (useText ? body.text!.length > TEXT_MAX : (body.html?.length ?? 0) > HTML_MAX) throw new ReplyTooLong()
   const text = useText ? body.text! : body.html ? readHtml(body.html).text : ''
@@ -238,11 +239,10 @@ export function readReply(body: { text: string | null; html: string | null }): {
     .replace(LONE_SURROGATE, '\ufffd')
     .replace(/\r\n?/g, '\n')
     .replace(UNSAFE, '')
-  if (clean.trim() === '') return { body: '', refused: false }
-  // Last, and not relying on anything above having understood the mail: nothing that signs someone
-  // in is ever posted, and if something token-shaped is left over, the whole reply is refused.
-  const scrubbed = scrubTokenLinks(tidy(visibleText(clean)))
-  return hasTokenShape(scrubbed) ? { body: '', refused: true } : { body: scrubbed, refused: false }
+  if (clean.trim() === '') return ''
+  return tidy(visibleText(clean))
 }
 
-export const parseReply = (body: { text: string | null; html: string | null }): string => readReply(body).body
+// The same with token links taken out, which doesn't rely on anything above having understood the
+// mail. The caller also checks against the real tokens, which this can't do without the database.
+export const parseReply = (body: { text: string | null; html: string | null }): string => scrubTokenLinks(readReply(body))

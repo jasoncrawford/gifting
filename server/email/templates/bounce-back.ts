@@ -26,10 +26,10 @@ const NOTES: Record<string, Note> = {
   },
   sender_mismatch: {
     subject: "We couldn't post a reply",
-    heading: "We couldn't post a reply",
+    heading: "We couldn't confirm a reply came from you",
     lines: [
-      'We received a reply to an Under Wraps email from an address that is not the one on your account, so it was not added.',
-      "If it was you, reply from the address we have for you, or comment in Under Wraps. If it wasn't, you don't need to do anything.",
+      "We received a reply to an Under Wraps email, but we couldn't confirm it came from you, so it was not added.",
+      "If it was you, comment in Under Wraps instead. If it wasn't, you don't need to do anything.",
     ],
     idea: false,
   },

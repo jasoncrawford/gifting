@@ -1,4 +1,4 @@
-import { scrubTokenLinks } from '../auth/token-links.js'
+import { withoutTokens } from '../auth/token-links.js'
 import { sql, type Db } from '../db.js'
 import { UUID_PATTERN, badRequest as bad, hiddenError as hidden, isUuid } from '../http.js'
 import type { MutationCtx } from '../mutate.js'
@@ -69,13 +69,12 @@ export type PostInput = {
   clientToken?: string
 }
 
-// Plain text, trimmed. NUL can't be stored, so it goes. A link that signs someone in, pasted from
-// any source, comes out, since it would otherwise be shown and mailed to the whole thread.
+// Plain text, trimmed. NUL can't be stored, so it goes.
 export function cleanBody(value: unknown): string {
   if (typeof value !== 'string') throw bad('Write something or add a photo.')
   const body = value.replace(/\u0000/g, '').trim()
   if ([...body].length > BODY_MAX) throw bad(`Keep it to ${BODY_MAX.toLocaleString('en-US')} characters or fewer.`)
-  return scrubTokenLinks(body)
+  return body
 }
 
 export class Comment {
@@ -232,7 +231,8 @@ export class Comment {
     const found = await Idea.resolve(author, input.idea.id, ctx.tx)
     if (!found || !canComment(author.id, found.facts)) throw hidden()
     const { idea, facts } = found
-    const body = cleanBody(input.body)
+    // A link that signs someone in, from any source, would be shown and mailed to the whole thread.
+    const body = await withoutTokens(cleanBody(input.body), ctx.tx)
     const { images } = input
     if (!body && images.length === 0) throw bad('Write something or add a photo.')
     const taggedIds = await Comment.checkedTags(idea, author, facts, input.taggedIds, ctx.tx)
@@ -290,8 +290,9 @@ export class Comment {
 
   // Sets the new text. False if the comment was deleted in the meantime.
   async edit(body: string, at: Date, tx: Db): Promise<boolean> {
+    const clean = await withoutTokens(body, tx)
     const rows = await tx`
-      update comments set body = ${body}, edited_at = ${at}, updated_at = ${at}
+      update comments set body = ${clean}, edited_at = ${at}, updated_at = ${at}
       where id = ${this.id} and deleted_at is null returning id`
     return rows.length > 0
   }

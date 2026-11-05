@@ -5,6 +5,7 @@ import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { flushOutbox } from '../../server/email/outbox.js'
+import { linkFor } from '../../server/auth/links.js'
 import { env } from '../../server/env.js'
 import { mutate } from '../../server/mutate.js'
 import { Comment } from '../../server/models/comment.js'
@@ -14,6 +15,7 @@ import { setSignalerForTest, type SignalMessage } from '../../server/realtime/si
 import { service } from '../../server/supabase.js'
 import { bearer, tokenFor } from './helpers/auth.js'
 import { christmasFixture, type Fixture, type FixturePerson } from './helpers/fixtures.js'
+import { holds, wrappedTokens } from './helpers/wrapped-tokens.js'
 
 afterEach(() => {
   setMailerForTest(null)
@@ -703,6 +705,66 @@ describe('token links in comments, from any source', () => {
     expect((await edit(t.sam, id, { body: `Now ${env.APP_URL}/settings?sensitive=${secret}` })).status).toBe(200)
     const [row] = await sql`select body from comments where id = ${id}`
     expect(row.body).toBe('Now [link removed]')
+  })
+})
+
+describe('real tokens in comments, wherever they stand', () => {
+  it('replaces each one, wrapped or not, on the web, and mails only the replacement', async () => {
+    const sent: OutgoingMail[] = []
+    setMailerForTest(async (m) => {
+      sent.push(m)
+      return { id: randomUUID() }
+    })
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const forms = await wrappedTokens(f.people.sam.id, idea.id, new Date())
+    for (const form of forms) {
+      const res = await post(t.sam, idea.id, { body: `See ${form.text}\nthanks` })
+      expect(res.status, form.label).toBe(201)
+      const [row] = await sql`select body from comments where id = ${JSON.parse(res.text).id}`
+      expect(holds(row.body, form.secret), form.label).toBe(false)
+      expect(row.body, form.label).toContain('[link removed]')
+      expect(row.body, form.label).toContain('thanks')
+    }
+    for (const m of sent) for (const form of forms) expect(holds(`${m.html}${m.text}`, form.secret)).toBe(false)
+  })
+
+  it('does the same on an edit', async () => {
+    setMailerForTest(async () => ({ id: randomUUID() }))
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const forms = await wrappedTokens(f.people.sam.id, idea.id, new Date())
+    const made = await post(t.sam, idea.id, { body: 'First' })
+    const { id } = JSON.parse(made.text) as { id: string }
+    for (const form of forms) {
+      expect((await edit(t.sam, id, { body: `Now ${form.text}` })).status, form.label).toBe(200)
+      const [row] = await sql`select body from comments where id = ${id}`
+      expect(holds(row.body, form.secret), form.label).toBe(false)
+    }
+  })
+
+  it('takes out only the token, including when it runs into the next word', async () => {
+    setMailerForTest(async () => ({ id: randomUUID() }))
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const link = await linkFor(f.people.sam.id, '/', new Date())
+    const token = link.split('/l/')[1].split('?')[0]
+    const res = await post(t.sam, idea.id, { body: `Before ${token.slice(0, 20)}\n${token.slice(20)}\nafter it` })
+    const [row] = await sql`select body from comments where id = ${JSON.parse(res.text).id}`
+    expect(row.body).toBe('Before [link removed]\nafter it')
+  })
+
+  it('leaves a long identifier alone', async () => {
+    setMailerForTest(async () => ({ id: randomUUID() }))
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const body = 'ThisIsAReallyLongCamelCaseIdentifierName123 and da39a3ee5e6b4b0d3255bfef95601890afd80709'
+    const res = await post(t.sam, f.ideas.scarfForPriya.id, { body })
+    const [row] = await sql`select body from comments where id = ${JSON.parse(res.text).id}`
+    expect(row.body).toBe(body)
   })
 })
 

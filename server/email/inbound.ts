@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { Resend } from 'resend'
+import { scrubLeavesToken, scrubTokenLinks } from '../auth/token-links.js'
 import { env } from '../env.js'
 import { HttpError } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
@@ -148,11 +149,12 @@ let missingAuthentication = 0
 // any address there. No result at all refuses the mail and is counted in the log, so that a change
 // in the provider's response can't quietly turn this check off.
 //
-// A DMARC failure always refuses, since a forger can pass DKIM or SPF for their own domain. DKIM or
-// aligned SPF alone count only where DMARC reached no verdict, meaning a domain with no policy. So a
-// forger needs a stolen token and a target domain with no DMARC; Gmail, Outlook and iCloud addresses
-// are protected. T22 must confirm what Resend's dkim value means (aligned to From, or any valid
-// signature) and whether the sender can set the Return-Path that Resend reports.
+// A DMARC failure, in any case, always refuses, since a forger can pass DKIM or SPF for their own
+// domain. Any other DMARC result that isn't a pass falls to DKIM or aligned SPF. That is meant for
+// domains with no policy, so a forger needs a stolen token and a target domain with no DMARC; Gmail,
+// Outlook and iCloud addresses are protected. T22 must check what processing_failed and unknown mean
+// for a domain that has a policy, what Resend's dkim value means (aligned to From, or any valid
+// signature), and whether the sender can set the Return-Path that Resend reports.
 function vouchedFor(authentication: unknown, fromDomain: string, h: Map<string, string>): boolean {
   const results = (authentication && typeof authentication === 'object' ? authentication : {}) as Record<string, unknown>
   if (!('dmarc' in results || 'dkim' in results || 'spf' in results)) {
@@ -160,7 +162,7 @@ function vouchedFor(authentication: unknown, fromDomain: string, h: Map<string, 
     console.warn(`inbound: received email has no authentication results, refused (${missingAuthentication} since start)`)
     return false
   }
-  if (results.dmarc === 'fail') return false
+  if (typeof results.dmarc === 'string' && results.dmarc.toLowerCase() === 'fail') return false
   if (results.dmarc === 'pass' || results.dkim === 'pass') return true
   if (results.spf !== 'pass') return false
   // SPF speaks for the Return-Path's domain, so it says nothing about From unless they line up.
@@ -362,27 +364,21 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
   if (occurrence?.isPast(now)) return note(owner, 'closed', data.messageId, now)
 
   // 6. What the sender wrote. Too long is refused, as it is on the web, not cut short.
-  let body: string
+  let read: string
   try {
-    const read = readReply({ text: email.text, html: email.html })
-    // Something that could be a token was left in it, so none of the message is posted, photos included.
-    if (read.refused) return note(owner, 'empty', data.messageId, now, { ideaId: idea.id })
-    body = read.body
-    cleanBody(body)
+    read = readReply({ text: email.text, html: email.html })
+    cleanBody(read)
   } catch (err) {
     if (err instanceof ReplyTooLong || err instanceof HttpError) return note(owner, 'too_long', data.messageId, now, { ideaId: idea.id })
     throw err
   }
 
-  // 7. The hourly cap, and one note about it however many replies go over.
-  if (body !== '' || data.attachmentCount > 0) {
-    if (!(await RateLimit.hit(`inbound-post:${owner.id}`, POSTS_PER_PERSON_PER_HOUR, HOUR_SECONDS, now))) {
-      if (!(await RateLimit.hit(`inbound-post-capped:${owner.id}`, 1, HOUR_SECONDS, now))) return 'dropped:rate_limited'
-      return note(owner, 'rate_limited', data.messageId, now, { ideaId: idea.id })
-    }
-  }
+  // A real token the scrub didn't recognise, as when a line break split the link: a mail app or a
+  // person has mangled this, so none of the message is posted, photos included.
+  if (await scrubLeavesToken(read)) return note(owner, 'empty', data.messageId, now, { ideaId: idea.id })
+  const body = scrubTokenLinks(read)
 
-  // 8. Photos.
+  // 7. Photos.
   const uploaded: string[] = []
   try {
     const files = data.attachmentCount > 0 ? await deps.fetchAttachments(data.emailId) : []
@@ -393,8 +389,15 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
       return await note(owner, 'empty', data.messageId, now, { ideaId: idea.id, ...(skipped.length > 0 ? { skipped } : {}) })
     }
 
-    // 9. Post. Mentions in email are never tags: taggedIds stays empty and @name stays text.
-    await mutate(async (ctx) => {
+    // 8. The hourly cap, and one note about it however many replies go over, then the post. Mentions
+    // in email are never tags: taggedIds stays empty and @name stays text. Counting in this
+    // transaction means a post that fails, and is delivered again, counts once.
+    const outcome = await mutate<Outcome>(async (ctx) => {
+      if (!(await RateLimit.hit(`inbound-post:${owner.id}`, POSTS_PER_PERSON_PER_HOUR, HOUR_SECONDS, ctx.now, ctx.tx))) {
+        if (!(await RateLimit.hit(`inbound-post-capped:${owner.id}`, 1, HOUR_SECONDS, ctx.now, ctx.tx))) return 'dropped:rate_limited'
+        await queueNote(ctx, owner, 'rate_limited', data.messageId, { ideaId: idea.id })
+        return 'noted:rate_limited'
+      }
       await Comment.post(ctx, {
         idea, author: owner, body, images, taggedIds: [], source: 'email', emailMessageId: data.messageId,
       })
@@ -403,8 +406,10 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
           ideaId: idea.id, ...(skipped.length > 0 ? { skipped } : {}), ...(extra > 0 ? { extraPhotos: extra } : {}),
         })
       }
+      return 'posted'
     }, { now })
-    return 'posted'
+    if (outcome !== 'posted') await removeObjects(IMAGE_BUCKET, uploaded)
+    return outcome
   } catch (err) {
     await removeObjects(IMAGE_BUCKET, uploaded)
     const pg = err as { code?: string; constraint_name?: string }

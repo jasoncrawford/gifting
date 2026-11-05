@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
+import { linkFor } from '../../server/auth/links.js'
 import { processInbound, resendFetchers, type InboundDeps, type Outcome, type ReceivedAttachment } from '../../server/email/inbound.js'
 import { replyAddress } from '../../server/email/headers.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
@@ -10,6 +11,7 @@ import { Comment } from '../../server/models/comment.js'
 import { ReplyToken } from '../../server/models/reply-token.js'
 import { service } from '../../server/supabase.js'
 import { christmasFixture, type Fixture, type FixturePerson } from './helpers/fixtures.js'
+import { holds, wrappedTokens } from './helpers/wrapped-tokens.js'
 
 afterEach(() => {
   setMailerForTest(null)
@@ -441,6 +443,7 @@ describe('processInbound: step 4, the sender', () => {
     ['a pass spelled oddly', { dmarc: 'PASS', dkim: true, spf: 1 }],
     // A forger can sign with their own domain, or pass SPF for it. DMARC failing is what says so.
     ['dmarc fail with dkim pass', { dmarc: 'fail', dkim: 'pass', spf: 'fail' }],
+    ['dmarc FAIL in capitals with dkim pass', { dmarc: 'FAIL', dkim: 'pass' }],
     ['dmarc fail with aligned spf pass', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }, { 'Return-Path': '<bounce@example.test>' }],
     ['dmarc fail with both passing', { dmarc: 'fail', dkim: 'pass', spf: 'pass' }, { 'Return-Path': '<bounce@example.test>' }],
     ['spf pass with no Return-Path', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }],
@@ -637,6 +640,75 @@ describe('processInbound: Message-ID is chosen by the sender', () => {
   })
 })
 
+describe('processInbound: real tokens, however they are wrapped', () => {
+  const photo: Att = { filename: 'a.png', contentType: 'image/png', bytes: png() }
+
+  const refusedWhole = async (f: Any, ideaId: string, sent: OutgoingMail[], secrets: string[]) => {
+    expect(await commentsOn(ideaId)).toHaveLength(0)
+    const stored = await service.storage.from('comment-images').list(`${ideaId}/${f.people.ruth.id}`)
+    expect(stored.data ?? []).toHaveLength(0)
+    for (const m of sent) for (const secret of secrets) expect(holds(everything(m), secret), m.subject).toBe(false)
+  }
+
+  it('refuses the whole reply, photos included, with the empty note, for every form in text', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const forms = await wrappedTokens(f.people.ruth.id, idea.id, NOW)
+    for (const form of forms) {
+      const run = await reply(f.people.ruth, idea.id, { text: `See ${form.text}\nthanks`, attachments: [photo] })
+      expect(run.outcome, form.label).toBe('noted:empty')
+      expect(run.fetched.attachments, form.label).toBe(0)
+    }
+    await refusedWhole(f, idea.id, sent, forms.map((x) => x.secret))
+    expect(mailsTo(sent, f.people.ruth).length).toBeGreaterThan(0)
+    for (const m of sent) expect(m.to).toBe(f.people.ruth.email)
+  })
+
+  it('does the same when HTML breaks the link with <br> or holds it in <pre>', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const forms = await wrappedTokens(f.people.ruth.id, idea.id, NOW)
+    for (const form of forms) {
+      for (const html of [`<div>See ${form.text.replace('\n', '<br>')}</div>`, `<pre>See ${form.text}\nthanks</pre>`]) {
+        const run = await reply(f.people.ruth, idea.id, { text: null, html })
+        expect(run.outcome, `${form.label} ${html.slice(0, 5)}`).toBe('noted:empty')
+      }
+    }
+    await refusedWhole(f, idea.id, sent, forms.map((x) => x.secret))
+  })
+
+  it('refuses another person\'s token, and one expired or used', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const other = await linkFor(f.people.alex.id, '/', NOW)
+    const otherToken = other.split('/l/')[1].split('?')[0]
+    expect((await reply(f.people.ruth, idea.id, { text: `See\n${otherToken}` })).outcome).toBe('noted:empty')
+    const old = (await linkFor(f.people.ruth.id, '/', NOW)).split('/l/')[1].split('?')[0]
+    await sql`update login_tokens set expires_at = now() - interval '1 year', used_at = now() where person_id = ${f.people.ruth.id}`
+    expect((await reply(f.people.ruth, idea.id, { text: `See\n${old}` })).outcome).toBe('noted:empty')
+    await refusedWhole(f, idea.id, sent, [otherToken, old])
+  })
+
+  it('posts what only looks like a token', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const lookalikes = [
+      'ThisIsAReallyLongCamelCaseIdentifierName123',
+      'S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123',
+      'da39a3ee5e6b4b0d3255bfef95601890afd80709',
+      'eyJwIjoiYWJjIn0.S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123',
+    ]
+    for (const text of lookalikes) {
+      expect((await reply(f.people.ruth, idea.id, { text: `Is it ${text}?` })).outcome, text).toBe('posted')
+    }
+    expect((await commentsOn(idea.id)).map((c) => c.body)).toEqual(lookalikes.map((x) => `Is it ${x}?`))
+  })
+})
+
 describe('processInbound: the hourly cap', () => {
   it('posts 30 in an hour, drops the rest with one note, and lets the person back in after the hour', async () => {
     const sent = captureMail()
@@ -653,6 +725,39 @@ describe('processInbound: the hourly cap', () => {
     // Someone else is not held back.
     expect((await reply(f.people.alex, idea.id)).outcome).toBe('posted')
     expect((await reply(f.people.ruth, idea.id, {}, new Date(NOW.getTime() + 3_601_000))).outcome).toBe('posted')
+  })
+})
+
+describe('processInbound: what counts towards the hourly cap', () => {
+  const countOf = async (id: string) => (await sql`select count from rate_limits where key = ${`inbound-post:${id}`}`)[0]?.count ?? 0
+
+  it('counts a post once, and nothing for a reply that posted nothing or failed', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const ruth = f.people.ruth
+    await reply(ruth, idea.id, { text: '', attachments: [{ filename: 'plan.pdf', contentType: 'application/pdf', bytes: pdf() }] })
+    expect(await countOf(ruth.id)).toBe(0)
+
+    const spy = vi.spyOn(Comment, 'post').mockRejectedValueOnce(new Error('database went away'))
+    await expect(reply(ruth, idea.id)).rejects.toThrow('database went away')
+    expect(await countOf(ruth.id)).toBe(0)
+    spy.mockRestore()
+
+    expect((await reply(ruth, idea.id)).outcome).toBe('posted')
+    expect(await countOf(ruth.id)).toBe(1)
+  })
+
+  it('removes the photos of a reply that goes over the cap', async () => {
+    captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const ruth = f.people.ruth
+    await sql`insert into rate_limits (key, window_start, count) values (${`inbound-post:${ruth.id}`}, ${NOW}, 30)`
+    const run = await reply(ruth, idea.id, { attachments: [{ filename: 'a.png', contentType: 'image/png', bytes: png() }] })
+    expect(run.outcome).toBe('noted:rate_limited')
+    const stored = await service.storage.from('comment-images').list(`${idea.id}/${ruth.id}`)
+    expect(stored.data ?? []).toHaveLength(0)
   })
 })
 
@@ -854,36 +959,14 @@ describe('processInbound: steps 6 and 7, the text and the photos', () => {
     expect(await commentsOn(idea.id)).toHaveLength(0)
   })
 
-  it('posts no token: a pasted sign-in link is taken out, and a token it cannot place refuses the reply', async () => {
+  it('takes out a sign-in link it recognises, and posts the rest', async () => {
     const sent = captureMail()
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
-    const secret = 'S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123'
-    const link = `${env.APP_URL}/l/${secret}`
+    const link = await linkFor(f.people.ruth.id, `/ideas/${idea.id}`, NOW)
     expect((await reply(f.people.ruth, idea.id, { text: `Use ${link} to get in` })).outcome).toBe('posted')
     expect((await commentsOn(idea.id))[0].body).toBe('Use [link removed] to get in')
-    expect(sent.map((m) => everything(m)).join('')).not.toContain(secret)
-
-    expect((await reply(f.people.ruth, idea.id, { text: `Use ${env.APP_URL}/l/\n${secret}\nto get in` })).outcome).toBe('noted:empty')
-    expect(await commentsOn(idea.id)).toHaveLength(1)
-  })
-
-  it('posts nothing at all, photos included, when a reply is refused for token-shaped text, and sends the empty note', async () => {
-    const sent = captureMail()
-    const f: Any = await christmasFixture()
-    const idea = f.ideas.scarfForPriya
-    const secret = 'S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123'
-    const run = await reply(f.people.ruth, idea.id, {
-      text: `Use ${env.APP_URL}/l/\n${secret}\nto get in`,
-      attachments: [{ filename: 'a.png', contentType: 'image/png', bytes: png() }],
-    })
-    expect(run.outcome).toBe('noted:empty')
-    expect(run.fetched.attachments).toBe(0)
-    expect(await commentsOn(idea.id)).toHaveLength(0)
-    const stored = await service.storage.from('comment-images').list(`${idea.id}/${f.people.ruth.id}`)
-    expect(stored.data ?? []).toHaveLength(0)
-    expect(mailsTo(sent, f.people.ruth)).toHaveLength(1)
-    expect(everything(sent[0])).not.toContain(secret)
+    expect(sent.map((m) => everything(m)).join('')).not.toContain(link)
   })
 
   it('refuses a reply that is too long, rather than cutting it short', async () => {

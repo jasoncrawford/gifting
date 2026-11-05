@@ -353,6 +353,7 @@ describe('bounce-back note', () => {
     const idea = f.ideas.scarfForPriya
     const m = await render('bounce_back', { reason: 'sender_mismatch', ideaId: idea.id }, as(f.people.sam), NOW)
     const all = m.html + m.text
+    expect(m.text).toContain("We couldn't confirm a reply came from you")
     expect(all).not.toContain('/l/')
     expect(all).not.toContain(idea.id)
     expect(all).not.toContain('Wool scarf')
