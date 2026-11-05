@@ -227,8 +227,9 @@ function visibleText(clean: string): string {
   return new EmailReplyParser().read(shortened).getVisibleText().replace(/\ue000(\d+)\ue001/g, (_, i: string) => held[Number(i)])
 }
 
-// What the sender wrote, or '' if there is nothing to post. Throws ReplyTooLong past the size cap.
-export function parseReply(body: { text: string | null; html: string | null }): string {
+// What the sender wrote, or '' if there is nothing to post. `refused` means something token-shaped
+// was left in it, so nothing from this message may be posted. Throws ReplyTooLong past the size cap.
+export function readReply(body: { text: string | null; html: string | null }): { body: string; refused: boolean } {
   const useText = !!body.text?.trim()
   if (useText ? body.text!.length > TEXT_MAX : (body.html?.length ?? 0) > HTML_MAX) throw new ReplyTooLong()
   const text = useText ? body.text! : body.html ? readHtml(body.html).text : ''
@@ -237,9 +238,11 @@ export function parseReply(body: { text: string | null; html: string | null }): 
     .replace(LONE_SURROGATE, '\ufffd')
     .replace(/\r\n?/g, '\n')
     .replace(UNSAFE, '')
-  if (clean.trim() === '') return ''
+  if (clean.trim() === '') return { body: '', refused: false }
   // Last, and not relying on anything above having understood the mail: nothing that signs someone
   // in is ever posted, and if something token-shaped is left over, the whole reply is refused.
   const scrubbed = scrubTokenLinks(tidy(visibleText(clean)))
-  return hasTokenShape(scrubbed) ? '' : scrubbed
+  return hasTokenShape(scrubbed) ? { body: '', refused: true } : { body: scrubbed, refused: false }
 }
+
+export const parseReply = (body: { text: string | null; html: string | null }): string => readReply(body).body

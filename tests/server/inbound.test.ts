@@ -439,6 +439,10 @@ describe('processInbound: step 4, the sender', () => {
     ['all unknown', { dmarc: 'unknown', dkim: 'unknown', spf: 'unknown' }],
     ['processing failed', { dmarc: 'processing_failed', dkim: 'processing_failed', spf: 'processing_failed' }],
     ['a pass spelled oddly', { dmarc: 'PASS', dkim: true, spf: 1 }],
+    // A forger can sign with their own domain, or pass SPF for it. DMARC failing is what says so.
+    ['dmarc fail with dkim pass', { dmarc: 'fail', dkim: 'pass', spf: 'fail' }],
+    ['dmarc fail with aligned spf pass', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }, { 'Return-Path': '<bounce@example.test>' }],
+    ['dmarc fail with both passing', { dmarc: 'fail', dkim: 'pass', spf: 'pass' }, { 'Return-Path': '<bounce@example.test>' }],
     ['spf pass with no Return-Path', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }],
     ['spf pass for another domain', { dmarc: 'fail', dkim: 'fail', spf: 'pass' }, { 'Return-Path': '<bounce@evil.test>' }],
     ['spf pass for a lookalike domain', { spf: 'pass' }, { 'Return-Path': '<bounce@notexample.test>' }],
@@ -737,19 +741,40 @@ describe('processInbound: step 5, access', () => {
     expect(all).not.toContain(idea.id)
   })
 
-  it('turns away a merged-in recipient, whose token a merge revokes, with nothing about the idea', async () => {
+  it('turns away a merged-in recipient, whose token a merge revokes, with the generic note and nothing about the idea', async () => {
     const sent = captureMail()
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
     const old = randomUUID().replaceAll('-', '') + 'abcdef01'
     await sql`insert into reply_tokens (person_id, idea_id, kind, token, revoked_at) values (${f.people.priya.id}, ${idea.id}, 'idea', ${old}, now())`
     const run = await deliver({ from: f.people.priya.email!, to: [replyAddress(old)], text: 'I can see this!' })
-    expect(run.outcome).toBe('noted:revoked')
+    expect(run.outcome).toBe('noted:no_access')
     expect(await commentsOn(idea.id)).toHaveLength(0)
     expect(sent).toHaveLength(1)
     expect(sent[0].to).toBe(f.people.priya.email)
+    expect(sent[0].text).not.toMatch(/still comment/i)
     expect(everything(sent[0])).not.toContain('Wool scarf')
     expect(everything(sent[0])).not.toContain(idea.id)
+  })
+
+  it('tells someone who can still see the idea that they can still comment, when their token was revoked', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const token = await ReplyToken.forPerson(f.people.ruth.id, f.ideas.scarfForPriya.id)
+    await sql`update reply_tokens set revoked_at = now() where token = ${token}`
+    expect((await deliver({ from: f.people.ruth.email!, to: [replyAddress(token)] })).outcome).toBe('noted:revoked')
+    expect(sent[0].text).toMatch(/still comment/i)
+  })
+
+  it('gives the generic note for a revoked token whose idea is gone', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const token = await ReplyToken.forPerson(f.people.ruth.id, idea.id)
+    await sql`update reply_tokens set revoked_at = now() where token = ${token}`
+    await sql`delete from ideas where id = ${idea.id}`
+    expect((await deliver({ from: f.people.ruth.email!, to: [replyAddress(token)] })).outcome).toBe('noted:no_access')
+    expect(sent[0].text).not.toMatch(/still comment/i)
   })
 
   it('still refuses that recipient if a token somehow escaped the revoke', async () => {
@@ -841,6 +866,24 @@ describe('processInbound: steps 6 and 7, the text and the photos', () => {
 
     expect((await reply(f.people.ruth, idea.id, { text: `Use ${env.APP_URL}/l/\n${secret}\nto get in` })).outcome).toBe('noted:empty')
     expect(await commentsOn(idea.id)).toHaveLength(1)
+  })
+
+  it('posts nothing at all, photos included, when a reply is refused for token-shaped text, and sends the empty note', async () => {
+    const sent = captureMail()
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const secret = 'S3cretT0ken-abcdefghijklmnopqrstuvwxyz_0123'
+    const run = await reply(f.people.ruth, idea.id, {
+      text: `Use ${env.APP_URL}/l/\n${secret}\nto get in`,
+      attachments: [{ filename: 'a.png', contentType: 'image/png', bytes: png() }],
+    })
+    expect(run.outcome).toBe('noted:empty')
+    expect(run.fetched.attachments).toBe(0)
+    expect(await commentsOn(idea.id)).toHaveLength(0)
+    const stored = await service.storage.from('comment-images').list(`${idea.id}/${f.people.ruth.id}`)
+    expect(stored.data ?? []).toHaveLength(0)
+    expect(mailsTo(sent, f.people.ruth)).toHaveLength(1)
+    expect(everything(sent[0])).not.toContain(secret)
   })
 
   it('refuses a reply that is too long, rather than cutting it short', async () => {

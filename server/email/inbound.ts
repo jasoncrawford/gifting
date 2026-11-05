@@ -14,7 +14,7 @@ import { ReplyToken, type ReplyTokenRow } from '../models/reply-token.js'
 import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
 import { parseAddresses, parseSender } from './address.js'
-import { ReplyTooLong, cidKey, parseReply, visibleCids } from './parse-reply.js'
+import { ReplyTooLong, cidKey, readReply, visibleCids } from './parse-reply.js'
 
 // Reply by email: a message sent to reply+<token>@<mail domain> becomes a comment. Anyone on the
 // internet can send mail to that address, so every step here assumes the sender is a stranger
@@ -147,6 +147,12 @@ let missingAuthentication = 0
 // Whether the receiving server vouched for the From address. From is only a claim: anyone can type
 // any address there. No result at all refuses the mail and is counted in the log, so that a change
 // in the provider's response can't quietly turn this check off.
+//
+// A DMARC failure always refuses, since a forger can pass DKIM or SPF for their own domain. DKIM or
+// aligned SPF alone count only where DMARC reached no verdict, meaning a domain with no policy. So a
+// forger needs a stolen token and a target domain with no DMARC; Gmail, Outlook and iCloud addresses
+// are protected. T22 must confirm what Resend's dkim value means (aligned to From, or any valid
+// signature) and whether the sender can set the Return-Path that Resend reports.
 function vouchedFor(authentication: unknown, fromDomain: string, h: Map<string, string>): boolean {
   const results = (authentication && typeof authentication === 'object' ? authentication : {}) as Record<string, unknown>
   if (!('dmarc' in results || 'dkim' in results || 'spf' in results)) {
@@ -154,6 +160,7 @@ function vouchedFor(authentication: unknown, fromDomain: string, h: Map<string, 
     console.warn(`inbound: received email has no authentication results, refused (${missingAuthentication} since start)`)
     return false
   }
+  if (results.dmarc === 'fail') return false
   if (results.dmarc === 'pass' || results.dkim === 'pass') return true
   if (results.spf !== 'pass') return false
   // SPF speaks for the Return-Path's domain, so it says nothing about From unless they line up.
@@ -340,7 +347,12 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
 
   // From here the sender is the owner, so notes may say what went wrong. These come after the check
   // and not before, so that a stranger holding a dead token can't make us write to its owner.
-  if (token.revokedAt) return note(owner, 'revoked', data.messageId, now, token.ideaId ? { ideaId: token.ideaId } : {})
+  // A merge revokes the addresses of ideas now hidden from the person, so a revoked token says
+  // nothing about what they can see. Only someone who can still see the idea hears they can comment.
+  if (token.revokedAt) {
+    if (!idea || !(await Idea.resolve(owner, idea.id))) return note(owner, 'no_access', data.messageId, now)
+    return note(owner, 'revoked', data.messageId, now, { ideaId: idea.id })
+  }
   if (token.kind === 'digest') return note(owner, 'digest_reply', data.messageId, now)
   if (!idea) return note(owner, (await stillTakesPart(token, owner)) ? 'idea_deleted' : 'no_access', data.messageId, now)
 
@@ -352,7 +364,10 @@ export async function processInbound(event: unknown, deps: InboundDeps): Promise
   // 6. What the sender wrote. Too long is refused, as it is on the web, not cut short.
   let body: string
   try {
-    body = parseReply({ text: email.text, html: email.html })
+    const read = readReply({ text: email.text, html: email.html })
+    // Something that could be a token was left in it, so none of the message is posted, photos included.
+    if (read.refused) return note(owner, 'empty', data.messageId, now, { ideaId: idea.id })
+    body = read.body
     cleanBody(body)
   } catch (err) {
     if (err instanceof ReplyTooLong || err instanceof HttpError) return note(owner, 'too_long', data.messageId, now, { ideaId: idea.id })
