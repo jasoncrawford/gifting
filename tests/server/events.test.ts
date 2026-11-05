@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { app } from '../../server/app.js'
+import { backgroundSettled } from '../../server/background.js'
 import { setClockForTest } from '../../server/clock.js'
 import { sql } from '../../server/db.js'
 import { clearTestMail, setMailerForTest } from '../../server/email/mailer.js'
@@ -66,6 +67,8 @@ async function christmas() {
 beforeEach(async () => {
   setClockForTest(() => NOW)
   setMailerForTest(null)
+  // A send from an earlier test must land before the clear, or it would show up in this test's mail.
+  await backgroundSettled()
   await clearTestMail()
 })
 afterEach(() => {

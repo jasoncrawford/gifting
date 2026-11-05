@@ -78,6 +78,17 @@ export async function readTestMail(): Promise<SentMail[]> {
   return Promise.all(names.map(async (n) => JSON.parse(await readFile(path.join(mailDir(), n), 'utf8')) as SentMail))
 }
 
+// Removes the files, not the directory: a background send can write into it at any moment,
+// and removing a directory while a file is being added fails with ENOTEMPTY.
 export async function clearTestMail(): Promise<void> {
-  await rm(mailDir(), { recursive: true, force: true })
+  const dir = mailDir()
+  let names: string[]
+  try {
+    names = await readdir(dir)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return
+    throw err
+  }
+  // force: a file removed by a concurrent writer or clear is not an error.
+  await Promise.all(names.map((n) => rm(path.join(dir, n), { force: true })))
 }
