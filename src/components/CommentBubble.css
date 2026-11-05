@@ -1,0 +1,82 @@
+.bubble-row {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+}
+.bubble {
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px 16px;
+  border-radius: 20px 20px 20px 6px;
+  background: color-mix(in srgb, var(--bubble-tint) 38%, var(--white));
+}
+.bubble-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.bubble-head time,
+.bubble-edited {
+  color: var(--ink-set-aside);
+  font-size: 14px;
+  line-height: 24px;
+}
+.bubble-text {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.bubble-text a {
+  color: var(--ink);
+  font-weight: 700;
+}
+.bubble-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.bubble-photos img {
+  max-width: 100%;
+  max-height: 320px;
+  border-radius: 12px;
+  background: var(--white);
+}
+.bubble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  margin-top: 4px;
+}
+.bubble-edit,
+.bubble-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.bubble-confirm {
+  font-weight: 600;
+}
+.bubble-edit textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid var(--edge);
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: 400 16px var(--font-body);
+  resize: vertical;
+}
+.bubble-link {
+  min-height: 44px;
+  padding: 0 12px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 700 15px var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

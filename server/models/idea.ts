@@ -28,7 +28,17 @@ export type EventView = {
   wishList: OwnIdeaView[] | null
   recipients: { person: PersonRef; ideas: GroupIdeaView[] }[]
 }
-export type VisibleIdea = { access: 'group'; idea: GroupIdeaView } | { access: 'own'; idea: OwnIdeaView }
+// What the page around an idea needs: nothing here is hidden from the recipient of an own idea.
+export type IdeaContext = {
+  eventId: string
+  eventTitle: string
+  occurrenceId: string
+  recipient: PersonRef
+  suggestedBy: PersonRef
+}
+export type VisibleIdea =
+  | { access: 'group'; idea: GroupIdeaView; context: IdeaContext }
+  | { access: 'own'; idea: OwnIdeaView; context: IdeaContext }
 
 type Row = {
   id: string
@@ -137,10 +147,22 @@ export class Idea {
   static async visible(viewer: Person, id: string, db: Db = sql): Promise<VisibleIdea | null> {
     const found = await Idea.resolve(viewer, id, db)
     if (!found) return null
-    if (found.access === 'own') return { access: 'own', idea: ownView(found.idea) }
-    const event = await Event.getLive(found.idea.eventId, db)
-    const may = (): Powers => ({ delete: !!event && canDelete(viewer.id, found.facts, event.creatorId), rename: canRename(viewer.id, found.facts) })
-    return { access: 'group', idea: (await groupViews([found.idea], db, may))[0] }
+    const { idea } = found
+    const event = await Event.getLive(idea.eventId, db)
+    const people = new Map((await Person.getMany([...new Set([idea.recipientId, idea.suggestedBy])], db)).map((p) => [p.id, p]))
+    const recipient = people.get(idea.recipientId)
+    const suggester = people.get(idea.suggestedBy)
+    if (!event || !recipient || !suggester) return null
+    const context: IdeaContext = {
+      eventId: event.id,
+      eventTitle: event.title,
+      occurrenceId: idea.occurrenceId,
+      recipient: personRef(recipient),
+      suggestedBy: personRef(suggester),
+    }
+    if (found.access === 'own') return { access: 'own', idea: ownView(idea), context }
+    const may = (): Powers => ({ delete: canDelete(viewer.id, found.facts, event.creatorId), rename: canRename(viewer.id, found.facts) })
+    return { access: 'group', idea: (await groupViews([idea], db, may))[0], context }
   }
 
   // The event page for one viewer, or null for anyone who may not see the event: their wish list if they get gifts, and a card for each other

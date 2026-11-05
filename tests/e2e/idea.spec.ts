@@ -1,0 +1,702 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { sql } from '../../server/db.js'
+import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs } from './helpers.js'
+import type { FixturePerson } from '../server/helpers/fixtures.js'
+
+const VIEWPORTS = [
+  { label: 'desktop', size: { width: 1280, height: 900 } },
+  { label: '360px', size: { width: 360, height: 740 } },
+]
+const OWN_EXPLAINER = "Priya can see this idea and Priya's notes, but not the comments or the decision."
+const OTHER_EXPLAINER = "Priya can't see this idea or anything on this page."
+const BLOCKED = "Priya can't see these comments, so you can't tag Priya here."
+const RECIPIENT_DELETE =
+  "Delete this for everyone? Use this for mistakes. If you just don't want it anymore, choose 'I changed my mind' so the group knows."
+const GROUP_DELETE =
+  "Delete this idea and its comments for everyone? Use this for mistakes or junk. If you've decided against it, mark it No instead."
+// A 1x1 transparent PNG.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
+const png = (name: string) => ({ name, mimeType: 'image/png', buffer: PNG })
+
+test.beforeEach(async () => {
+  await resetRateLimits()
+})
+
+// Nobody here should be asked for a photo unless the test is about that.
+async function quiet(...people: FixturePerson[]) {
+  await sql`update people set photo_prompted_at = now() where id in ${sql(people.map((p) => p.id))}`
+}
+
+async function open(page: Page, who: FixturePerson, id: string) {
+  await signInAs(page, who, `/ideas/${id}`)
+  await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+}
+
+const region = (page: Page, name: string) => page.getByRole('region', { name })
+const comment = (page: Page, text: string | RegExp) => page.getByRole('article').filter({ hasText: text })
+const box = (page: Page, label: string) => page.getByRole('textbox', { name: label })
+const top = (page: Page, name: string) => region(page, name).evaluate((el) => el.getBoundingClientRect().top)
+
+async function post(page: Page, label: string, button: string, text: string) {
+  await box(page, label).fill(text)
+  await page.getByRole('button', { name: button }).click()
+}
+
+for (const { label, size } of VIEWPORTS) {
+  test.describe(label, () => {
+    test.use({ viewport: size })
+
+    test("Sam on Priya's own idea sees one explainer, her notes above the comments, and the decision panel", async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+
+      await expect(page.getByRole('heading', { level: 1, name: 'Waterproof boots' })).toBeVisible()
+      await expect(page.getByText("For Priya, Priya's own idea")).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Back to Christmas' })).toHaveAttribute('href', `/events/${f.eventId}`)
+      // One explainer on the page, never several.
+      await expect(page.getByText(OWN_EXPLAINER)).toBeVisible()
+      await expect(page.locator('.idea-explainer')).toHaveCount(1)
+
+      // Her notes first, then everyone's comments.
+      await expect(region(page, "Priya's notes").getByText('Size 8, any dark colour is fine.')).toBeVisible()
+      await expect(region(page, 'Comments').getByText('Checking the sales.')).toBeVisible()
+      await expect(region(page, 'Comments').getByText('I will get these.')).toBeVisible()
+      await expect(region(page, 'Comments').getByText('Size 8, any dark colour is fine.')).toHaveCount(0)
+      expect(await top(page, "Priya's notes")).toBeLessThan(await top(page, 'Comments'))
+      // Others can't add to her notes; they comment in their own thread.
+      await expect(box(page, 'Add a note')).toHaveCount(0)
+      await expect(box(page, 'Add a comment')).toBeVisible()
+
+      // The decision panel sits alongside on a desktop, and below on a phone.
+      const decision = region(page, 'Decision')
+      const [d, c] = await Promise.all([decision.boundingBox(), region(page, 'Comments').boundingBox()])
+      if (size.width > 600) {
+        expect(d!.x).toBeGreaterThan(c!.x + c!.width - 1)
+      } else {
+        expect(d!.y).toBeGreaterThan(c!.y + c!.height - 1)
+      }
+      await expect(decision.getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true')
+      await expect(decision.getByText('Yes, from Sam')).toBeVisible()
+      await expect(decision.getByText("Who's giving it?")).toBeVisible()
+      await expectNoHorizontalScroll(page)
+      await expectAccessible(page)
+    })
+
+    test('Priya on her own idea sees her title, notes and note box, and nothing hidden from her', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.priya)
+      const requests: string[] = []
+      page.on('request', (r) => requests.push(new URL(r.url()).pathname))
+      await open(page, f.people.priya, f.ideas.bootsForPriya.id)
+
+      await expect(page.getByRole('heading', { level: 1, name: 'Waterproof boots' })).toBeVisible()
+      await expect(region(page, 'Your notes').getByText('Size 8, any dark colour is fine.')).toBeVisible()
+      await expect(box(page, 'Add a note')).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Add note' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Rename' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'I changed my mind' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Delete idea' })).toBeVisible()
+      await expect(page.getByText(OWN_EXPLAINER)).toHaveCount(0)
+      await expect(page.locator('.idea-explainer')).toHaveCount(0)
+      // Others' words and the decision aren't in what she is given, as text, markup or requests.
+      const main = page.getByRole('main')
+      const text = await main.innerText()
+      const html = await main.innerHTML()
+      for (const word of [/comments?/i, /decision/i, /email me/i, /giv(er|ing)/i, /considering/i, /Alex|Sam/]) {
+        expect(text).not.toMatch(word)
+        expect(html).not.toMatch(word)
+      }
+      expect(await page.content()).not.toContain('Checking the sales.')
+      expect(requests.filter((p) => p.includes('/subscription'))).toEqual([])
+      await expectNoHorizontalScroll(page)
+      await expectAccessible(page)
+    })
+
+    test('long addresses in comments wrap instead of scrolling the page', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      const long = `https://shop.example/${'a'.repeat(300)}`
+      await sql`insert into comments (idea_id, author_id, body) values (${f.ideas.scarfForPriya.id}, ${f.people.alex.id}, ${long})`
+      await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+      await expect(page.getByRole('link', { name: long })).toBeVisible()
+      await expectNoHorizontalScroll(page)
+    })
+  })
+}
+
+test("Sam on another person's idea sees the other explainer, and Alex can delete it where Sam can't", async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam, f.people.alex)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  await expect(page.getByText(OTHER_EXPLAINER)).toBeVisible()
+  await expect(page.locator('.idea-explainer')).toHaveCount(1)
+  await expect(page.getByText("For Priya, suggested by Alex")).toBeVisible()
+  await expect(page.getByText(/Priya's notes/)).toHaveCount(0)
+  await expect(region(page, 'Comments').getByText('The grey one from that shop on Main Street.')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Rename' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete idea' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'I changed my mind' })).toHaveCount(0)
+  await expectAccessible(page)
+
+  await open(page, f.people.alex, f.ideas.scarfForPriya.id)
+  await expect(page.getByText("For Priya, suggested by you")).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Delete idea' })).toBeVisible()
+})
+
+test("Priya gets the standard not-found page for an idea hidden from her, the same as for an unknown one", async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.priya)
+  await signInAs(page, f.people.priya, `/ideas/${f.ideas.scarfForPriya.id}`)
+  const heading = page.getByRole('heading', { name: "We can't find that page" })
+  await expect(heading).toBeVisible()
+  const hidden = await page.getByRole('main').innerHTML()
+  await page.goto(`/ideas/${randomUUID()}`)
+  await expect(heading).toBeVisible()
+  expect(await page.getByRole('main').innerHTML()).toBe(hidden)
+  await page.goto('/ideas/not-an-id')
+  await expect(heading).toBeVisible()
+  await expectAccessible(page)
+})
+
+test('the decision panel: Yes reveals givers, a choice reads "Yes, from Ruth", and leaving Yes clears them', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  const decision = region(page, 'Decision')
+  const givers = decision.getByRole('group', { name: "Who's giving it?" })
+  // Everyone taking part except Priya. Zoe doesn't take part.
+  await expect(givers.getByRole('button')).toHaveCount(7)
+  expect(await givers.getByRole('button').allTextContents()).toEqual(expect.arrayContaining(['Alex', 'Dana', 'Mei', 'Raj', 'Ruth', 'Sam', 'Walt']))
+  await expect(givers.getByRole('button', { name: 'Sam' })).toHaveAttribute('aria-pressed', 'true')
+
+  await givers.getByRole('button', { name: 'Sam' }).click()
+  await expect(givers.getByRole('button', { name: 'Sam' })).toHaveAttribute('aria-pressed', 'false')
+  await givers.getByRole('button', { name: 'Ruth' }).click()
+  await expect(decision.getByText('Yes, from Ruth')).toBeVisible()
+  const saved = () => sql`select person_id from idea_givers where idea_id = ${f.ideas.bootsForPriya.id}`
+  await expect.poll(async () => (await saved()).map((r) => r.person_id)).toEqual([f.people.ruth.id])
+  await page.reload()
+  await expect(decision.getByText('Yes, from Ruth')).toBeVisible()
+
+  await decision.getByRole('button', { name: 'No', exact: true }).click()
+  await expect(decision.getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'true')
+  await expect(decision.getByText("Who's giving it?")).toHaveCount(0)
+  await expect(decision.getByText(/from/)).toHaveCount(0)
+  await expect.poll(async () => (await sql`select count(*)::int as n from idea_givers where idea_id = ${f.ideas.bootsForPriya.id}`)[0].n).toBe(0)
+
+  // Back to Yes: nobody is picked until someone is chosen.
+  await decision.getByRole('button', { name: 'Yes', exact: true }).click()
+  await expect(givers.getByRole('button', { pressed: true })).toHaveCount(0)
+  await givers.getByRole('button', { name: 'Walt' }).click()
+  await givers.getByRole('button', { name: 'Dana' }).click()
+  await expect(decision.getByText(/Yes, from .*Walt/)).toBeVisible()
+  await expect(decision.getByText(/Yes, from .*Dana/)).toBeVisible()
+  await decision.getByRole('button', { name: 'Considering' }).click()
+  await expect(decision.getByRole('button', { name: 'Considering' })).toHaveAttribute('aria-pressed', 'true')
+  await expect.poll(async () => (await sql`select decision from ideas where id = ${f.ideas.bootsForPriya.id}`)[0].decision).toBe('considering')
+  await page.reload()
+  await expect(decision.getByRole('button', { name: 'Considering' })).toHaveAttribute('aria-pressed', 'true')
+  expect((await sql`select count(*)::int as n from idea_givers where idea_id = ${f.ideas.bootsForPriya.id}`)[0].n).toBe(0)
+
+  // The event page sees the same thing.
+  await page.goto(`/events/${f.eventId}`)
+  await expect(page.getByRole('button', { name: /Decision for Waterproof boots: Considering/ })).toBeVisible()
+  await expectAccessible(page)
+})
+
+test('a decision that fails to save is put back, and says so', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  await page.route('**/api/ideas/*/decision', (route) => route.fulfill({ status: 500, json: { error: 'Nope' } }))
+  const decision = region(page, 'Decision')
+  await decision.getByRole('button', { name: 'No', exact: true }).click()
+  await expect(decision.getByRole('alert')).toHaveText(/We couldn't save that decision/)
+  await expect(decision.getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('the subscription toggle saves, and is disabled with a note when all email is off', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  const toggle = page.getByRole('checkbox', { name: 'Email me new comments' })
+  await expect(toggle).not.toBeChecked()
+  await toggle.check()
+  await expect.poll(async () => (await sql`select state from idea_subscriptions where idea_id = ${f.ideas.bootsForPriya.id} and person_id = ${f.people.sam.id}`)[0]?.state).toBe('on')
+  await page.reload()
+  await expect(toggle).toBeChecked()
+  await toggle.uncheck()
+  await expect.poll(async () => (await sql`select state from idea_subscriptions where idea_id = ${f.ideas.bootsForPriya.id} and person_id = ${f.people.sam.id}`)[0]?.state).toBe('off')
+  await page.reload()
+  await expect(toggle).not.toBeChecked()
+
+  await sql`update people set all_email_off = true where id = ${f.people.sam.id}`
+  await page.reload()
+  await expect(toggle).toBeDisabled()
+  await expect(page.getByText(/Your email is turned off in settings/)).toBeVisible()
+  await expectAccessible(page)
+})
+
+test('posting a comment adds it to the thread and clears the box', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  await post(page, 'Add a comment', 'Post comment', 'Looks good to me')
+  await expect(comment(page, 'Looks good to me')).toBeVisible()
+  await expect(comment(page, 'Looks good to me').getByText('Sam')).toBeVisible()
+  await expect(box(page, 'Add a comment')).toHaveValue('')
+  await expect(box(page, 'Add a comment')).toBeFocused()
+  // Nothing to post: the button says so instead of sending an empty comment.
+  await expect(page.getByRole('button', { name: 'Post comment' })).toBeDisabled()
+  await page.goto(`/events/${f.eventId}`)
+  const scarf = page.getByRole('listitem').filter({ has: page.getByRole('link', { name: 'Wool scarf', exact: true }) })
+  await expect(scarf.getByText('3 comments')).toBeVisible()
+})
+
+test('typing @Pri lists Priya struck through with the reason and cannot select her; @Ru selects Ruth', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  const input = box(page, 'Add a comment')
+  const menu = page.getByRole('listbox', { name: 'People to tag' })
+
+  await input.pressSequentially('Thanks @Pri')
+  await expect(menu).toBeVisible()
+  const priya = menu.getByRole('option', { name: /Priya/ })
+  await expect(priya).toHaveAttribute('aria-disabled', 'true')
+  await expect(priya).toContainText(BLOCKED)
+  await expect(priya.getByText('Priya', { exact: true })).toHaveCSS('text-decoration-line', 'line-through')
+  await expectAccessible(page)
+  await priya.click({ force: true })
+  await expect(input).toHaveValue('Thanks @Pri')
+  await input.press('Enter')
+  await expect(input).toHaveValue('Thanks @Pri\n')
+
+  // Ruth can be chosen with the mouse or the keyboard.
+  await input.fill('')
+  await input.pressSequentially('@Ru')
+  await expect(menu.getByRole('option')).toHaveCount(1)
+  await expect(input).toHaveAttribute('aria-activedescendant', (await menu.getByRole('option').getAttribute('id'))!)
+  await input.press('Enter')
+  await expect(input).toHaveValue('@Ruth ')
+  await expect(menu).toHaveCount(0)
+  await input.pressSequentially('can you look?')
+
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && /\/api\/ideas\/[^/]+\/comments$/.test(r.url()))
+  await page.getByRole('button', { name: 'Post comment' }).click()
+  expect((await sent).postDataJSON()).toMatchObject({ body: '@Ruth can you look?', taggedIds: [f.people.ruth.id] })
+  await expect(comment(page, '@Ruth can you look?')).toBeVisible()
+})
+
+test('the mention list works from the keyboard: arrows move, Enter picks, Escape closes', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  const input = box(page, 'Add a comment')
+  const menu = page.getByRole('listbox', { name: 'People to tag' })
+
+  await input.pressSequentially('@')
+  await expect(menu).toBeVisible()
+  const options = menu.getByRole('option')
+  // Everyone but Sam himself; Priya is there, struck through.
+  await expect(options).toHaveCount(7)
+  const ids = await options.evaluateAll((els) => els.map((e) => e.id))
+  const active = () => input.getAttribute('aria-activedescendant')
+  const first = await active()
+  expect(ids).toContain(first)
+  await input.press('ArrowDown')
+  const second = await active()
+  expect(second).not.toBe(first)
+  await expect(menu.locator(`[id="${second}"]`)).toHaveAttribute('aria-selected', 'true')
+  await input.press('ArrowUp')
+  expect(await active()).toBe(first)
+  // Arrows stop at the ends instead of leaving the list.
+  await input.press('ArrowUp')
+  expect(await active()).toBe(first)
+
+  await input.press('Escape')
+  await expect(menu).toHaveCount(0)
+  await expect(input).toHaveValue('@')
+  await expect(input).toBeFocused()
+  // Typing again opens it; Enter then picks whoever is active.
+  await input.pressSequentially('W')
+  await expect(menu.getByRole('option')).toHaveCount(1)
+  await input.press('Enter')
+  await expect(input).toHaveValue('@Walt ')
+  expect(await input.getAttribute('aria-activedescendant')).toBeNull()
+})
+
+test('removing the @Name text drops the tag; a name typed without picking is not a tag', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const input = box(page, 'Add a comment')
+  await input.pressSequentially('@Ru')
+  await input.press('Enter')
+  await input.fill('hello Ruth, and @Walt too')
+  const sent = page.waitForRequest((r) => r.method() === 'POST' && r.url().endsWith('/comments'))
+  await page.getByRole('button', { name: 'Post comment' }).click()
+  expect((await sent).postDataJSON()).toMatchObject({ body: 'hello Ruth, and @Walt too', taggedIds: [] })
+})
+
+test('links in comments are clickable with rel set, and markup shows as text', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const body = 'See https://shop.example/scarf?size=8, <b>bold</b> javascript:alert(1) and http://a.example/x.'
+  await post(page, 'Add a comment', 'Post comment', body)
+  const bubble = comment(page, 'bold')
+  await expect(bubble).toBeVisible()
+
+  const link = bubble.getByRole('link', { name: 'https://shop.example/scarf?size=8' })
+  await expect(link).toHaveAttribute('href', 'https://shop.example/scarf?size=8')
+  await expect(link).toHaveAttribute('target', '_blank')
+  expect(await link.getAttribute('rel')).toMatch(/noopener/)
+  expect(await link.getAttribute('rel')).toMatch(/nofollow/)
+  await expect(bubble.getByRole('link', { name: 'http://a.example/x' })).toHaveAttribute('href', 'http://a.example/x')
+  await expect(bubble.getByRole('link')).toHaveCount(2)
+  await expect(bubble.getByText('<b>bold</b>')).toBeVisible()
+  await expect(bubble.locator('b')).toHaveCount(0)
+  await expect(bubble).toContainText('javascript:alert(1) and')
+  await expect(bubble).toContainText(', <b>bold</b>')
+  // The punctuation after an address is outside the link.
+  expect(await bubble.getByRole('link').first().innerText()).toBe('https://shop.example/scarf?size=8')
+  await page.reload()
+  await expect(comment(page, 'bold').getByRole('link')).toHaveCount(2)
+  await expectAccessible(page)
+})
+
+test('a photo is uploaded, posted, shown in the thread, and can be taken off before posting', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const files = page.locator('input[type="file"]')
+  const calls: string[] = []
+  page.on('request', (r) => {
+    if (r.method() !== 'GET' && r.url().match(/\/api\/uploads|\/object\/upload\/sign\/|\/comments$/)) calls.push(`${r.method()} ${new URL(r.url()).pathname.replace(/\/[0-9a-f-]{36}.*/, '')}`)
+  })
+
+  await files.setInputFiles([png('green.png'), png('grey.png')])
+  const thumbs = page.getByRole('list', { name: 'Photos to post' })
+  await expect(thumbs.getByRole('listitem')).toHaveCount(2)
+  await page.getByRole('button', { name: 'Remove grey.png' }).click()
+  await expect(thumbs.getByRole('listitem')).toHaveCount(1)
+  expect(calls).toEqual([])
+
+  await box(page, 'Add a comment').fill('The green one')
+  await page.getByRole('button', { name: 'Post comment' }).click()
+  const bubble = comment(page, 'The green one')
+  await expect(bubble.getByRole('img', { name: 'Photo from Sam' })).toBeVisible()
+  await expect.poll(() => bubble.getByRole('img', { name: 'Photo from Sam' }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0)
+  await expect(thumbs).toHaveCount(0)
+  expect(calls.map((c) => c.split(' ')[0])).toEqual(['POST', 'PUT', 'POST'])
+  const [row] = await sql`select count(*)::int as n from comment_images ci join comments c on c.id = ci.comment_id where c.idea_id = ${f.ideas.scarfForPriya.id}`
+  expect(row.n).toBe(1)
+
+  // A photo alone is a comment.
+  await files.setInputFiles(png('only.png'))
+  await page.getByRole('button', { name: 'Post comment' }).click()
+  await expect(page.getByRole('img', { name: 'Photo from Sam' })).toHaveCount(2)
+  await expectAccessible(page)
+})
+
+test('photos must be JPEG, PNG, WebP or GIF, up to 10 MB, and ten at most', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const files = page.locator('input[type="file"]')
+  const thumbs = page.getByRole('list', { name: 'Photos to post' }).getByRole('listitem')
+
+  await files.setInputFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('hi') })
+  await expect(page.getByRole('alert')).toHaveText('Photos can be JPEG, PNG, WebP or GIF.')
+  await expect(thumbs).toHaveCount(0)
+  await files.setInputFiles({ name: 'big.png', mimeType: 'image/png', buffer: Buffer.alloc(10 * 1024 * 1024 + 1) })
+  await expect(page.getByRole('alert')).toHaveText('Photos can be up to 10 MB.')
+  await expect(thumbs).toHaveCount(0)
+
+  await files.setInputFiles(Array.from({ length: 11 }, (_, i) => png(`p${i}.png`)))
+  await expect(page.getByRole('alert')).toHaveText('Add up to 10 photos to a comment.')
+  await expect(thumbs).toHaveCount(10)
+  await page.getByRole('button', { name: 'Remove p0.png' }).click()
+  await expect(page.getByRole('alert')).toHaveCount(0)
+  await expectAccessible(page)
+})
+
+test('a failed post keeps the text and photos, says so plainly, and retries', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  let failures = 1
+  await page.route('**/api/ideas/*/comments', (route) =>
+    route.request().method() === 'POST' && failures-- > 0 ? route.fulfill({ status: 500, json: { error: 'Nope' } }) : route.continue(),
+  )
+  await page.locator('input[type="file"]').setInputFiles(png('a.png'))
+  await box(page, 'Add a comment').fill('Do not lose me')
+  await page.getByRole('button', { name: 'Post comment' }).click()
+  const alert = page.getByRole('alert').filter({ hasText: /We couldn't post that/ })
+  await expect(alert).toBeVisible()
+  await expect(box(page, 'Add a comment')).toHaveValue('Do not lose me')
+  await expect(page.getByRole('button', { name: 'Remove a.png' })).toBeVisible()
+  await expect(comment(page, 'Do not lose me')).toHaveCount(0)
+  await expectAccessible(page)
+  await alert.getByRole('button', { name: 'Try again' }).click()
+  await expect(comment(page, 'Do not lose me').getByRole('img', { name: 'Photo from Sam' })).toBeVisible()
+  await expect(box(page, 'Add a comment')).toHaveValue('')
+  await expect(alert).toHaveCount(0)
+})
+
+test('a failed photo upload keeps the text too', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  let failures = 1
+  await page.route('**/api/uploads', (route) => (failures-- > 0 ? route.fulfill({ status: 500, json: { error: 'Nope' } }) : route.continue()))
+  await page.locator('input[type="file"]').setInputFiles(png('a.png'))
+  await box(page, 'Add a comment').fill('Still here')
+  await page.getByRole('button', { name: 'Post comment' }).click()
+  await expect(page.getByRole('alert').filter({ hasText: /We couldn't post that/ })).toBeVisible()
+  await expect(box(page, 'Add a comment')).toHaveValue('Still here')
+  await page.getByRole('button', { name: 'Try again' }).click()
+  await expect(comment(page, 'Still here').getByRole('img', { name: 'Photo from Sam' })).toBeVisible()
+})
+
+test('Priya adds a note with a photo and tags, and sees it in her notes', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.priya)
+  await open(page, f.people.priya, f.ideas.bootsForPriya.id)
+  const input = box(page, 'Add a note')
+  await input.pressSequentially('The dark green, ask @Ru')
+  await expect(page.getByRole('listbox', { name: 'People to tag' }).getByRole('option')).toHaveCount(1)
+  await input.press('Enter')
+  await page.locator('input[type="file"]').setInputFiles(png('boots.png'))
+  await page.getByRole('button', { name: 'Add note' }).click()
+  const note = comment(page, 'The dark green, ask @Ruth')
+  await expect(note.getByRole('img', { name: 'Photo from Priya' })).toBeVisible()
+  await expect(region(page, 'Your notes')).toContainText('Size 8, any dark colour is fine.')
+  expect(await sql`select count(*)::int as n from comment_tags`.then((r) => r[0].n)).toBeGreaterThanOrEqual(1)
+  expect(await page.getByRole('main').innerText()).not.toMatch(/comment|decision/i)
+})
+
+test('a draft survives the idea being deleted: Post says so, with the text still there to copy', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  await box(page, 'Add a comment').fill('Half of a long thought')
+  await sql`delete from ideas where id = ${f.ideas.scarfForPriya.id}`
+  await page.getByRole('button', { name: 'Post comment' }).click()
+
+  const gone = page.getByRole('alert').filter({ hasText: 'This idea was deleted' })
+  await expect(gone).toBeVisible()
+  await expect(gone.getByRole('link', { name: 'Back to Christmas' })).toHaveAttribute('href', `/events/${f.eventId}`)
+  const draft = box(page, 'Add a comment')
+  await expect(draft).toBeVisible()
+  await expect(draft).toHaveValue('Half of a long thought')
+  await expect(page.getByRole('button', { name: 'Post comment' })).toHaveCount(0)
+  // Selectable: the text can be selected and copied.
+  await draft.click()
+  await page.keyboard.press('ControlOrMeta+a')
+  expect(await draft.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('Half of a long thought')
+  await expectNoHorizontalScroll(page)
+  await expectAccessible(page)
+  await gone.getByRole('link', { name: 'Back to Christmas' }).click()
+  await expect(page).toHaveURL(`/events/${f.eventId}`)
+})
+
+test('the same when the page finds out another way, and with no draft it is the not-found page', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  await box(page, 'Add a comment').fill('Typing away')
+  await sql`delete from ideas where id = ${f.ideas.scarfForPriya.id}`
+  // Changing the decision makes the page ask again.
+  await region(page, 'Decision').getByRole('button', { name: 'No', exact: true }).click()
+  await expect(page.getByRole('alert').filter({ hasText: 'This idea was deleted' })).toBeVisible()
+  await expect(box(page, 'Add a comment')).toHaveValue('Typing away')
+
+  const g = await seed('christmas')
+  await quiet(g.people.sam)
+  await open(page, g.people.sam, g.ideas.scarfForPriya.id)
+  await sql`delete from ideas where id = ${g.ideas.scarfForPriya.id}`
+  await region(page, 'Decision').getByRole('button', { name: 'No', exact: true }).click()
+  await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+})
+
+test('the first comment is followed by one offer of a photo, and Skip ends it', async ({ page }) => {
+  const f = await seed('christmas')
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const offer = region(page, 'Add a photo')
+  await expect(offer).toHaveCount(0)
+  await post(page, 'Add a comment', 'Post comment', 'First one')
+  await expect(comment(page, 'First one')).toBeVisible()
+  await expect(offer).toBeVisible()
+  await expectAccessible(page)
+  await offer.getByRole('button', { name: 'Skip' }).click()
+  await expect(offer).toHaveCount(0)
+  await post(page, 'Add a comment', 'Post comment', 'Second one')
+  await expect(comment(page, 'Second one')).toBeVisible()
+  await expect(offer).toHaveCount(0)
+  await page.reload()
+  await post(page, 'Add a comment', 'Post comment', 'Third one')
+  await expect(comment(page, 'Third one')).toBeVisible()
+  await expect(offer).toHaveCount(0)
+})
+
+test('a person who already has a photo is not offered one', async ({ page }) => {
+  const f = await seed('christmas')
+  await sql`update people set photo_path = 'https://example.test/me.png' where id = ${f.people.sam.id}`
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  await post(page, 'Add a comment', 'Post comment', 'Hello')
+  await expect(comment(page, 'Hello')).toBeVisible()
+  await expect(region(page, 'Add a photo')).toHaveCount(0)
+})
+
+test('renaming is inline, refuses a blank title, and keeps the keyboard where it was', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam, f.people.priya)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const rename = page.getByRole('button', { name: 'Rename' })
+  await rename.click()
+  const title = box(page, 'Idea title')
+  await expect(title).toBeFocused()
+  await expect(title).toHaveValue('Wool scarf')
+  await title.fill('   ')
+  await title.press('Enter')
+  await expect(page.getByRole('alert')).toHaveText('Enter a title.')
+  await expect(title).toBeFocused()
+  await title.press('Escape')
+  await expect(title).toHaveCount(0)
+  await expect(rename).toBeFocused()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Wool scarf')
+
+  await rename.click()
+  await title.fill('Green wool scarf')
+  await title.press('Enter')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Green wool scarf')
+  await expect(rename).toBeFocused()
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Green wool scarf')
+  await page.goto(`/events/${f.eventId}`)
+  await expect(page.getByRole('link', { name: 'Green wool scarf' })).toBeVisible()
+
+  // Priya renames her own.
+  await open(page, f.people.priya, f.ideas.bootsForPriya.id)
+  await page.getByRole('button', { name: 'Rename' }).click()
+  await box(page, 'Idea title').fill('Hiking boots')
+  await page.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hiking boots')
+  await expectAccessible(page)
+})
+
+test('Priya changes her mind and puts it back; the group sees the tag; deleting asks in her words', async ({ page, browser }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.priya, f.people.sam)
+  await open(page, f.people.priya, f.ideas.bootsForPriya.id)
+  await page.getByRole('button', { name: 'I changed my mind' }).click()
+  await expect(page.getByRole('button', { name: 'Put it back' })).toBeFocused()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('text-decoration-line', 'line-through')
+
+  const context = await browser.newContext({ baseURL: 'http://localhost:3100' })
+  const other = await context.newPage()
+  await open(other, f.people.sam, f.ideas.bootsForPriya.id)
+  await expect(other.getByText('Priya changed their mind')).toBeVisible()
+  await context.close()
+
+  await page.getByRole('button', { name: 'Put it back' }).click()
+  await expect(page.getByRole('button', { name: 'I changed my mind' })).toBeFocused()
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('text-decoration-line', 'none')
+
+  await page.getByRole('button', { name: 'Delete idea' }).click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText(RECIPIENT_DELETE, { exact: true })).toBeVisible()
+  await dialog.getByRole('button', { name: 'Delete for everyone' }).click()
+  await expect(page).toHaveURL(`/events/${f.eventId}`)
+  await expect(page.getByRole('link', { name: 'Waterproof boots' })).toHaveCount(0)
+})
+
+test('deleting from the idea page uses the group wording and returns to the event', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.alex)
+  await open(page, f.people.alex, f.ideas.scarfForPriya.id)
+  const trigger = page.getByRole('button', { name: 'Delete idea' })
+  await trigger.click()
+  const dialog = page.getByRole('dialog')
+  await expect(dialog.getByText(GROUP_DELETE, { exact: true })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(dialog).toHaveCount(0)
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await dialog.getByRole('button', { name: 'Delete for everyone' }).click()
+  await expect(page).toHaveURL(`/events/${f.eventId}`)
+  await expect(page.getByRole('link', { name: 'Wool scarf' })).toHaveCount(0)
+})
+
+test('a comment can be edited, marked edited, and deleted after a small confirmation; only its author sees the buttons', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const mine = page.getByRole('article').filter({ has: page.getByText('Sam', { exact: true }) })
+  const theirs = comment(page, 'The grey one from that shop')
+  await expect(theirs.getByRole('button', { name: /Edit|Delete/ })).toHaveCount(0)
+  await expect(mine.getByText('edited')).toHaveCount(0)
+
+  await mine.getByRole('button', { name: 'Edit' }).click()
+  const editor = mine.getByRole('textbox', { name: 'Edit comment' })
+  await expect(editor).toBeFocused()
+  await editor.fill('She likes green best')
+  await mine.getByRole('button', { name: 'Cancel' }).click()
+  await expect(mine.getByText('She mentioned liking green more.')).toBeVisible()
+  await expect(mine.getByRole('button', { name: 'Edit' })).toBeFocused()
+  await mine.getByRole('button', { name: 'Edit' }).click()
+  await editor.fill('She likes green best')
+  await mine.getByRole('button', { name: 'Save' }).click()
+  const edited = comment(page, 'She likes green best')
+  await expect(edited.getByText('edited')).toBeVisible()
+  await page.reload()
+  await expect(comment(page, 'She likes green best').getByText('edited')).toBeVisible()
+
+  const target = comment(page, 'She likes green best')
+  await target.getByRole('button', { name: 'Delete' }).click()
+  await expect(target.getByText('Delete this comment?')).toBeVisible()
+  await target.getByRole('button', { name: 'Keep it' }).click()
+  await expect(target.getByRole('button', { name: 'Delete' })).toBeFocused()
+  await target.getByRole('button', { name: 'Delete' }).click()
+  await target.getByRole('button', { name: 'Delete comment' }).click()
+  await expect(comment(page, 'She likes green best')).toHaveCount(0)
+  await expectAccessible(page)
+})
+
+test('a past occurrence is read-only: no composer, decision, toggle or controls', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam, f.people.alex)
+  const [past] = await sql`insert into occurrences (event_id, date) values (${f.eventId}, '2025-12-25') returning id`
+  const [idea] = await sql`
+    insert into ideas (occurrence_id, recipient_id, suggested_by, title, email_subject, group_position, decision)
+    values (${past.id}, ${f.people.ruth.id}, ${f.people.alex.id}, 'Last year puzzle', 'x', 1, 'yes') returning id`
+  await sql`insert into comments (idea_id, author_id, body) values (${idea.id}, ${f.people.walt.id}, 'It was a hit')`
+  await sql`insert into idea_givers (idea_id, person_id) values (${idea.id}, ${f.people.walt.id})`
+  await open(page, f.people.alex, idea.id)
+  await expect(comment(page, 'It was a hit')).toBeVisible()
+  await expect(page.getByText('Yes, from Walt')).toBeVisible()
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Yes|No|Considering|Rename|Delete idea|Post comment)/ })).toHaveCount(0)
+  await expect(page.getByRole('link', { name: 'Back to Christmas' })).toHaveAttribute('href', `/events/${f.eventId}/o/${past.id}`)
+  await expectNoHorizontalScroll(page)
+  await expectAccessible(page)
+
+  // An event whose only occurrence has passed is read-only as well.
+  const g = await seed('christmas')
+  await quiet(g.people.sam)
+  await sql`update occurrences set date = '2025-12-25' where event_id = ${g.eventId}`
+  await open(page, g.people.sam, g.ideas.scarfForPriya.id)
+  await expect(comment(page, 'She mentioned liking green more.')).toBeVisible()
+  await expect(page.getByRole('textbox')).toHaveCount(0)
+  await expect(page.getByRole('checkbox')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: /^(Yes|No|Considering|Rename|Post comment)/ })).toHaveCount(0)
+  await expect(comment(page, 'She mentioned liking green more.').getByRole('button')).toHaveCount(0)
+})

@@ -1,0 +1,48 @@
+.decision {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 20px;
+  border-radius: 24px;
+  background: var(--white);
+}
+.decision h2 {
+  font-size: 26px;
+}
+.decision-choices,
+.decision-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+.decision-givers {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.decision-givers-label {
+  font-weight: 700;
+}
+.choice {
+  flex: 1 1 auto;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 2px solid var(--edge);
+  border-radius: 22px;
+  background: var(--white);
+  color: var(--ink);
+  font: 700 15px var(--font-body);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.choice[aria-pressed='true'] {
+  border-color: var(--pine);
+  background: var(--pine);
+  color: var(--white);
+}
+.choice:not([aria-pressed='true']):hover {
+  background: var(--calm);
+}

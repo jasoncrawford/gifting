@@ -1,0 +1,45 @@
+.idea-title {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.idea-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+}
+.idea-title h1 {
+  min-width: 0;
+  font-size: clamp(32px, 5vw, 48px);
+  line-height: 1.05;
+  overflow-wrap: anywhere;
+}
+.idea-title-sunk {
+  color: var(--ink-set-aside);
+  text-decoration: line-through;
+}
+.idea-title-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+}
+.idea-title-edit input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 14px;
+  border: 2px solid var(--edge);
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: 600 18px var(--font-body);
+}
+.idea-title-edit input[aria-invalid='true'] {
+  border-color: var(--ribbon-text);
+}
+.idea-title-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}

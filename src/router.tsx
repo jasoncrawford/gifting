@@ -6,6 +6,7 @@ import { CreateEvent } from './pages/CreateEvent'
 import { Event } from './pages/Event'
 import { EmailLink } from './pages/EmailLink'
 import { Home } from './pages/Home'
+import { Idea } from './pages/Idea'
 import { PastEvents } from './pages/PastEvents'
 import { Placeholder } from './pages/Placeholder'
 import { SignIn } from './pages/SignIn'
@@ -30,7 +31,7 @@ export const router = createBrowserRouter([
           { path: '/events/new', element: <CreateEvent /> },
           { path: '/events/:id', element: <Event /> },
           { path: '/events/:eventId/o/:occurrenceId', element: <Event /> },
-          { path: '/ideas/:id', element: <Placeholder title="Idea" /> },
+          { path: '/ideas/:id', element: <Idea /> },
           { path: '/settings', element: <Placeholder title="Settings" /> },
         ],
       },

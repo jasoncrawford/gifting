@@ -33,11 +33,12 @@ const ROUTES: Record<string, (ids: Ids) => string[]> = {
   '/api/contacts': () => ['/api/contacts'],
   '/api/suggestions': () => ['/api/suggestions'],
   '/api/occurrences/:id/view': (ids) => [ids.occurrenceId, ids.pastOccurrenceId, ids.random].map((id) => `/api/occurrences/${id}/view`),
+  '/api/ideas/:id': (ids) => [...ids.ideaIds, ids.random].map((id) => `/api/ideas/${id}`),
   '/api/ideas/:id/comments': ideaRoute('comments'),
   '/api/ideas/:id/taggable': ideaRoute('taggable'),
   '/api/ideas/:id/subscription': ideaRoute('subscription'),
 }
-const IDEA_TEMPLATES = ['/api/ideas/:id/comments', '/api/ideas/:id/taggable', '/api/ideas/:id/subscription']
+const IDEA_TEMPLATES = ['/api/ideas/:id', '/api/ideas/:id/comments', '/api/ideas/:id/taggable', '/api/ideas/:id/subscription']
 // These list the event's people, so a giver's name is allowed to appear in them.
 const MEMBER_LISTINGS = new Set(['/api/events/:id', '/api/ideas/:id/taggable', '/api/contacts'])
 
@@ -174,7 +175,7 @@ function statusProblems(snap: Snapshot, viewerId: string, reg: Reg, random: stri
   const ownerOf = new Map(reg.ideas.map((i) => [i.id, i.recipientId]))
   const bad: string[] = []
   for (const [path, r] of snap) {
-    const idea = /^\/api\/ideas\/([^/]+)\/(\w+)$/.exec(path)
+    const idea = /^\/api\/ideas\/([^/]+)(?:\/(\w+))?$/.exec(path)
     const other = /^\/api\/(?:events|occurrences)\/([^/]+)/.exec(path)
     let expected = 200
     if (idea) {

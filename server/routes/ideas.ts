@@ -44,6 +44,12 @@ ideaRoutes.get('/occurrences/:id/view', async (c) => {
   return result ? c.json(result) : notFound(c)
 })
 
+ideaRoutes.get('/ideas/:id', async (c) => {
+  const viewer = await requireViewer(c)
+  const result = await Idea.visible(viewer, c.req.param('id'))
+  return result ? c.json(result) : notFound(c)
+})
+
 ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
   const viewer = await requireViewer(c)
   const occurrenceId = c.req.param('id')

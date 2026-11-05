@@ -226,11 +226,38 @@ describe('hidden and nonexistent look the same', () => {
     expect(await Idea.visible(priya, randomUUID())).toBeNull()
     expect(await Idea.visible(priya, 'nope')).toBeNull()
     const own = await Idea.visible(priya, f.ideas.bootsForPriya.id)
-    expect(own).toEqual({ access: 'own', idea: { id: f.ideas.bootsForPriya.id, title: 'Waterproof boots', withdrawn: false } })
+    expect(own).toMatchObject({ access: 'own', idea: { id: f.ideas.bootsForPriya.id, title: 'Waterproof boots', withdrawn: false } })
+    expect(Object.keys(own!.idea).sort()).toEqual(['id', 'title', 'withdrawn'])
+    expect(own!.context).toMatchObject({ eventId: f.eventId, eventTitle: 'Christmas', recipient: { name: 'Priya' }, suggestedBy: { name: 'Priya' } })
     const group = await Idea.visible(alex, f.ideas.scarfForPriya.id)
     expect(group?.access).toBe('group')
+    expect(group?.context).toMatchObject({ recipient: { name: 'Priya' }, suggestedBy: { name: 'Alex' } })
     // Not a participant: Zoe.
     expect(await Idea.visible((await Person.get(f.people.zoe.id))!, f.ideas.dollhouseForZoe.id)).toBeNull()
+  })
+})
+
+describe('GET /ideas/:id', () => {
+  it('answers a group viewer with the idea and its context, a recipient with the three own fields, and hides the rest identically', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const group = await call(t.alex, 'GET', `/ideas/${f.ideas.scarfForPriya.id}`)
+    expect(group.status).toBe(200)
+    expect(group.json).toMatchObject({
+      access: 'group',
+      idea: { title: 'Wool scarf', canDelete: true, canRename: true, decision: 'yes', givers: [{ name: 'Alex' }] },
+      context: { eventId: f.eventId, eventTitle: 'Christmas', recipient: { name: 'Priya' } },
+    })
+    const own = await call(t.priya, 'GET', `/ideas/${f.ideas.bootsForPriya.id}`)
+    expect(own.json.access).toBe('own')
+    expect(Object.keys(own.json.idea).sort()).toEqual(['id', 'title', 'withdrawn'])
+    expect(own.text).not.toMatch(/Sam|Alex|decision|giver/i)
+
+    const unknown = await call(t.priya, 'GET', `/ideas/${randomUUID()}`)
+    const hidden = await call(t.priya, 'GET', `/ideas/${f.ideas.scarfForPriya.id}`)
+    expect(unknown.status).toBe(404)
+    expect({ ...hidden, headers: undefined }).toEqual({ ...unknown, headers: undefined })
+    expect((await call(null, 'GET', `/ideas/${f.ideas.scarfForPriya.id}`)).status).toBe(401)
   })
 })
 
