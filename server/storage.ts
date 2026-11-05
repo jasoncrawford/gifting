@@ -11,3 +11,16 @@ export async function removeObjects(bucket: string, paths: string[]): Promise<vo
     console.error(`Could not remove ${paths.length} object(s) from ${bucket}:`, err)
   }
 }
+
+export const YEAR_SECONDS = 365 * 24 * 60 * 60
+
+// Signed read links for stored objects, by path. A failure throws: a caller that can't show the
+// photo would rather retry than send without it.
+export async function signedUrls(bucket: string, paths: string[], seconds: number): Promise<Map<string, string>> {
+  const urls = new Map<string, string>()
+  if (paths.length === 0) return urls
+  const { data, error } = await service.storage.from(bucket).createSignedUrls(paths, seconds)
+  if (error || !data) throw new Error(`createSignedUrls failed: ${error?.message}`)
+  for (const d of data) if (d.signedUrl && d.path) urls.set(d.path, d.signedUrl)
+  return urls
+}

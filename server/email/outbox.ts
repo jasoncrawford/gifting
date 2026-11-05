@@ -5,7 +5,8 @@ import { Idea } from '../models/idea.js'
 import { Member } from '../models/member.js'
 import { canSeeComment, ideaAccess } from '../policy/visibility.js'
 import { mailer } from './mailer.js'
-import { render, type EmailKind } from './templates/index.js'
+import './templates/all.js'
+import { render, Withheld, type EmailKind } from './templates/index.js'
 
 export const MAX_ATTEMPTS = 5
 const SEND_TIMEOUT_MS = 15_000
@@ -25,6 +26,10 @@ const checks = new Map<EmailKind, StillVisible>()
 export function registerStillVisible(kind: EmailKind, fn: StillVisible): void {
   checks.set(kind, fn)
 }
+
+// Everything but sign-in links, invitations and bounce-back notes. These respect a person's
+// settings, which are read when the mail is about to go, not when it was queued.
+const RESPECTS_PREFERENCES: ReadonlySet<EmailKind> = new Set(['comment', 'change_of_mind', 'deleted_gift', 'digest', 'reminder'])
 
 // Transactional kinds need no recheck.
 function stillVisible(...args: Parameters<StillVisible>): Promise<boolean> {
@@ -137,15 +142,25 @@ async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<
     where id = ${row.id} and claimed_at = ${now} returning attempts`
   if (!started) return 'skipped'
 
-  const [person] = await sql`select id, name, email from people where id = ${row.person_id}`
+  const [person] = await sql`select id, name, email, email_status, all_email_off from people where id = ${row.person_id}`
   // An email-change confirmation goes to the new address, which only the payload knows.
   const to = row.kind === 'email_change' && typeof row.payload.newEmail === 'string' ? row.payload.newEmail : person?.email
-  if (!person || !to || !(await stillVisible(row.kind, row.payload, row.person_id, sql, now))) {
+  const muted = !!person && RESPECTS_PREFERENCES.has(row.kind) && (person.all_email_off || person.email_status !== 'ok')
+  if (!person || !to || muted || !(await stillVisible(row.kind, row.payload, row.person_id, sql, now))) {
     await sql`update email_outbox set dropped_at = ${now}, claimed_at = null, updated_at = ${now}
               where id = ${row.id} and claimed_at = ${now}`
     return 'dropped'
   }
-  const email = await render(row.kind, row.payload, { id: person.id, name: person.name, email: to }, now)
+  let email: Awaited<ReturnType<typeof render>>
+  try {
+    email = await render(row.kind, row.payload, { id: person.id, name: person.name, email: to }, now)
+  } catch (err) {
+    if (!(err instanceof Withheld)) throw err
+    // The person may not see this any more, so it is dropped, not retried.
+    await sql`update email_outbox set dropped_at = ${now}, claimed_at = null, updated_at = ${now}
+              where id = ${row.id} and claimed_at = ${now}`
+    return 'dropped'
+  }
   await withTimeout(mailer.send({ ...email, to, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
   await sql`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
             where id = ${row.id} and claimed_at = ${now}`

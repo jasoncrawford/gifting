@@ -2,6 +2,7 @@ import { sql, type Db } from '../db.js'
 import { UUID_PATTERN, badRequest as bad, hiddenError as hidden, isUuid } from '../http.js'
 import type { MutationCtx } from '../mutate.js'
 import { canComment, canSeeComment, canTag, type IdeaFacts } from '../policy/visibility.js'
+import { signedUrls } from '../storage.js'
 import { service } from '../supabase.js'
 import { Idea } from './idea.js'
 import { Member } from './member.js'
@@ -160,12 +161,7 @@ export class Comment {
     const people = new Map(
       (await Person.getMany([...new Set([...rows.map((r) => r.author_id), ...tags.map((t) => t.person_id)])], db)).map((p) => [p.id, p]),
     )
-    const urls = new Map<string, string>()
-    if (images.length > 0) {
-      const { data, error } = await service.storage.from(IMAGE_BUCKET).createSignedUrls(images.map((i) => i.storage_path), READ_URL_SECONDS)
-      if (error || !data) throw new Error(`createSignedUrls failed: ${error?.message}`)
-      for (const d of data) if (d.signedUrl && d.path) urls.set(d.path, d.signedUrl)
-    }
+    const urls = await signedUrls(IMAGE_BUCKET, images.map((i) => i.storage_path), READ_URL_SECONDS)
     return rows.flatMap((r) => {
       const author = people.get(r.author_id)
       if (!author) return []

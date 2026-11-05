@@ -1,21 +1,19 @@
 import { emailChangeLinkFor, linkFor, sensitiveLinkFor } from '../../auth/links.js'
-import { env } from '../../env.js'
+import { systemFrom } from '../headers.js'
 import { registerTemplate, type RenderedEmail } from './index.js'
+import { button, heading, page, paragraph } from './layout.js'
 
-// Plain for now; the email styling task restyles these. None of them include a
-// name: signup lets anyone put text in a mail to any address, so mail that can be
-// triggered anonymously never repeats anything a stranger typed.
-const from = `Under Wraps <noreply@${env.MAIL_DOMAIN}>`
-const escape = (s: string) =>
-  s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+// None of these include a name: signup lets anyone put text in a mail to any address, so mail
+// that can be triggered anonymously never repeats anything a stranger typed.
+const from = systemFrom('noreply')
 
-function simple(subject: string, intro: string, button: string, url: string, outro: string): RenderedEmail {
-  return {
-    subject,
-    from,
-    text: `${intro}\n\n${button}: ${url}\n\n${outro}`,
-    html: `<p>${escape(intro)}</p><p><a href="${escape(url)}">${escape(button)}</a></p><p>${escape(outro)}</p>`,
-  }
+function simple(subject: string, intro: string, label: string, url: string, outro: string): RenderedEmail {
+  const { html, text } = page({
+    title: subject,
+    preheader: intro,
+    body: [heading(subject), paragraph(intro), button(label, url), paragraph(outro, { muted: true })],
+  })
+  return { subject, from, html, text }
 }
 
 // Payload: { purpose: 'sign_in', next }. The link is made here, when the email is sent.

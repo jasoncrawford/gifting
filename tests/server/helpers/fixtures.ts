@@ -31,7 +31,7 @@ type IdeaSpec = {
   comments?: { by: string; body: string }[]
   subscribers?: string[]
 }
-type Spec<P extends string, I extends string> = {
+export type Spec<P extends string, I extends string> = {
   title: string
   kind: string
   date: string
@@ -42,7 +42,7 @@ type Spec<P extends string, I extends string> = {
 
 const suffix = () => randomUUID().slice(0, 8)
 
-async function build<P extends string, I extends string>(spec: Spec<P, I>): Promise<Fixture<P, I>> {
+export async function build<P extends string, I extends string>(spec: Spec<P, I>): Promise<Fixture<P, I>> {
   const people = {} as Record<P, FixturePerson>
   for (const key of Object.keys(spec.members) as P[]) {
     const m = spec.members[key]

@@ -11,7 +11,6 @@ import { mutate } from '../mutate.js'
 import { LoginToken, safeNext } from '../models/login-token.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
-import '../email/templates/sign-in.js'
 
 export const authRoutes = new Hono()
 

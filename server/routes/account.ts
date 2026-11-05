@@ -10,7 +10,6 @@ import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
-import '../email/templates/sign-in.js'
 
 export const accountRoutes = new Hono()
 

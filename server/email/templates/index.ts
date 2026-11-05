@@ -1,16 +1,16 @@
 import { env } from '../../env.js'
+import { headerSet, headerText } from '../headers.js'
 
-export type EmailKind =
-  | 'sign_in'
-  | 'sensitive_link'
-  | 'email_change'
-  | 'invitation'
-  | 'comment'
-  | 'change_of_mind'
-  | 'deleted_gift'
-  | 'bounce_back'
-  | 'digest'
-  | 'reminder'
+// Every kind of email. The leak test goes through this list, so a new kind has to be handled there.
+export const EMAIL_KINDS = [
+  'sign_in', 'sensitive_link', 'email_change', 'invitation', 'comment', 'change_of_mind',
+  'deleted_gift', 'bounce_back', 'digest', 'reminder',
+] as const
+export type EmailKind = (typeof EMAIL_KINDS)[number]
+
+// Thrown by a template that must not produce this mail for this person any more: they can't see
+// its content, or it no longer exists. The outbox drops the row instead of retrying.
+export class Withheld extends Error {}
 
 export type Recipient = { id: string; name: string; email: string }
 export type RenderedEmail = {
@@ -25,7 +25,7 @@ export type Template = (payload: object, recipient: Recipient, now: Date) => Pro
 
 const templates = new Map<EmailKind, Template>()
 
-// Later tasks register the real template for each kind.
+// Each template file registers its own kind; templates/all.ts is the one place that loads them.
 export function registerTemplate(kind: EmailKind, fn: Template): void {
   templates.set(kind, fn)
 }
@@ -38,7 +38,15 @@ export async function render(
 ): Promise<RenderedEmail> {
   const template = templates.get(kind)
   if (!template) throw new Error(`No email template for kind ${kind}`)
-  return template(payload, recipient, now)
+  const mail = await template(payload, recipient, now)
+  // Whatever a template built, nothing typed by a user can leave through a header.
+  return {
+    ...mail,
+    subject: headerText(mail.subject),
+    from: headerText(mail.from),
+    replyTo: mail.replyTo === undefined ? undefined : headerText(mail.replyTo),
+    headers: mail.headers && headerSet(mail.headers),
+  }
 }
 
 // Placeholder with no payload content, until a real template is registered.
@@ -49,9 +57,5 @@ const stub: Template = async () => ({
   from: `Under Wraps <noreply@${env.MAIL_DOMAIN}>`,
 })
 
-for (const kind of [
-  'sign_in', 'sensitive_link', 'email_change', 'invitation', 'comment', 'change_of_mind',
-  'deleted_gift', 'bounce_back', 'digest', 'reminder',
-] as const) {
-  registerTemplate(kind, stub)
-}
+// Digest and reminder arrive with the daily jobs.
+for (const kind of ['digest', 'reminder'] as const) registerTemplate(kind, stub)
