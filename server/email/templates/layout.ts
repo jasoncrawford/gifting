@@ -70,9 +70,6 @@ export function button(label: string, url: string): Part {
   }
 }
 
-// A paragraph whose html is already built from escaped pieces.
-export const raw = (html: string, text: string): Part => ({ html: `<p style="margin:0">${html}</p>`, text })
-
 const initial = (name: string): string => ([...name.trim()][0] ?? '?').toUpperCase()
 const tint = (name: string): string => PAPER[[...name].reduce((n, c) => n + c.codePointAt(0)!, 0) % PAPER.length]
 

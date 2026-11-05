@@ -7,7 +7,7 @@ import { button, heading, notice, page, paragraph } from './layout.js'
 // fixed when the idea was made. It says nothing about the decision or the comments.
 registerTemplate('change_of_mind', async (payload, recipient, now) => {
   const { ideaId, restored } = payload as { ideaId?: unknown; restored?: unknown }
-  const thread = await ideaThread(ideaId, recipient, now)
+  const thread = await ideaThread(ideaId, recipient, now, { reachesGivers: true })
   const who = thread.giftFor.name
   const title = thread.idea.title
   const what = restored === true ? `${who} put ${title} back on their list` : `${who} changed their mind about ${title}`

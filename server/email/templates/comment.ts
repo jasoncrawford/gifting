@@ -6,7 +6,7 @@ import { canSeeComment } from '../../policy/visibility.js'
 import { signedUrls, YEAR_SECONDS } from '../../storage.js'
 import { notificationFrom } from '../headers.js'
 import { ideaThread } from './idea-thread.js'
-import { Withheld, registerTemplate } from './index.js'
+import { MalformedPayload, Withheld, registerTemplate } from './index.js'
 import { byline, button, heading, notice, page, paragraph, photo, richText } from './layout.js'
 
 // Payload: { ideaId, commentId }. The text and photos are read when the mail is sent, through the
@@ -14,7 +14,7 @@ import { byline, button, heading, notice, page, paragraph, photo, richText } fro
 registerTemplate('comment', async (payload, recipient, now) => {
   const { ideaId, commentId } = payload as { ideaId?: unknown; commentId?: unknown }
   const thread = await ideaThread(ideaId, recipient, now)
-  if (typeof commentId !== 'string' || !isUuid(commentId)) throw new Withheld('bad comment id')
+  if (typeof commentId !== 'string' || !isUuid(commentId)) throw new MalformedPayload('bad comment id')
   const [comment] = await sql`
     select author_id, body from comments where id = ${commentId} and idea_id = ${thread.idea.id} and deleted_at is null`
   if (!comment || !canSeeComment(recipient.id, thread.facts, comment.author_id)) throw new Withheld('comment not visible')
@@ -28,14 +28,20 @@ registerTemplate('comment', async (payload, recipient, now) => {
   const photos = shown.map((url, i) =>
     photo(url, shown.length === 1 ? `Photo from ${author}` : `Photo ${i + 1} of ${shown.length} from ${author}`),
   )
-  const said = byline(author, 'commented', richText(comment.body), comment.body)
+  // The recipient's own note is the one thing on their idea they can read.
+  const isNote = comment.author_id === thread.idea.recipientId
+  const said = byline(author, isNote ? 'added a note' : 'commented', richText(comment.body), comment.body)
   const { html, text } = page({
     title: heads,
-    preheader: `${author}: ${comment.body}`.slice(0, 120),
+    preheader: [...`${author}: ${comment.body}`].slice(0, 120).join(''),
     body: [
       heading(heads),
-      notice(`${thread.giftFor.name} can't see this`),
-      { html: said.html, text: said.text },
+      notice(
+        isNote
+          ? `${thread.giftFor.name} can see this note, but not the comments or the decision.`
+          : `${thread.giftFor.name} can't see this`,
+      ),
+      said,
       ...photos,
       paragraph('Reply to this email to add a comment.', { bold: true }),
       button('Open in Under Wraps', thread.openUrl),

@@ -5,6 +5,7 @@ import { backgroundSettled } from '../../server/background.js'
 import { sql } from '../../server/db.js'
 import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { EMAIL_KINDS, render, Withheld, type EmailKind, type RenderedEmail } from '../../server/email/templates/index.js'
+import { service } from '../../server/supabase.js'
 import { Member } from '../../server/models/member.js'
 import { ideaAccess, canSeeComment } from '../../server/policy/visibility.js'
 import { bearer, tokenFor } from './helpers/auth.js'
@@ -18,7 +19,7 @@ import { build, type Fixture } from './helpers/fixtures.js'
 afterEach(() => setMailerForTest(null))
 const NOW = new Date('2026-11-04T15:00:00Z')
 
-type World = Fixture<'alex' | 'priya' | 'sam' | 'ruth' | 'walt' | 'zoe', 'hidden' | 'own' | 'forZoe' | 'forRuth'>
+type World = Fixture<'alex' | 'priya' | 'sam' | 'ruth' | 'walt' | 'dan' | 'gwen' | 'zoe', 'hidden' | 'own' | 'forZoe' | 'forRuth'>
 type Key = keyof World['people']
 
 const MARK = {
@@ -33,11 +34,30 @@ const MARK = {
   ruthTitle: 'LEAK-TITLE-RUTH',
   ruthComment: 'LEAK-COMMENT-RUTH',
 }
+// Who decided and who is giving is hidden from a recipient too. These two appear in no mail at all,
+// so they are only ever checked as hidden, never as seen.
+const DECIDER = 'LEAK-DECIDER-DAN'
+const GIVER = 'LEAK-GIVER-GWEN'
 
 let world: World
 let tokens: Record<string, string>
 
+// A photo on a comment hidden from Priya, so its signed link is in mail that must be scanned.
+async function addPhoto(idea: World['ideas'][keyof World['ideas']], authorId: string, commentId: string): Promise<void> {
+  const path = `${idea.id}/${authorId}/${randomUUID()}.png`
+  const up = await service.storage.from('comment-images').upload(path, new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]), { contentType: 'image/png' })
+  expect(up.error).toBeNull()
+  await sql`insert into comment_images (comment_id, storage_path, content_type) values (${commentId}, ${path}, 'image/png')`
+}
+
 async function make(): Promise<World> {
+  const w = await buildWorld()
+  await addPhoto(w.ideas.hidden, w.people.alex.id, w.ideas.hidden.commentIds[0])
+  await addPhoto(w.ideas.own, w.people.alex.id, w.ideas.own.commentIds[1])
+  return w
+}
+
+async function buildWorld(): Promise<World> {
   return build({
     title: 'Leak Christmas',
     kind: 'christmas',
@@ -49,16 +69,18 @@ async function make(): Promise<World> {
       sam: { name: 'Sam', getsGifts: true, participates: true },
       ruth: { name: 'Ruth', getsGifts: true, participates: true },
       walt: { name: 'Walt', getsGifts: false, participates: true },
+      dan: { name: DECIDER, getsGifts: false, participates: true },
+      gwen: { name: GIVER, getsGifts: false, participates: true },
       zoe: { name: 'Zoe', getsGifts: true, participates: false, email: false },
     },
     ideas: {
       hidden: {
-        recipient: 'priya', by: 'alex', title: MARK.hiddenTitle, decision: 'yes', decidedBy: 'sam', givers: ['sam', 'walt'],
+        recipient: 'priya', by: 'alex', title: MARK.hiddenTitle, decision: 'yes', decidedBy: 'dan', givers: ['sam', 'walt', 'gwen'],
         comments: [{ by: 'alex', body: MARK.hiddenAlex }, { by: 'sam', body: MARK.hiddenSam }],
         subscribers: ['alex', 'sam', 'walt'],
       },
       own: {
-        recipient: 'priya', by: 'priya', title: MARK.ownTitle, decision: 'yes', decidedBy: 'sam', givers: ['sam'],
+        recipient: 'priya', by: 'priya', title: MARK.ownTitle, decision: 'yes', decidedBy: 'dan', givers: ['sam', 'gwen'],
         comments: [{ by: 'priya', body: MARK.ownNote }, { by: 'alex', body: MARK.ownAlex }],
         subscribers: ['alex', 'sam'],
       },
@@ -84,11 +106,22 @@ async function hiddenFrom(w: World, viewer: Key): Promise<string[]> {
     const facts = await Member.ideaFacts(w.eventId, { recipientId: idea.recipient_id, suggestedBy: idea.suggested_by })
     const sees = participant && ideaAccess(v.id, facts) !== 'none'
     if (!sees) hidden.push(idea.title, idea.id)
+    // A recipient never learns who is giving or who decided, on their own idea or any other.
+    if (!sees || ideaAccess(v.id, facts) === 'own') hidden.push(...(await hiddenPeople(idea.id)))
     for (const c of await sql`select id, body, author_id from comments where idea_id = ${idea.id}`) {
       if (!participant || !canSeeComment(v.id, facts, c.author_id)) hidden.push(c.body)
     }
   }
   return hidden
+}
+
+async function hiddenPeople(ideaId: string): Promise<string[]> {
+  const rows = await sql`
+    select p.name from people p
+    where p.id in (select person_id from idea_givers where idea_id = ${ideaId}
+                   union select decided_by from ideas where id = ${ideaId} and decided_by is not null)
+      and p.name in (${DECIDER}, ${GIVER})`
+  return rows.map((r) => r.name)
 }
 
 // Everything a mail app or a forwarded copy could show, plus the readable form of what links carry.
@@ -134,15 +167,13 @@ const HOW: Record<EmailKind, 'later' | ((w: World, who: Key) => Case[])> = {
         payload: { ideaId: w.ideas[i].id, activityId: randomUUID(), restored },
       })),
     ),
-  // Only people who can be givers are sent this, and never the recipient, so the payload is
-  // built from what the delete route builds: the title the givers already know.
-  deleted_gift: (w, k) =>
-    (Object.keys(w.ideas) as (keyof World['ideas'])[])
-      .filter((i) => w.ideas[i].recipientId !== w.people[k].id)
-      .map((i) => ({
-        label: `deleted gift ${i}`, kind: 'deleted_gift' as const,
-        payload: { title: w.ideas[i].title, recipientName: 'Someone', eventId: w.eventId },
-      })),
+  // Every person, the recipient included, with the payload the delete route builds. The recipient
+  // is never mailed, so the template has to refuse them.
+  deleted_gift: (w) =>
+    (Object.keys(w.ideas) as (keyof World['ideas'])[]).map((i) => ({
+      label: `deleted gift ${i}`, kind: 'deleted_gift' as const,
+      payload: { title: w.ideas[i].title, recipientId: w.ideas[i].recipientId, eventId: w.eventId, own: w.ideas[i].recipientId === w.ideas[i].suggestedBy },
+    })),
   bounce_back: (w) =>
     ['revoked', 'idea_deleted', 'sender_mismatch', 'no_access', 'empty', 'files_skipped', 'digest_reply'].flatMap((reason) => [
       { label: `bounce ${reason}`, kind: 'bounce_back' as const, payload: { reason } },
@@ -167,6 +198,7 @@ describe('every email kind, for every person', () => {
 
   it('never shows anyone content hidden from them, in any field', async () => {
     const seen = new Set<string>()
+    let photos = 0
     let rendered = 0
     let refused = 0
     for (const who of Object.keys(world.people) as Key[]) {
@@ -191,6 +223,7 @@ describe('every email kind, for every person', () => {
           }
           rendered++
           const all = haystack(m)
+          if (/\/storage\/v1\/object\/sign\//.test(all)) photos++
           for (const h of hidden) expect(all, `${c.label} for ${who} shows hidden "${h}"`).not.toContain(h)
           for (const marker of Object.values(MARK)) if (all.includes(marker)) seen.add(marker)
           // One person per email, and no way to widen it.
@@ -201,8 +234,18 @@ describe('every email kind, for every person', () => {
     }
     // The test isn't vacuous: every marker reaches someone who may see it, and some mail is refused.
     expect([...seen].sort()).toEqual(Object.values(MARK).sort())
+    expect(photos).toBeGreaterThan(0)
     expect(rendered).toBeGreaterThan(50)
     expect(refused).toBeGreaterThan(10)
+  })
+
+  it('refuses deleted-gift mail to the person the gift was for', async () => {
+    for (const c of (HOW.deleted_gift as (w: World, k: Key) => Case[])(world, 'priya')) {
+      const forPriya = world.ideas[c.label.replace('deleted gift ', '') as keyof World['ideas']].recipientId === world.people.priya.id
+      const outcome = render(c.kind, c.payload, asRecipient(world, 'priya'), NOW)
+      if (forPriya) await expect(outcome, c.label).rejects.toBeInstanceOf(Withheld)
+      else await expect(outcome, c.label).resolves.toBeDefined()
+    }
   })
 
   it('refuses everything about ideas to a person who is not a participant', async () => {
@@ -239,7 +282,7 @@ describe('who is emailed, through the real routes', () => {
       })
       const viewOf = async () => (await call('priya', 'GET', `/occurrences/${w.occurrenceId}/view`)).text
       const priyaPage = async () => (await call('priya', 'GET', `/ideas/${w.ideas.own.id}`)).text
-      const before = [await viewOf(), await priyaPage()]
+      const before = await viewOf()
       const outboxBefore = (await sql`select count(*)::int as n from email_outbox`)[0].n
 
       // Comments on an idea hidden from Priya, and on her own idea.
@@ -253,6 +296,9 @@ describe('who is emailed, through the real routes', () => {
         expect(res.status).toBe(200)
       }
       expect((await sql`select count(*)::int as n from email_outbox`)[0].n).toBe(queuedAfterComments)
+      // Tagging her in a thread she can't see is refused, and sends her nothing.
+      expect((await call('alex', 'POST', `/ideas/${w.ideas.hidden.id}/comments`, { body: 'LEAK-ROUTE-TAG', taggedIds: [w.people.priya.id] })).status).toBe(400)
+      expect((await call('alex', 'POST', `/ideas/${w.ideas.own.id}/comments`, { body: 'LEAK-ROUTE-TAG', taggedIds: [w.people.priya.id] })).status).toBe(400)
       // Her own notes, change of mind, and restoring.
       expect((await call('priya', 'POST', `/ideas/${w.ideas.own.id}/comments`, { body: 'LEAK-ROUTE-NOTE' })).status).toBe(201)
       expect((await call('priya', 'POST', `/ideas/${w.ideas.own.id}/withdraw`)).status).toBe(200)
@@ -265,10 +311,10 @@ describe('who is emailed, through the real routes', () => {
       expect(await sql`select 1 from email_outbox where person_id = ${w.people.priya.id}`).toHaveLength(0)
       expect(await sql`select 1 from email_outbox where person_id = ${w.people.zoe.id}`).toHaveLength(0)
       expect(sent.length).toBeGreaterThan(0)
-      // Her pages are the same bytes whatever others did, except for what she can see changing.
+      // Nothing that happened out of her sight shows on her pages.
       expect(await priyaPage()).not.toContain('LEAK-ROUTE-1')
       expect(await viewOf()).not.toContain(MARK.hiddenTitle)
-      expect(before[0]).not.toContain(MARK.hiddenTitle)
+      expect(before).not.toContain(MARK.hiddenTitle)
       expect((await sql`select count(*)::int as n from email_outbox`)[0].n).toBeGreaterThan(outboxBefore)
 
       // Every mail: one address, the right person, nothing hidden from that person.
@@ -300,10 +346,10 @@ describe('who is emailed, through the real routes', () => {
       return { id: randomUUID() }
     })
     expect((await call('priya', 'POST', `/ideas/${w.ideas.own.id}/withdraw`)).status).toBe(200)
-    expect(sent.map((m) => m.to).sort()).toEqual([w.people.alex.email, w.people.sam.email].sort())
+    expect(sent.map((m) => m.to).sort()).toEqual([w.people.alex.email, w.people.sam.email, w.people.gwen.email].sort())
     sent.length = 0
     await sql`update people set all_email_off = true where id = ${w.people.sam.id}`
     expect((await call('priya', 'POST', `/ideas/${w.ideas.own.id}/restore`)).status).toBe(200)
-    expect(sent.map((m) => m.to)).toEqual([w.people.alex.email])
+    expect(sent.map((m) => m.to).sort()).toEqual([w.people.alex.email, w.people.gwen.email].sort())
   })
 })

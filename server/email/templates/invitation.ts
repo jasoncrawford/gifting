@@ -4,7 +4,7 @@ import { Event } from '../../models/event.js'
 import { Member } from '../../models/member.js'
 import { Person } from '../../models/person.js'
 import { headerSet, newMessageId, systemFrom } from '../headers.js'
-import { Withheld, registerTemplate } from './index.js'
+import { MalformedPayload, Withheld, registerTemplate } from './index.js'
 import { button, footer, heading, notice, page, paragraph } from './layout.js'
 
 // Payload: { eventId, personId, inviterId }. Written from the person's toggles and the event's
@@ -12,7 +12,7 @@ import { button, footer, heading, notice, page, paragraph } from './layout.js'
 // has no access to the event and is sent nothing.
 registerTemplate('invitation', async (payload, recipient, now) => {
   const { eventId, inviterId } = payload as { eventId?: unknown; inviterId?: unknown }
-  if (typeof eventId !== 'string' || !isUuid(eventId)) throw new Withheld('bad event id')
+  if (typeof eventId !== 'string' || !isUuid(eventId)) throw new MalformedPayload('bad event id')
   const [event, member, inviter] = await Promise.all([
     Event.getLive(eventId),
     Member.get(eventId, recipient.id),

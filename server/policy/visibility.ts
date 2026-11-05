@@ -17,7 +17,7 @@ export type ChangeKind =
   | 'members_changed'
   | 'event_changed'
 
-function isOwnIdea(idea: IdeaFacts): boolean {
+export function isOwnIdea(idea: IdeaFacts): boolean {
   return idea.suggestedBy === idea.recipientId
 }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sql } from '../../server/db.js'
-import { setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
+import { MailError, setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { flushOutbox, queueOutbox } from '../../server/email/outbox.js'
 import { render, Withheld, type Recipient } from '../../server/email/templates/index.js'
 import { oneClickUrl, unsubscribeUrl } from '../../server/email/unsubscribe.js'
@@ -59,7 +59,8 @@ describe('comment email', () => {
     expect(header(m, 'List-Unsubscribe')).toBe(`<${oneClickUrl(sam.id, { kind: 'idea', ideaId: idea.id })}>`)
     expect(header(m, 'List-Unsubscribe-Post')).toBe('List-Unsubscribe=One-Click')
     expect(JSON.stringify(m)).not.toContain(priya.email!)
-    expect(alex.name).toBe('Alex')
+    // The author's address is never in the mail, only their name.
+    expect(JSON.stringify(m)).not.toContain(alex.email!)
   })
 
   it('has the secrecy notice, the full text, an Open link that signs in, and both unsubscribe links, in html and text', async () => {
@@ -87,6 +88,49 @@ describe('comment email', () => {
     const own = f.ideas.bootsForPriya
     const note = await render('comment', { ideaId: own.id, commentId: own.commentIds[1] }, as(f.people.sam), NOW)
     expect(note.text).toContain("Priya can't see this")
+    expect(note.text).toContain('Alex commented')
+  })
+
+  it('says the recipient can see their own note, and that they added it', async () => {
+    const f: Any = await christmasFixture()
+    const own = f.ideas.bootsForPriya
+    const mail = await render('comment', { ideaId: own.id, commentId: own.commentIds[0] }, as(f.people.alex), NOW)
+    for (const part of [mail.html, mail.text]) {
+      expect(part).toContain('Priya can see this note, but not the comments or the decision.')
+      expect(part).toContain('Priya added a note')
+      expect(part).not.toContain('Priya commented')
+      expect(part).not.toContain("can't see this")
+      expect(part).toContain('Reply to this email to add a comment.')
+    }
+    expect(mail.from).toBe(`Priya via Under Wraps <notifications@${env.MAIL_DOMAIN}>`)
+  })
+
+  it('does not split a character in the preheader', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    // "Alex: " is 6 units, so the 120th unit falls inside the emoji's surrogate pair.
+    await sql`update comments set body = ${`${'x'.repeat(113)}🎁🎁`} where id = ${idea.commentIds[0]}`
+    const mail = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+    expect(mail.html).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/)
+    expect(/display:none[^>]*>([^<]*)</.exec(mail.html)![1]).toContain('🎁')
+  })
+
+  it('logs a photo it could not get a link for, and still sends the rest', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const path = `${idea.id}/${f.people.alex.id}/${randomUUID()}.png`
+    await sql`insert into comment_images (comment_id, storage_path, content_type) values (${idea.commentIds[0]}, ${path}, 'image/png')`
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bucket = { createSignedUrls: async () => ({ data: [{ path, signedUrl: null, error: 'Object not found' }], error: null }) }
+    const from = vi.spyOn(service.storage, 'from').mockReturnValue(bucket as never)
+    try {
+      const mail = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+      expect(mail.html).not.toContain('<img')
+      expect(errors.mock.calls.flat().join(' ')).toContain(path)
+    } finally {
+      from.mockRestore()
+      errors.mockRestore()
+    }
   })
 
   it('reuses a live reply token and makes a new one after revocation', async () => {
@@ -166,6 +210,28 @@ describe('comment email', () => {
   })
 })
 
+describe('headers with real names', () => {
+  it('keeps joiners in subjects, so emoji and scripts survive, and removes invisible characters from names', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const family = '👨\u200d👩\u200d👧'
+    const hindi = 'क्षत्रिय\u200d'
+    await sql`update ideas set email_subject = ${`Gift idea for Priya: ${family} ${hindi} \u200bScarf`} where id = ${idea.id}`
+    await sql`update people set name = ${'Zo\u200bë\u200d 🎁'} where id = ${f.people.alex.id}`
+    const m = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+    expect(m.subject).toBe(`Gift idea for Priya: ${family} ${hindi} Scarf`)
+    expect(m.from).toBe(`Zoë 🎁 via Under Wraps <notifications@${env.MAIL_DOMAIN}>`)
+  })
+
+  it('quotes a name that looks like an encoded word', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    await sql`update people set name = ${'=?UTF-8?B?QWxleA==?='} where id = ${f.people.alex.id}`
+    const m = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+    expect(m.from).toBe(`"=?UTF-8?B?QWxleA==?= via Under Wraps" <notifications@${env.MAIL_DOMAIN}>`)
+  })
+})
+
 describe('change of mind email', () => {
   it('keeps the idea thread and says what happened', async () => {
     const f: Any = await christmasFixture()
@@ -186,13 +252,33 @@ describe('change of mind email', () => {
     // The thread and its decision are not in the mail.
     expect(off.text).not.toMatch(/Checking the sales|I will get these|decision/i)
   })
+
+  it('stops only this idea for a subscriber, and all email for a giver who is not subscribed', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.bootsForPriya
+    const payload = { ideaId: idea.id, activityId: randomUUID(), restored: false }
+    // Alex follows the idea; Sam is only down to give it.
+    const follower = await render('change_of_mind', payload, as(f.people.alex), NOW)
+    const idea1 = unsubscribeUrl(f.people.alex.id, { kind: 'idea', ideaId: idea.id })
+    expect(hrefs(follower.html)).toContain(idea1)
+    expect(header(follower, 'List-Unsubscribe')).toBe(`<${oneClickUrl(f.people.alex.id, { kind: 'idea', ideaId: idea.id })}>`)
+    const giver = await render('change_of_mind', payload, as(f.people.sam), NOW)
+    const all = unsubscribeUrl(f.people.sam.id, { kind: 'all' })
+    expect(hrefs(giver.html)).toContain(all)
+    expect(hrefs(giver.html)).not.toContain(unsubscribeUrl(f.people.sam.id, { kind: 'idea', ideaId: idea.id }))
+    expect(giver.text).toContain(all)
+    expect(giver.text).not.toMatch(/about this idea/)
+    expect(header(giver, 'List-Unsubscribe')).toBe(`<${oneClickUrl(f.people.sam.id, { kind: 'all' })}>`)
+  })
 })
 
 describe('deleted gift email', () => {
   it('names the gift plainly, escapes it, cleans the subject, and links to the event', async () => {
     const f: Any = await christmasFixture()
     const title = 'Scarf <b>&</b>\r\nBcc: x@y.com'
-    const mail = await render('deleted_gift', { title, recipientName: 'Priya', eventId: f.eventId }, as(f.people.sam), NOW)
+    const payload = { title, recipientId: f.people.priya.id, eventId: f.eventId, own: false }
+    const mail = await render('deleted_gift', payload, as(f.people.sam), NOW)
+    expect(mail.text).toContain("Priya can't see this")
     expect(mail.subject).toBe("A gift you're giving was deleted: Scarf <b>&</b> Bcc: x@y.com")
     expect(mail.html).toContain('Scarf &lt;b&gt;&amp;&lt;/b&gt;')
     expect(mail.html).not.toContain('<b>&</b>')
@@ -202,6 +288,23 @@ describe('deleted gift email', () => {
     expect(mail.html + mail.text).not.toContain('/ideas/')
     expect(header(mail, 'List-Unsubscribe')).toBe(`<${oneClickUrl(f.people.sam.id, { kind: 'all' })}>`)
     expect(Object.keys(mail.headers!).join()).not.toMatch(/bcc/i)
+  })
+
+  it('says the recipient cannot see who was giving an idea of their own', async () => {
+    const f: Any = await christmasFixture()
+    const payload = { title: 'Boots', recipientId: f.people.priya.id, eventId: f.eventId, own: true }
+    const mail = await render('deleted_gift', payload, as(f.people.sam), NOW)
+    for (const part of [mail.html, mail.text]) {
+      expect(part).toContain("Priya can't see who was giving this.")
+      expect(part).not.toContain("Priya can't see this")
+    }
+  })
+
+  it('is refused to the person the gift was for, and when the recipient is gone', async () => {
+    const f: Any = await christmasFixture()
+    const payload = { title: 'Boots', recipientId: f.people.priya.id, eventId: f.eventId, own: true }
+    await expect(render('deleted_gift', payload, as(f.people.priya), NOW)).rejects.toBeInstanceOf(Withheld)
+    await expect(render('deleted_gift', { ...payload, recipientId: randomUUID() }, as(f.people.sam), NOW)).rejects.toBeInstanceOf(Withheld)
   })
 })
 
@@ -282,7 +385,7 @@ describe('layout', () => {
     const mails = [
       await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW),
       await render('sign_in', { next: '/' }, as(f.people.sam), NOW),
-      await render('deleted_gift', { title: 'Scarf', recipientName: 'Priya', eventId: f.eventId }, as(f.people.sam), NOW),
+      await render('deleted_gift', { title: 'Scarf', recipientId: f.people.priya.id, eventId: f.eventId, own: false }, as(f.people.sam), NOW),
     ]
     for (const m of mails) {
       expect(m.html.startsWith('<!doctype html>')).toBe(true)
@@ -318,7 +421,7 @@ describe('outbox: preferences and withheld mail', () => {
     const payloads: Record<string, object> = {
       comment: { ideaId: idea.id, commentId: idea.commentIds[0] },
       change_of_mind: { ideaId: f.ideas.bootsForPriya.id, activityId: randomUUID(), restored: false },
-      deleted_gift: { title: 'Scarf', recipientName: 'Priya', eventId: f.eventId },
+      deleted_gift: { title: 'Scarf', recipientId: f.people.priya.id, eventId: f.eventId, own: false },
       digest: {},
       reminder: {},
     }
@@ -345,15 +448,99 @@ describe('outbox: preferences and withheld mail', () => {
     }
   })
 
-  it('sends notifications again once the setting is back on', async () => {
+  it('sends a notification queued while email was off, if it is back on by the time it goes', async () => {
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
     await sql`update people set all_email_off = true where id = ${f.people.sam.id}`
-    await sql`update people set all_email_off = false where id = ${f.people.sam.id}`
     const sent = capture()
     const id = await queue(f.people.sam.id, 'comment', { ideaId: idea.id, commentId: idea.commentIds[0] })
+    await sql`update people set all_email_off = false where id = ${f.people.sam.id}`
     expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 1, dropped: 0 })
     expect(sent).toHaveLength(1)
+    expect((await rowOf(id)).sent_at).not.toBeNull()
+  })
+
+  it('logs a malformed payload as a warning, and a legitimate refusal quietly', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const bad = await queue(f.people.sam.id, 'invitation', { eventId: 'nope', personId: f.people.sam.id, inviterId: f.people.alex.id })
+      capture()
+      expect(await flushOutbox(5, NOW, { ids: [bad] })).toMatchObject({ dropped: 1 })
+      expect(warn).toHaveBeenCalledTimes(1)
+      expect(String(warn.mock.calls[0].join(' '))).toContain(bad)
+      warn.mockClear()
+      // A comment deleted since it was queued is an ordinary refusal.
+      await sql`update comments set deleted_at = now() where id = ${idea.commentIds[1]}`
+      const gone = await queue(f.people.ruth.id, 'comment', { ideaId: idea.id, commentId: idea.commentIds[1] })
+      expect(await flushOutbox(5, NOW, { ids: [gone] })).toMatchObject({ dropped: 1 })
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+    }
+  })
+
+  it('does not make a reply token for a mail it refuses', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    await expect(
+      render('change_of_mind', { ideaId: idea.id, activityId: randomUUID(), restored: false }, as(f.people.priya), NOW),
+    ).rejects.toBeInstanceOf(Withheld)
+    await sql`update events set deleted_at = now() where id = ${f.eventId}`
+    await expect(
+      render('change_of_mind', { ideaId: idea.id, activityId: randomUUID(), restored: false }, as(f.people.sam), NOW),
+    ).rejects.toBeInstanceOf(Withheld)
+    expect(await sql`select 1 from reply_tokens where idea_id = ${idea.id}`).toHaveLength(0)
+  })
+
+  describe('when the provider already has the key', () => {
+    it('treats invalid_idempotent_request as sent, because an earlier try went out', async () => {
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      const id = await queue(f.people.sam.id, 'comment', { ideaId: idea.id, commentId: idea.commentIds[0] })
+      const keys: (string | undefined)[] = []
+      let calls = 0
+      setMailerForTest(async (m) => {
+        keys.push(m.idempotencyKey)
+        calls++
+        if (calls === 1) throw new Error('timed out after the provider took it')
+        throw new MailError('Idempotency key reused with a different payload', 'invalid_idempotent_request')
+      })
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 0, failed: 1 })
+        expect((await rowOf(id)).sent_at).toBeNull()
+        expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 1, failed: 0 })
+      } finally {
+        err.mockRestore()
+      }
+      const row = await rowOf(id)
+      expect(row.sent_at).not.toBeNull()
+      expect(row.attempts).toBe(2)
+      expect(new Set(keys).size).toBe(1)
+      // And it is not tried again.
+      expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 0, failed: 0 })
+      expect(calls).toBe(2)
+    })
+
+    it('treats concurrent_idempotent_requests as try later, keeping the lease and not marking it sent', async () => {
+      const f: Any = await christmasFixture()
+      const idea = f.ideas.scarfForPriya
+      const id = await queue(f.people.sam.id, 'comment', { ideaId: idea.id, commentId: idea.commentIds[0] })
+      setMailerForTest(async () => {
+        throw new MailError('Another request with this key is in progress', 'concurrent_idempotent_requests')
+      })
+      const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+      try {
+        expect(await flushOutbox(5, NOW, { ids: [id] })).toMatchObject({ sent: 0, failed: 1 })
+      } finally {
+        err.mockRestore()
+      }
+      const [row] = await sql`select sent_at, dropped_at, claimed_at from email_outbox where id = ${id}`
+      expect(row).toMatchObject({ sent_at: null, dropped_at: null })
+      expect(row.claimed_at).not.toBeNull()
+    })
   })
 
   it('drops mail whose content the person may no longer see, without retrying', async () => {

@@ -11,7 +11,7 @@ import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
 import { Person } from '../models/person.js'
 import { Subscription } from '../models/subscription.js'
-import { canDecide, canDelete, canRename, canReorderGroup, canWithdraw } from '../policy/visibility.js'
+import { canDecide, canDelete, canRename, canReorderGroup, canWithdraw, isOwnIdea } from '../policy/visibility.js'
 import { removeObjects } from '../storage.js'
 
 export const ideaRoutes = new Hono()
@@ -216,7 +216,6 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
     }
     // Everything the log, mail and signals need goes out of reach with the row, so take it first.
     const { idea, facts } = found
-    const recipient = await Person.get(idea.recipientId, ctx.tx)
     const givers = await idea.validGivers(await idea.giverIds(ctx.tx), facts, ctx.tx)
     const paths = await idea.photoPaths(ctx.tx)
     if (!(await idea.remove(ctx.tx))) throw hidden()
@@ -230,7 +229,7 @@ ideaRoutes.delete('/ideas/:id', async (c) => {
         personId,
         kind: 'deleted_gift',
         dedupeKey: `deleted_gift:${id}:${personId}`,
-        payload: { title: idea.title, recipientName: recipient?.name ?? '', eventId: idea.eventId },
+        payload: { title: idea.title, recipientId: idea.recipientId, eventId: idea.eventId, own: isOwnIdea(facts) },
         sendNow: true,
       })
     }

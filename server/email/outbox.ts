@@ -4,9 +4,9 @@ import { isUuid } from '../http.js'
 import { Idea } from '../models/idea.js'
 import { Member } from '../models/member.js'
 import { canSeeComment, ideaAccess } from '../policy/visibility.js'
-import { mailer } from './mailer.js'
+import { MailError, mailer } from './mailer.js'
 import './templates/all.js'
-import { render, Withheld, type EmailKind } from './templates/index.js'
+import { MalformedPayload, render, Withheld, type EmailKind } from './templates/index.js'
 
 export const MAX_ATTEMPTS = 5
 const SEND_TIMEOUT_MS = 15_000
@@ -100,6 +100,10 @@ type Claimed = { id: string; person_id: string; kind: EmailKind; dedupe_key: str
 
 class SendTimeout extends Error {}
 
+// After these the mail may be out or on its way, so the row keeps its lease and is tried again only when it expires.
+const mayHaveSent = (err: unknown): boolean =>
+  err instanceof SendTimeout || (err instanceof MailError && err.code === 'concurrent_idempotent_requests')
+
 function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   let timer: NodeJS.Timeout
   const timeout = new Promise<never>((_, reject) => {
@@ -156,12 +160,21 @@ async function sendOne(row: Claimed, now: Date, sendTimeoutMs: number): Promise<
     email = await render(row.kind, row.payload, { id: person.id, name: person.name, email: to }, now)
   } catch (err) {
     if (!(err instanceof Withheld)) throw err
+    // A refusal on policy is ordinary; a payload nothing should have queued is worth a line.
+    if (err instanceof MalformedPayload) console.warn(`email ${row.id} (${row.kind}) has a malformed payload and was dropped: ${err.message}`)
     // The person may not see this any more, so it is dropped, not retried.
     await sql`update email_outbox set dropped_at = ${now}, claimed_at = null, updated_at = ${now}
               where id = ${row.id} and claimed_at = ${now}`
     return 'dropped'
   }
-  await withTimeout(mailer.send({ ...email, to, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
+  try {
+    await withTimeout(mailer.send({ ...email, to, idempotencyKey: row.dedupe_key }), sendTimeoutMs)
+  } catch (err) {
+    // A retry renders a little differently (a new Message-ID), so the provider sees the same key
+    // with a different body, which it can only say after it took the first send. It went out.
+    if (!(err instanceof MailError && err.code === 'invalid_idempotent_request')) throw err
+    console.warn(`email ${row.id} (${row.kind}) was already sent under its idempotency key`)
+  }
   await sql`update email_outbox set sent_at = ${now}, claimed_at = null, updated_at = ${now}
             where id = ${row.id} and claimed_at = ${now}`
   return 'sent'
@@ -205,7 +218,7 @@ export async function flushOutbox(
         `email ${row.id} (${row.kind}) not sent${gaveUp ? `, giving up after ${MAX_ATTEMPTS} attempts` : ''}:`,
         err,
       )
-      if (!(err instanceof SendTimeout)) await release(row, now).catch(() => {})
+      if (!mayHaveSent(err)) await release(row, now).catch(() => {})
     }
   }
   return result

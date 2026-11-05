@@ -3,15 +3,19 @@ import { env } from '../env.js'
 
 // Every header value, subject and display name passes through here. Line breaks are what let
 // text typed by a user start a new header, so they and every other control character go, along
-// with the invisible characters that can disguise a name.
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
+// with the invisible characters that can disguise a name. U+200C and U+200D stay: emoji sequences
+// and several scripts need them.
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
+// In a display name the invisible characters are taken out, not turned into a space.
+const INVISIBLE = /[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g
 
 export const headerText = (value: string): string => value.replace(UNSAFE, ' ').replace(/ {2,}/g, ' ').trim()
 
 const NAME_MAX = 60
-const SPECIALS = /[()<>[\]:;@\\,."]/
+// = and ? are here so a name can't pass as an encoded word.
+const SPECIALS = /[()<>[\]:;@\\,."=?]/
 
-const shortName = (name: string): string => [...headerText(name)].slice(0, NAME_MAX).join('') || 'Someone'
+const shortName = (name: string): string => [...headerText(name.replace(INVISIBLE, ''))].slice(0, NAME_MAX).join('') || 'Someone'
 
 // A display name that stays one name: quoted, with backslash escapes, when it holds characters
 // that mail syntax gives a meaning to, such as a comma or a quote.

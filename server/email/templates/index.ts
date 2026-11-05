@@ -12,6 +12,10 @@ export type EmailKind = (typeof EMAIL_KINDS)[number]
 // its content, or it no longer exists. The outbox drops the row instead of retrying.
 export class Withheld extends Error {}
 
+// A payload that is not shaped as its template needs. It is dropped like any refusal, but it means
+// something upstream queued a bad row, so the outbox logs it.
+export class MalformedPayload extends Withheld {}
+
 export type Recipient = { id: string; name: string; email: string }
 export type RenderedEmail = {
   subject: string

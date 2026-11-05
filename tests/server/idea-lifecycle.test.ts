@@ -290,7 +290,7 @@ describe('delete', () => {
     const mail = await sql`select person_id, payload, dedupe_key, sent_at from email_outbox where kind = 'deleted_gift' and dedupe_key like ${`deleted_gift:${idea.id}:%`}`
     expect(mail.map((m) => m.person_id)).toEqual([f.people.sam.id])
     expect(mail[0].dedupe_key).toBe(`deleted_gift:${idea.id}:${f.people.sam.id}`)
-    expect(mail[0].payload).toEqual({ title: 'Waterproof boots', recipientName: 'Priya', eventId: f.eventId })
+    expect(mail[0].payload).toEqual({ title: 'Waterproof boots', recipientId: f.people.priya.id, eventId: f.eventId, own: true })
     expect(mail[0].sent_at).not.toBeNull()
 
     const [log] = await sql`select idea_id, actor_id, details from activity_log where event_id = ${f.eventId} and kind = 'deleted'`
@@ -397,14 +397,14 @@ describe('delete', () => {
     expect(result.dropped).toBe(2)
     expect(result.sent).toBe(0)
 
-    const g = await row('deleted_gift', f.people.dana.id, { title: 'x', recipientName: 'Priya', eventId: f.eventId })
-    const ok = await row('deleted_gift', f.people.sam.id, { title: 'x', recipientName: 'Priya', eventId: f.eventId })
+    const g = await row('deleted_gift', f.people.dana.id, { title: 'x', recipientId: f.people.priya.id, eventId: f.eventId, own: false })
+    const ok = await row('deleted_gift', f.people.sam.id, { title: 'x', recipientId: f.people.priya.id, eventId: f.eventId, own: false })
     await sql`update event_members set removed_at = now() where event_id = ${f.eventId} and person_id = ${f.people.dana.id}`
     const second = await flushOutbox(50, new Date(), { ids: [g, ok] })
     expect(second).toMatchObject({ dropped: 1, sent: 1 })
 
     // Nor once the event itself is deleted.
-    const again = await row('deleted_gift', f.people.walt.id, { title: 'y', recipientName: 'Priya', eventId: f.eventId })
+    const again = await row('deleted_gift', f.people.walt.id, { title: 'y', recipientId: f.people.priya.id, eventId: f.eventId, own: false })
     await sql`update events set deleted_at = now() where id = ${f.eventId}`
     expect(await flushOutbox(50, new Date(), { ids: [again] })).toMatchObject({ dropped: 1, sent: 0 })
   })

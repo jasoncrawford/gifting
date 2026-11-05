@@ -17,6 +17,13 @@ export type OutgoingMail = {
 }
 export type SentMail = OutgoingMail & { id: string; sentAt: string }
 
+// A send the provider refused, with the provider's own name for why (Resend's error name).
+export class MailError extends Error {
+  constructor(message: string, readonly code?: string) {
+    super(message)
+  }
+}
+
 type Sender = (m: OutgoingMail) => Promise<{ id: string }>
 
 let override: Sender | null = null
@@ -56,7 +63,7 @@ async function sendWithResend(m: OutgoingMail): Promise<{ id: string }> {
     },
     m.idempotencyKey ? { idempotencyKey: m.idempotencyKey } : undefined,
   )
-  if (error || !data) throw new Error(`Resend send failed: ${error?.message ?? 'no response'}`)
+  if (error || !data) throw new MailError(`Resend send failed: ${error?.message ?? 'no response'}`, error?.name)
   return { id: data.id }
 }
 

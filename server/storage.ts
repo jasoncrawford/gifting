@@ -22,5 +22,6 @@ export async function signedUrls(bucket: string, paths: string[], seconds: numbe
   const { data, error } = await service.storage.from(bucket).createSignedUrls(paths, seconds)
   if (error || !data) throw new Error(`createSignedUrls failed: ${error?.message}`)
   for (const d of data) if (d.signedUrl && d.path) urls.set(d.path, d.signedUrl)
+  for (const p of paths) if (!urls.has(p)) console.error(`No signed link for ${p} in ${bucket}`)
   return urls
 }
