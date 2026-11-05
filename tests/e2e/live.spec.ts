@@ -70,6 +70,29 @@ async function neverShows(page: Page, text: string, ms = 1500) {
   }
 }
 
+// Text and a typed draft that must stay off the page for a while, not just at one instant.
+async function neverShowsAny(page: Page, texts: string[], ms = 1500) {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    for (const t of texts) expect(await page.getByText(t).count(), t).toBe(0)
+    expect(await page.getByRole('textbox').count()).toBe(0)
+    await page.waitForTimeout(50)
+  }
+}
+
+// What the cache holds for an event's own detail query (not its views): the data, or null.
+async function eventDetailData(page: Page, eventId: string): Promise<unknown> {
+  return page.evaluate(
+    async ({ path, eventId }) => {
+      const { queryClient } = await import(/* @vite-ignore */ path)
+      return queryClient.getQueryData(['event', eventId]) ?? null
+    },
+    { path: QUERY_CLIENT, eventId },
+  )
+}
+
+const authOf = async (r: { allHeaders: () => Promise<Record<string, string>> }) => (await r.allHeaders())['authorization']
+
 // The Realtime socket's frames as the page receives them.
 function recordBroadcasts(page: Page): { changed: () => number } {
   const frames: string[] = []
@@ -136,6 +159,8 @@ test.describe('comments and notes arrive without a reload', () => {
     await ruth.evaluate(() => window.scrollTo(0, 60))
     const before = await ruth.evaluate(() => window.scrollY)
     expect(before).toBeGreaterThan(0)
+    const older = comment(ruth, 'She mentioned liking green more.')
+    const olderTop = await older.evaluate((el) => el.getBoundingClientRect().top)
 
     await box(sam, 'Add a comment').fill('Found it in grey too.')
     await sam.getByRole('button', { name: 'Post comment' }).click()
@@ -144,13 +169,34 @@ test.describe('comments and notes arrive without a reload', () => {
     await expect(draft).toHaveValue('Half a thought about the sc')
     await expect(draft).toBeFocused()
     expect(await ruth.evaluate(() => window.scrollY)).toBe(before)
+    expect(await older.evaluate((el) => el.getBoundingClientRect().top)).toBe(olderTop)
     // And it keeps working: a second one, still no reload and still the same draft.
     await apiAs(sam.context().pages()[0], 'POST', `/api/ideas/${f.ideas.scarfForPriya.id}/comments`, { body: 'One more.' })
     await expect(comment(ruth, 'One more.')).toBeVisible()
     await expect(draft).toHaveValue('Half a thought about the sc')
     await expect(draft).toBeFocused()
     expect(await ruth.evaluate(() => window.scrollY)).toBe(before)
+    expect(await older.evaluate((el) => el.getBoundingClientRect().top)).toBe(olderTop)
     await expectAccessible(ruth)
+  })
+
+  test('a burst of comments is fetched about once, and ends with all of them', async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.ruth, f.people.sam)
+    const { page: ruth } = await openAs(browser, f.people.ruth, `/ideas/${f.ideas.scarfForPriya.id}`)
+    const { page: sam } = await openAs(browser, f.people.sam, `/ideas/${f.ideas.scarfForPriya.id}`)
+    await expect(comment(ruth, 'She mentioned liking green more.')).toBeVisible()
+    await subscribed(ruth)
+    await ruth.waitForTimeout(1000)
+    const threadFetches: string[] = []
+    ruth.on('request', (r) => {
+      if (r.method() === 'GET' && new URL(r.url()).pathname === `/api/ideas/${f.ideas.scarfForPriya.id}/comments`) threadFetches.push(r.url())
+    })
+    const path = `/api/ideas/${f.ideas.scarfForPriya.id}/comments`
+    await Promise.all([1, 2, 3, 4, 5].map((n) => apiAs(sam, 'POST', path, { body: `Burst ${n}` })))
+    for (const n of [1, 2, 3, 4, 5]) await expect(comment(ruth, `Burst ${n}`)).toBeVisible()
+    await ruth.waitForTimeout(600)
+    expect(threadFetches.length).toBeLessThanOrEqual(2)
   })
 
   test("Priya's own note appears live for Sam", async ({ browser }) => {
@@ -283,7 +329,6 @@ test.describe('deleted and removed', () => {
     const context = await newContext(browser)
     const ruth = await context.newPage()
     watch(ruth)
-    await ruth.clock.install()
     await signInAs(ruth, f.people.ruth, `/events/${f.eventId}`)
     await expect(card(ruth, 'Priya')).toBeVisible()
     await expect(ruth.getByText('Wool scarf')).toBeVisible()
@@ -291,13 +336,75 @@ test.describe('deleted and removed', () => {
 
     await apiAs(alex, 'DELETE', `/api/events/${f.eventId}/members/${f.people.ruth.id}`)
     // She is no longer a participant, so the server owes her no signal. Coming back to the tab asks.
-    await ruth.clock.fastForward('02:00')
     await ruth.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
     await expect(ruth.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
     await neverShows(ruth, 'Wool scarf', 800)
     const cached = await cacheDump(ruth)
     expect(cached).not.toContain('Wool scarf')
     expect(cached).not.toContain('Waterproof boots')
+  })
+
+  test('Alex deletes the event while Ruth is on an idea page: Ruth is not left on stale content', async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.ruth, f.people.alex)
+    const { page: alex } = await openAs(browser, f.people.alex, `/events/${f.eventId}`)
+    const { page: ruth } = await openAs(browser, f.people.ruth, `/ideas/${f.ideas.scarfForPriya.id}`)
+    await expect(comment(ruth, 'She mentioned liking green more.')).toBeVisible()
+    await subscribed(ruth)
+    await apiAs(alex, 'DELETE', `/api/events/${f.eventId}`)
+    await expect(ruth.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+    await expect(ruth.getByText("We couldn't check this event")).toHaveCount(0)
+    await expect(ruth.getByText('Wool scarf')).toHaveCount(0)
+  })
+
+  test('Alex deletes the event while Ruth has a draft on an idea page: the draft stays, with the deleted notice', async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.ruth, f.people.alex)
+    const { page: alex } = await openAs(browser, f.people.alex, `/events/${f.eventId}`)
+    const { page: ruth } = await openAs(browser, f.people.ruth, `/ideas/${f.ideas.scarfForPriya.id}`)
+    await expect(comment(ruth, 'She mentioned liking green more.')).toBeVisible()
+    await subscribed(ruth)
+    await box(ruth, 'Add a comment').fill('Do not lose this')
+    await apiAs(alex, 'DELETE', `/api/events/${f.eventId}`)
+    await expect(ruth.getByText('This idea was deleted')).toHaveCount(1)
+    await expect(box(ruth, 'Add a comment')).toHaveValue('Do not lose this')
+    await expect(ruth.getByText("We couldn't check this event")).toHaveCount(0)
+  })
+
+  test("a person removed from the event, whose idea answer is slow, is not left on the idea (the event's 404 arrives first)", async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.ruth, f.people.alex)
+    const { page: alex } = await openAs(browser, f.people.alex, `/events/${f.eventId}`)
+    const { page: ruth } = await openAs(browser, f.people.ruth, `/ideas/${f.ideas.scarfForPriya.id}`)
+    await expect(comment(ruth, 'She mentioned liking green more.')).toBeVisible()
+    await expect(ruth.getByRole('heading', { level: 1, name: 'Wool scarf' })).toBeVisible()
+    await ruth.route(/\/api\/ideas\/[0-9a-f-]{36}$/, async (route) => {
+      await new Promise((r) => setTimeout(r, 800))
+      await route.continue().catch(() => undefined)
+    })
+    await apiAs(alex, 'DELETE', `/api/events/${f.eventId}/members/${f.people.ruth.id}`)
+    await ruth.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+    await expect(ruth.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+    await neverShowsAny(ruth, ['Wool scarf', "We couldn't check this event"], 1500)
+    const cached = await cacheDump(ruth)
+    expect(cached).not.toContain('Wool scarf')
+    expect(cached).not.toContain('She mentioned liking green more.')
+  })
+
+  test('a not found answer for one occasion view leaves the event detail cached, and asks for it again', async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.ruth)
+    const { page: ruth } = await openAs(browser, f.people.ruth, `/events/${f.eventId}`)
+    await expect(card(ruth, 'Priya')).toBeVisible()
+    await expect.poll(() => eventDetailData(ruth, f.eventId)).not.toBeNull()
+    await ruth.route('**/api/occurrences/*/view', (route) => route.fulfill({ status: 404, contentType: 'application/json', body: '{"error":"Not found"}' }), { times: 1 })
+    await ruth.evaluate(async ({ path, eventId }) => {
+      const { queryClient } = await import(/* @vite-ignore */ path)
+      void queryClient.invalidateQueries({ queryKey: ['event', eventId, 'view'] })
+    }, { path: QUERY_CLIENT, eventId: f.eventId })
+    // The detail is still there (or back) rather than left as a success with nothing in it.
+    await ruth.waitForTimeout(1000)
+    expect(await eventDetailData(ruth, f.eventId)).not.toBeNull()
   })
 })
 
@@ -321,18 +428,16 @@ test.describe('missed signals', () => {
     await quiet(f.people.ruth, f.people.sam)
     const { page: sam } = await openAs(browser, f.people.sam, `/ideas/${f.ideas.scarfForPriya.id}`)
     const context = await newContext(browser)
-    const cut = await cutSocket(context)
-    void cut
+    await cutSocket(context)
     const ruth = await context.newPage()
     watch(ruth)
-    await ruth.clock.install()
     await signInAs(ruth, f.people.ruth, `/ideas/${f.ideas.scarfForPriya.id}`)
     await expect(comment(ruth, 'She mentioned liking green more.')).toBeVisible()
 
     await apiAs(sam, 'POST', `/api/ideas/${f.ideas.scarfForPriya.id}/comments`, { body: 'Posted while Ruth was cut off.' })
     await ruth.waitForTimeout(1000)
     await expect(comment(ruth, 'Posted while Ruth was cut off.')).toHaveCount(0)
-    await ruth.clock.fastForward('02:00')
+    // Well inside the 30 seconds a page counts as fresh: coming back to the tab asks anyway.
     await ruth.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
     await expect(comment(ruth, 'Posted while Ruth was cut off.')).toBeVisible()
   })
@@ -425,11 +530,12 @@ test.describe('shared device', () => {
     let arrive!: () => void
     const arrived = new Promise<void>((resolve) => (arrive = resolve))
     await first.route('**/api/occurrences/*/view', async (route) => {
-      if ((await route.request().allHeaders())['authorization'] !== `Bearer ${priyaToken}`) return route.continue()
+      if ((await authOf(route.request())) !== `Bearer ${priyaToken}`) return route.continue()
       arrive()
       await new Promise<void>((release) => (held = release))
       await route.continue()
     })
+    const delivered = first.waitForResponse(async (r) => r.url().endsWith('/view') && (await authOf(r.request())) === `Bearer ${priyaToken}`)
     await first.evaluate(async (path) => {
       const { queryClient } = await import(/* @vite-ignore */ path)
       void queryClient.invalidateQueries({ queryKey: ['event'] })
@@ -445,7 +551,9 @@ test.describe('shared device', () => {
 
     // The other tab follows the sign-in, with nothing of Priya's left in its cache.
     await expect(first.getByLabel('Signed in as Ruth')).toBeVisible()
-    held?.()
+    held!()
+    // Priya's slow answer did arrive; it must not show.
+    await delivered
     await first.waitForTimeout(500)
     await neverShows(first, 'Jigsaw puzzle')
     expect(await cacheDump(first)).not.toContain('Jigsaw puzzle')
@@ -455,23 +563,104 @@ test.describe('shared device', () => {
     expect(topics.some((t) => t && t !== `user:${priyaAuthId}`)).toBe(true)
   })
 
-  test("and the reverse: Priya's link where Ruth is signed in shows nothing of Ruth's", async ({ browser }) => {
+  test("and the reverse: Priya's link where Ruth is signed in shows nothing of Ruth's, in flight or on screen", async ({ browser }) => {
     const f = await seed('christmas')
     await quiet(f.people.priya, f.people.ruth)
     const context = await newContext(browser)
     const first = await context.newPage()
+    watch(first)
+    const frames: string[] = []
+    first.on('websocket', (ws) => {
+      if (!ws.url().includes('/realtime/')) return
+      ws.on('framesent', (fr) => frames.push(String(fr.payload)))
+    })
+    // Ruth is on the event page, and then on an idea page hidden from Priya with a draft.
     await signInAs(first, f.people.ruth, `/events/${f.eventId}`)
     await expect(first.getByText('Wool scarf')).toBeVisible()
+    await subscribed(first)
+    const ruthAuthId = /user:([0-9a-f-]{36})/.exec(frames.filter((t) => t.includes('user:')).join('\n'))![1]
     expect(await cacheDump(first)).toContain('Wool scarf')
+    await first.goto(`/ideas/${f.ideas.scarfForPriya.id}`)
+    await expect(first.getByRole('heading', { level: 1, name: 'Wool scarf' })).toBeVisible()
+    await box(first, 'Add a comment').fill('Ruth private draft')
+
+    // A slow answer to Ruth's next request for the idea.
+    const ruthToken = await first.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('sb-') && k.endsWith('-auth-token'))!
+      return JSON.parse(localStorage.getItem(key)!).access_token as string
+    })
+    let held: (() => void) | undefined
+    let arrive!: () => void
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    await first.route(/\/api\/ideas\/[0-9a-f-]{36}$/, async (route) => {
+      if ((await authOf(route.request())) !== `Bearer ${ruthToken}`) return route.continue()
+      arrive()
+      await new Promise<void>((release) => (held = release))
+      await route.continue()
+    })
+    const delivered = first.waitForResponse(async (r) => /\/api\/ideas\/[0-9a-f-]{36}$/.test(r.url()) && (await authOf(r.request())) === `Bearer ${ruthToken}`)
+    await first.evaluate(async (path) => {
+      const { queryClient } = await import(/* @vite-ignore */ path)
+      void queryClient.invalidateQueries({ queryKey: ['idea'] })
+    }, QUERY_CLIENT)
+    await arrived
 
     const second = await context.newPage()
     await second.goto(await emailLinkFor(f.people.priya, `/events/${f.eventId}`))
     await expect(second.getByRole('status').filter({ hasText: "You're now signed in as Priya" })).toBeVisible()
     await expect(card(second, 'Ruth')).toBeVisible()
     await neverShows(second, 'Wool scarf')
+
+    // The first tab follows. Priya may not see the scarf idea: no title, no draft, no deleted notice, ever.
     await expect(first.getByLabel('Signed in as Priya')).toBeVisible()
-    await neverShows(first, 'Wool scarf')
-    expect(await cacheDump(first)).not.toContain('Wool scarf')
+    held!()
+    await delivered
+    await first.waitForTimeout(500)
+    await neverShowsAny(first, ['Wool scarf', 'This idea was deleted', 'Ruth private draft'])
+    await expect(first.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+    const cached = await cacheDump(first)
+    for (const t of ['Wool scarf', 'Ruth private draft']) expect(cached).not.toContain(t)
     expect(await cacheDump(second)).not.toContain('Wool scarf')
+    // Ruth's channel was left, and one for someone else joined.
+    await expect.poll(() => frames.some((t) => t.includes('phx_leave') && t.includes(`user:${ruthAuthId}`))).toBe(true)
+    const topics = frames.filter((t) => t.includes('phx_join')).map((t) => /user:[0-9a-f-]{36}/.exec(t)?.[0])
+    expect(topics.some((t) => t && t !== `user:${ruthAuthId}`)).toBe(true)
+  })
+
+  test("a late 401 for the person who was signed in does not sign out the person who is now", async ({ browser }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.priya, f.people.ruth)
+    const context = await newContext(browser)
+    const first = await context.newPage()
+    await signInAs(first, f.people.priya, `/events/${f.eventId}`)
+    await expect(card(first, 'Ruth')).toBeVisible()
+    const priyaToken = await first.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.startsWith('sb-') && k.endsWith('-auth-token'))!
+      return JSON.parse(localStorage.getItem(key)!).access_token as string
+    })
+    let held: (() => void) | undefined
+    let arrive!: () => void
+    const arrived = new Promise<void>((resolve) => (arrive = resolve))
+    await first.route('**/api/occurrences/*/view', async (route) => {
+      if ((await authOf(route.request())) !== `Bearer ${priyaToken}`) return route.continue()
+      arrive()
+      await new Promise<void>((release) => (held = release))
+      await route.fulfill({ status: 401, contentType: 'application/json', body: '{"error":"Sign in again"}' })
+    })
+    await first.evaluate(async (path) => {
+      const { queryClient } = await import(/* @vite-ignore */ path)
+      void queryClient.invalidateQueries({ queryKey: ['event'] })
+    }, QUERY_CLIENT)
+    await arrived
+
+    const second = await context.newPage()
+    await second.goto(await emailLinkFor(f.people.ruth, `/events/${f.eventId}`))
+    await expect(second.getByRole('status').filter({ hasText: "You're now signed in as Ruth" })).toBeVisible()
+    await expect(first.getByLabel('Signed in as Ruth')).toBeVisible()
+    held!()
+    await first.waitForTimeout(1000)
+    await expect(first.getByLabel('Signed in as Ruth')).toBeVisible()
+    expect(new URL(first.url()).pathname).not.toBe('/sign-in')
+    await expect(card(second, 'Priya')).toBeVisible()
   })
 })

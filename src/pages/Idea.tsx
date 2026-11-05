@@ -58,7 +58,9 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const commentsId = useId()
 
   // Gone: someone deleted it while a draft was open. The draft stays to be copied.
-  const gone = deleted || (missing && hasDraft)
+  // The event's own answer counts too: it can be the first to say the person can no longer see any of this.
+  const absent = missing || isNotFound(event.error)
+  const gone = deleted || (absent && hasDraft)
   const refresh = useCallback(() => void refreshIdea(queryClient, ideaId, context.eventId), [queryClient, ideaId, context.eventId])
   const onPosted = useCallback(() => {
     setPosted(true)
@@ -73,7 +75,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
     refresh()
   }
 
-  if (missing && !gone) return <NotFound />
+  if (absent && !gone) return <NotFound />
 
   const detail = event.data
   const earlier = !!detail && context.occurrenceId !== detail.occurrenceId
@@ -153,7 +155,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
         {group?.withdrawn && <p className="idea-tag">{recipient} changed their mind</p>}
       </div>
       {explainer && <p className="idea-explainer">{explainer}</p>}
-      {!detail && event.isError && !gone && (
+      {!detail && event.isError && !absent && (
         <p className="idea-explainer">We couldn't check this event, so nothing can be changed here. Reload to try again.</p>
       )}
 
@@ -183,7 +185,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
               <h2 id={notesId}>{mine ? 'Your notes' : `${recipient}'s notes`}</h2>
               {threadProblem}
               {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
-              {mine && !readOnly && (
+              {mine && (!readOnly || gone) && (
                 <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
               )}
             </section>
@@ -193,7 +195,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
               <h2 id={commentsId}>Comments</h2>
               {threadProblem}
               {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
-              {!readOnly && (
+              {(!readOnly || gone) && (
                 <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
               )}
             </section>

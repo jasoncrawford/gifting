@@ -22,6 +22,9 @@ function catchUp(queryClient: QueryClient): void {
   for (const key of ['event', 'idea', 'events']) void queryClient.invalidateQueries({ queryKey: [key] })
 }
 
+const keyOf = ({ eventId, ideaId }: Signal) => `${eventId}|${ideaId ?? ''}`
+const BATCH_MS = 200
+
 const backoff = (attempt: number) => Math.min(1000 * 2 ** attempt, 30_000)
 
 type Handlers = { onSignal: (signal: Signal) => void; onCatchUp: () => void }
@@ -95,29 +98,52 @@ export function useLiveUpdates(): void {
     let userId: string | null = null
     let stop: (() => void) | undefined
     let generation = 0
+    const batch = new Map<string, Signal>()
+    let timer: ReturnType<typeof setTimeout> | undefined
+    // A burst of signals is one round of questions, asked once it has settled for a moment.
+    const flush = () => {
+      timer = undefined
+      const signals = [...batch.values()]
+      batch.clear()
+      for (const signal of signals) {
+        if (dragging.current) waiting.current.set(keyOf(signal), signal)
+        else applySignal(queryClient, signal)
+      }
+    }
     const onSignal = (signal: Signal) => {
-      if (dragging.current) waiting.current.set(`${signal.eventId}|${signal.ideaId ?? ''}`, signal)
-      else applySignal(queryClient, signal)
+      if (dragging.current) waiting.current.set(keyOf(signal), signal)
+      else {
+        batch.set(keyOf(signal), signal)
+        timer ??= setTimeout(flush, BATCH_MS)
+      }
+    }
+    const drop = () => {
+      clearTimeout(timer)
+      timer = undefined
+      batch.clear()
     }
 
     const { data } = supabase.auth.onAuthStateChange((_event, session) => {
       const next = session?.user.id ?? null
-      if (session) void supabase.realtime.setAuth(session.access_token)
+      // The channel is authorized with the token set before it joins; a refreshed token is set for the open one.
+      const authorized = session ? supabase.realtime.setAuth(session.access_token) : undefined
       if (next === userId) return
+      // Whoever was joining or joined is over, including one still waiting on its authorization.
+      const mine = ++generation
       stop?.()
       stop = undefined
       userId = next
       waiting.current.clear()
+      drop()
       if (!next) return
-      const mine = ++generation
-      // The channel is authorized with the token that is set when it joins.
       void (async () => {
-        await supabase.realtime.setAuth(session!.access_token)
+        await authorized
         if (mine === generation) stop = openChannel(next, { onSignal, onCatchUp: () => catchUp(queryClient) })
       })()
     })
     return () => {
       generation++
+      drop()
       data.subscription.unsubscribe()
       stop?.()
     }

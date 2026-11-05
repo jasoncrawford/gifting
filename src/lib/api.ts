@@ -42,7 +42,9 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
     body = text
   }
   if (res.ok) return body as T
-  if (res.status === 401 && token) await endSession()
+  // Only if the person who made the call is still the one signed in: a late answer to someone else's
+  // request says nothing about this session.
+  if (res.status === 401 && token && (await supabase.auth.getSession()).data.session?.access_token === token) await endSession()
   throw new ApiError(res.status, body)
 }
 
