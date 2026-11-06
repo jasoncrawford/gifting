@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "dev:api": "tsx watch --env-file=.env server/dev.ts",
+    "review": "MAIL_FILE_DIR=.tmp/review-mail tsx --env-file=.env scripts/review/start.ts",
     "build": "vite build",
     "test": "env-cmd -f .env.test tsx scripts/setup-test-db.ts && env-cmd -f .env.test vitest run",
     "test:e2e": "env-cmd -f .env.test tsx scripts/setup-test-db.ts && env-cmd -f .env.test playwright test",
