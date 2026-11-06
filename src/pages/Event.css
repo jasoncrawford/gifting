@@ -105,3 +105,11 @@
   align-items: flex-start;
   gap: 12px;
 }
+
+.event-no-recipients {
+  margin: 0 0 16px;
+  padding: 16px;
+  border-radius: 16px;
+  background: #fff;
+  font-weight: 500;
+}

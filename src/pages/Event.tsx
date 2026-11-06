@@ -117,6 +117,12 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
           </div>
         )}
 
+        {shown && person && !readOnly && !shown.wishList && shown.recipients.length === 0 && (
+          <p className="event-no-recipients">
+            Nobody on this event gets gifts yet. Open People below and turn on "Gets gifts" for whoever it's for.
+          </p>
+        )}
+
         {shown && person && (
           <div className="event-columns">
             {shown.wishList && <WishList ideas={shown.wishList} recipientId={person.id} actions={actions} readOnly={readOnly} />}

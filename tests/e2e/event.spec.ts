@@ -672,3 +672,21 @@ for (const { label, size } of VIEWPORTS) {
     })
   })
 }
+
+test('an event where nobody gets gifts says what to do next', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await sql`delete from idea_givers where idea_id in (select i.id from ideas i where i.occurrence_id = ${f.occurrenceId})`
+  await sql`delete from ideas where occurrence_id = ${f.occurrenceId}`
+  await sql`delete from event_members where event_id = ${f.eventId} and not participates`
+  await sql`update event_members set gets_gifts = false where event_id = ${f.eventId}`
+  await open(page, f.people.sam, `/events/${f.eventId}`)
+  await expect(page.getByText('Nobody on this event gets gifts yet.')).toBeVisible()
+
+  await page.getByRole('region', { name: 'People' }).getByText(/^People \(/).click()
+  // The box changes once the server has answered.
+  await page.getByRole('checkbox', { name: 'Priya gets gifts' }).click()
+  await expect(card(page, 'Priya')).toBeVisible()
+  await expect(page.getByText('Nobody on this event gets gifts yet.')).toHaveCount(0)
+})
+
