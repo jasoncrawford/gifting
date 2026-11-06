@@ -51,5 +51,6 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
 async function endSession(): Promise<void> {
   await supabase.auth.signOut({ scope: 'local' })
   const { pathname, search } = window.location
-  if (pathname !== '/sign-in') window.location.replace(signInPath(pathname + search))
+  // The page an emailed link opens is signing someone in already; leaving would abandon that.
+  if (pathname !== '/sign-in' && !pathname.startsWith('/l/')) window.location.replace(signInPath(pathname + search))
 }

@@ -192,6 +192,26 @@ test.describe('sign-in page', () => {
     await expect(page.getByRole('button', { name: /Google/ })).toHaveCount(0)
   })
 
+  test('a link opened with an expired session still signs in', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.raj, '/settings')
+    const token = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith('-auth-token'))
+      return key ? (JSON.parse(localStorage.getItem(key)!).access_token as string) : null
+    })
+    await service.auth.admin.signOut(token!, 'global')
+
+    // The page's other calls find out the session is over while the link is still being exchanged.
+    const refused = page.waitForResponse((r) => r.url().endsWith('/api/account') && r.status() === 401)
+    await page.route('**/api/auth/exchange', async (route) => {
+      await refused
+      await route.continue()
+    })
+    await page.goto(await emailLinkFor(people.raj, '/settings'))
+    await expect(page).toHaveURL(/\/settings$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+  })
+
   test('signing out ends the session, and a revoked session goes back to sign-in', async ({ page }) => {
     const { people } = await seed('christmas')
     await signInAs(page, people.raj, '/settings')
