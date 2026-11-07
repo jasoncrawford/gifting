@@ -2,7 +2,7 @@ import type { ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import type { GroupIdea } from '../lib/events'
 import { DecisionPill } from './DecisionPill'
-import { DeleteMenu } from './DeleteMenu'
+import { IdeaMenu } from './IdeaMenu'
 import './IdeaRow.css'
 
 type Props = {
@@ -17,26 +17,30 @@ type Props = {
   onDeleted: () => void
 }
 
-const comments = (n: number) => (n === 0 ? 'No comments yet' : n === 1 ? '1 comment' : `${n} comments`)
+const comments = (n: number) => (n === 1 ? '1 comment' : `${n} comments`)
 
-// One idea for someone else: title, who suggested it, comments and the group's decision.
+export const rowClass = (sunk: boolean, handle: ReactNode) =>
+  ['list-row', sunk && 'list-row-sunk', handle === null && 'list-row-plain'].filter(Boolean).join(' ')
+
+// One idea for someone else: the title and a line about it on the left, the group's decision and
+// the menu on the right.
 export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onDeleted }: Props) {
   return (
-    <div className={idea.sunk ? 'idea-row idea-row-sunk' : 'idea-row'} data-idea-id={idea.id}>
-      <div className="idea-row-top">
-        {handle}
-        <Link to={`/ideas/${idea.id}`} className="idea-row-title">
-          {idea.title}
-        </Link>
-        {!readOnly && idea.canDelete && <DeleteMenu title={idea.title} variant="group" ideaId={idea.id} onDeleted={onDeleted} />}
-      </div>
-      <div className="idea-row-meta">
+    <div className={rowClass(idea.sunk, handle)} data-idea-id={idea.id}>
+      {handle !== null && <div className="list-row-grip">{handle}</div>}
+      <Link to={`/ideas/${idea.id}`} className="list-row-title">
+        {idea.title}
+      </Link>
+      <div className="list-row-meta">
         {idea.isOwn ? <span className="tag tag-own">{recipientName}'s idea</span> : <span>Suggested by {suggester}</span>}
-        <span>{comments(idea.commentCount)}</span>
+        {idea.commentCount > 0 && <span>{comments(idea.commentCount)}</span>}
         {idea.withdrawn && <span className="tag tag-mind">{recipientName} changed their mind</span>}
       </div>
-      <div className="idea-row-decision">
+      <div className="list-row-decision">
         <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map((g) => g.name)} onCycle={readOnly ? undefined : onCycle} />
+      </div>
+      <div className="list-row-menu">
+        {!readOnly && idea.canDelete && <IdeaMenu title={idea.title} remove={{ variant: 'group', ideaId: idea.id, onDeleted }} />}
       </div>
     </div>
   )

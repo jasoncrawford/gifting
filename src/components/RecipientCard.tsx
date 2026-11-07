@@ -1,14 +1,11 @@
-import type { CSSProperties } from 'react'
 import { useRef } from 'react'
 import type { EventView, GroupIdea } from '../lib/events'
 import type { Actions } from '../lib/ideaActions'
 import { NEXT } from '../lib/ideaActions'
-import { paperForId, ribbonFor } from '../lib/paper'
 import { useRefocus } from '../lib/refocus'
-import { Avatar } from './Avatar'
 import { IdeaRow } from './IdeaRow'
 import { InlineAdd } from './InlineAdd'
-import { Paper } from './Paper'
+import { PersonBand } from './PersonBand'
 import { SortableList } from './SortableList'
 import './RecipientCard.css'
 
@@ -20,30 +17,21 @@ type Props = {
   readOnly: boolean
 }
 
-// Everything the group has for one person, under a band of wrapping paper with their name on it.
+// Everything the group has for one person, under a band of their wrapping paper.
 export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
   const { person, ideas } = recipient
   const input = useRef<HTMLInputElement>(null)
   const inputId = `add-for-${person.id}`
   const titleId = `card-${person.id}`
-  const style = { '--card-ribbon': ribbonFor(person.id).ribbon } as CSSProperties
   const focusInput = () => input.current?.focus()
   const refocus = useRefocus()
 
   return (
-    <article className="recipient-card" aria-labelledby={titleId}>
-      <Paper pattern={paperForId(person.id)} className="recipient-band">
-        <span className="recipient-ribbon" style={style} aria-hidden="true" />
-        <div className="recipient-band-inner">
-          <div className="recipient-name">
-            <Avatar person={person} size={44} />
-            <h3 id={titleId}>{person.name}</h3>
-          </div>
-        </div>
-      </Paper>
-      <div className="recipient-body">
+    <article className="list-card" aria-labelledby={titleId}>
+      <PersonBand person={person} headingId={titleId} />
+      <div className="list-card-body">
         {ideas.length === 0 ? (
-          <p className="recipient-empty">
+          <p className="list-card-empty">
             {readOnly ? (
               `No ideas for ${person.name}.`
             ) : (

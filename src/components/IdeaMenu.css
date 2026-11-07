@@ -1,8 +1,8 @@
-.delete-menu {
+.idea-menu {
   position: relative;
   flex: none;
 }
-.delete-menu-button {
+.idea-menu-button {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -15,23 +15,25 @@
   color: var(--ink-muted);
   cursor: pointer;
 }
-.delete-menu-button:hover {
+.idea-menu-button:hover,
+.idea-menu-button[aria-expanded='true'] {
   background: var(--calm);
+  color: var(--ink);
 }
-.delete-menu-list {
+.idea-menu-list {
   position: absolute;
   right: 0;
   top: 46px;
   z-index: 5;
   display: flex;
   flex-direction: column;
-  min-width: 140px;
+  min-width: 200px;
   padding: 6px;
   background: var(--white);
   border-radius: 14px;
-  box-shadow: 0 4px 20px color-mix(in srgb, var(--ink) 20%, transparent);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--ink) 18%, transparent);
 }
-.delete-menu-list button {
+.idea-menu-list button {
   display: flex;
   align-items: center;
   min-height: 44px;
@@ -39,10 +41,15 @@
   border: 0;
   border-radius: 10px;
   background: none;
-  color: var(--ribbon-text);
-  font: 700 16px var(--font-body);
+  color: var(--ink);
+  font: 600 16px var(--font-body);
+  text-align: left;
+  white-space: nowrap;
   cursor: pointer;
 }
-.delete-menu-list button:hover {
+.idea-menu-list button:hover {
   background: var(--calm);
+}
+.idea-menu-list .idea-menu-delete {
+  color: var(--ribbon-text);
 }

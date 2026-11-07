@@ -186,8 +186,9 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   await addIdea(priyaPage, 'Add an idea for yourself', 'Wool hat')
   // She changes her mind about the hat.
   const hat = priyaPage.getByRole('listitem').filter({ has: priyaPage.getByRole('link', { name: 'Wool hat', exact: true }) })
-  await hat.getByRole('button', { name: 'I changed my mind' }).click()
-  await expect(hat.getByRole('button', { name: 'Put it back' })).toBeVisible()
+  await hat.getByRole('button', { name: 'More actions for Wool hat' }).click()
+  await priyaPage.locator('.idea-menu-list').getByRole('button', { name: 'I changed my mind' }).click()
+  await expect(hat.getByText('You changed your mind')).toBeVisible()
   // And adds a note to the boots.
   await priyaPage.getByRole('link', { name: 'Hiking boots', exact: true }).click()
   await priyaPage.getByRole('textbox', { name: 'Add a note' }).fill('Size 8, dark green if they make it.')
@@ -249,8 +250,10 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const decision = ruth.page.getByRole('region', { name: 'Decision' })
   await decision.getByRole('button', { name: 'Yes', exact: true }).click()
   await decision.getByRole('group', { name: "Who's giving it?" }).getByRole('button', { name: 'Ruth' }).click()
-  await expect(decision.getByText('Yes, from Ruth')).toBeVisible()
-  await expect(sam.page.getByRole('region', { name: 'Decision' }).getByText('Yes, from Ruth')).toBeVisible()
+  const ruthGives = (page: typeof ruth.page) =>
+    page.getByRole('region', { name: 'Decision' }).getByRole('group', { name: "Who's giving it?" }).getByRole('button', { name: 'Ruth' })
+  await expect(ruthGives(ruth.page)).toHaveAttribute('aria-pressed', 'true')
+  await expect(ruthGives(sam.page)).toHaveAttribute('aria-pressed', 'true')
   await unchanged('after Ruth decides')
 
   // --- Ruth gets mail when Sam replies, and answers it by email.
@@ -293,7 +296,7 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const bootsDecision = ruth.page.getByRole('region', { name: 'Decision' })
   await bootsDecision.getByRole('button', { name: 'Yes', exact: true }).click()
   await bootsDecision.getByRole('group', { name: "Who's giving it?" }).getByRole('button', { name: 'Ruth' }).click()
-  await expect(bootsDecision.getByText('Yes, from Ruth')).toBeVisible()
+  await expect(ruthGives(ruth.page)).toHaveAttribute('aria-pressed', 'true')
   await unchanged("after Ruth comments on and decides Priya's own idea")
   const hers = await snapshot(eventPage, ideaPage, ids)
   expect(`${hers.event}\n${hers.idea}\n${JSON.stringify(hers.api)}`).not.toContain('Boots are a safe bet')

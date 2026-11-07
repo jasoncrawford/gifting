@@ -336,13 +336,14 @@ test.describe('a reload already on its way when someone acts', () => {
     const { page } = await openAs(browser, f.people.priya, `/events/${f.eventId}`)
     const row = rowIn(page.getByRole('region', { name: 'Your wish list' }), 'Waterproof boots')
     await expect(row).toBeVisible()
-    const finish = await withStaleReload(page, f.occurrenceId, /\/api\/ideas\/[^/]+\/withdraw$/, () =>
-      row.getByRole('button', { name: 'I changed my mind' }).click(),
-    )
-    await expect(row.getByRole('button', { name: 'Put it back' })).toBeVisible()
+    const finish = await withStaleReload(page, f.occurrenceId, /\/api\/ideas\/[^/]+\/withdraw$/, async () => {
+      await row.getByRole('button', { name: 'More actions for Waterproof boots' }).click()
+      await page.locator('.idea-menu-list').getByRole('button', { name: 'I changed my mind' }).click()
+    })
+    await expect(row.getByText('You changed your mind')).toBeVisible()
     await finish()
     await page.reload()
-    await expect(row.getByRole('button', { name: 'Put it back' })).toBeVisible()
+    await expect(row.getByText('You changed your mind')).toBeVisible()
   })
 
   test('a row moved with the keyboard stays where it was put', async ({ browser }) => {

@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
 import { api, ApiError } from '../lib/api'
 import { isNotFound, taggableQuery, type Taggable } from '../lib/idea'
 import { photoProblem, uploadPhoto, PHOTO_TYPES } from '../lib/photos'
@@ -16,7 +16,7 @@ const WORDS: Record<Kind, { label: string; button: string; placeholder: string }
 }
 
 // Only a comment's composer can list someone who can't be tagged: the recipient, who can't see the comments.
-const blockedReason = (name: string) => `${name} can't see these comments, so you can't tag ${name} here.`
+const blockedReason = () => "Can't see these comments"
 
 type Attachment = { key: string; file: File; url: string }
 
@@ -72,7 +72,9 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   const options = useMemo(() => {
     if (!mention || dismissed) return []
     const starts = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.startsWith(query))
-    return (taggable.data?.people ?? []).filter((p) => starts(p.name))
+    // Whoever can't be tagged goes last, so the first choice is always one that can be made.
+    const found = (taggable.data?.people ?? []).filter((p) => starts(p.name))
+    return [...found.filter((p) => !p.blocked), ...found.filter((p) => p.blocked)]
   }, [mention, dismissed, query, taggable.data])
   const open = options.length > 0 && !gone
   const active = open ? (options.find((p) => p.id === activeId) ?? options.find((p) => !p.blocked) ?? options[0]) : undefined
@@ -135,9 +137,41 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
     }
   }
 
+  const [dragging, setDragging] = useState(false)
+
   function addPhotos(e: ChangeEvent<HTMLInputElement>) {
     const chosen = [...(e.target.files ?? [])]
     e.target.value = ''
+    addFiles(chosen)
+  }
+
+  // A pasted image, or one dropped on the box, joins the photos the same way a chosen one does.
+  function onPaste(e: ClipboardEvent<HTMLTextAreaElement>) {
+    const images = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+    if (images.length === 0 || busy || gone) return
+    e.preventDefault()
+    addFiles(images)
+  }
+
+  const carriesFiles = (e: DragEvent) => [...e.dataTransfer.types].includes('Files')
+
+  function onDragOver(e: DragEvent<HTMLDivElement>) {
+    if (!carriesFiles(e) || busy || gone) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+    setDragging(true)
+  }
+
+  function onDrop(e: DragEvent<HTMLDivElement>) {
+    if (!carriesFiles(e)) return
+    e.preventDefault()
+    setDragging(false)
+    if (busy || gone) return
+    addFiles([...e.dataTransfer.files])
+    field.current?.focus()
+  }
+
+  function addFiles(chosen: File[]) {
     const added: Attachment[] = []
     let problem: string | null = null
     for (const file of chosen) {
@@ -203,29 +237,38 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   }
 
   return (
-    <div className="composer">
+    <div
+      className={dragging ? 'composer composer-dropping' : 'composer'}
+      onDragOver={onDragOver}
+      onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
+      onDrop={onDrop}
+    >
       <label htmlFor={`${listId}-field`} className="composer-label">
         {words.label}
       </label>
-      {open && (
-        <MentionMenu id={listId} people={options} activeId={active?.id} reason={blockedReason} onPick={pick} />
-      )}
-      <textarea
-        id={`${listId}-field`}
-        ref={field}
-        rows={3}
-        value={text}
-        readOnly={busy || gone}
-        placeholder={words.placeholder}
-        aria-autocomplete="list"
-        aria-controls={open ? listId : undefined}
-        aria-activedescendant={open && active ? optionId(listId, active.id) : undefined}
-        onChange={onChange}
-        onKeyDown={onKeyDown}
-        onKeyUp={trackCaret}
-        onClick={trackCaret}
-        onSelect={trackCaret}
-      />
+      <div className="composer-field">
+        {open && (
+          <MentionMenu id={listId} people={options} activeId={active?.id} reason={blockedReason} onPick={pick} />
+        )}
+        <textarea
+          id={`${listId}-field`}
+          ref={field}
+          rows={3}
+          value={text}
+          readOnly={busy || gone}
+          placeholder={words.placeholder}
+          aria-describedby={`${listId}-hint`}
+          aria-autocomplete="list"
+          aria-controls={open ? listId : undefined}
+          aria-activedescendant={open && active ? optionId(listId, active.id) : undefined}
+          onChange={onChange}
+          onKeyDown={onKeyDown}
+          onKeyUp={trackCaret}
+          onClick={trackCaret}
+          onSelect={trackCaret}
+          onPaste={onPaste}
+        />
+      </div>
       {attachments.length > 0 && (
         <ul className="composer-photos" aria-label="Photos to post">
           {attachments.map((a) => (
@@ -260,6 +303,9 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
             Attach a photo
           </Button>
           <input ref={picker} type="file" hidden multiple accept={PHOTO_TYPES.join(',')} onChange={addPhotos} />
+          <span id={`${listId}-hint`} className="composer-hint">
+            Or paste or drop a photo into the box.
+          </span>
         </div>
       )}
     </div>

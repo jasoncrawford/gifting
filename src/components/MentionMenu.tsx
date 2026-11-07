@@ -6,13 +6,13 @@ type Props = {
   people: Taggable[]
   activeId: string | undefined
   // Why this person can't be tagged here.
-  reason: (name: string) => string
+  reason: () => string
   onPick: (person: Taggable) => void
 }
 
 export const optionId = (listId: string, personId: string) => `${listId}-${personId}`
 
-// The people an @ can name. Someone who can't be tagged is struck through with the reason, and can't be chosen.
+// The people an @ can name, floating over the text box. Someone who can't be tagged is greyed out, with why.
 export function MentionMenu({ id, people, activeId, reason, onPick }: Props) {
   return (
     <ul className="mention-menu" id={id} role="listbox" aria-label="People to tag" tabIndex={0}>
@@ -29,7 +29,7 @@ export function MentionMenu({ id, people, activeId, reason, onPick }: Props) {
           onClick={() => !p.blocked && onPick(p)}
         >
           <span className="mention-name">{p.name}</span>
-          {p.blocked && <span className="mention-reason">{reason(p.name)}</span>}
+          {p.blocked && <span className="mention-reason">{reason()}</span>}
         </li>
       ))}
     </ul>

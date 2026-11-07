@@ -10,7 +10,7 @@ const VIEWPORTS = [
 ]
 const OWN_EXPLAINER = "Priya can see this idea and Priya's notes, but not the comments or the decision."
 const OTHER_EXPLAINER = "Priya can't see this idea or anything on this page."
-const BLOCKED = "Priya can't see these comments, so you can't tag Priya here."
+const BLOCKED = "Can't see these comments"
 const RECIPIENT_DELETE =
   "Delete this for everyone? Use this for mistakes. If you just don't want it anymore, choose 'I changed my mind' so the group knows."
 const GROUP_DELETE =
@@ -38,7 +38,19 @@ async function open(page: Page, who: FixturePerson, id: string) {
 
 // Deleting an idea is behind the small menu beside its other actions.
 const ideaMenu = (page: Page, title: string) => page.getByRole('button', { name: `More actions for ${title}` })
-const menuDelete = (page: Page) => page.locator('.delete-menu-list').getByRole('button', { name: 'Delete' })
+const menuDelete = (page: Page) => page.locator('.idea-menu-list').getByRole('button', { name: 'Delete' })
+// What the menu offers, opened and closed again.
+async function menuItems(page: Page, title: string): Promise<string[]> {
+  await ideaMenu(page, title).click()
+  const items = await page.locator('.idea-menu-list').getByRole('button').allTextContents()
+  await page.keyboard.press('Escape')
+  return items
+}
+// Opens the menu and chooses one of its items.
+async function choose(page: Page, title: string, item: string) {
+  await ideaMenu(page, title).click()
+  await page.locator('.idea-menu-list').getByRole('button', { name: item, exact: true }).click()
+}
 async function deleteIdea(page: Page, title: string) {
   await ideaMenu(page, title).click()
   await menuDelete(page).click()
@@ -80,17 +92,14 @@ for (const { label, size } of VIEWPORTS) {
       await expect(box(page, 'Add a note')).toHaveCount(0)
       await expect(box(page, 'Add a comment')).toBeVisible()
 
-      // The decision panel sits alongside on a desktop, and below on a phone.
+      // The decision is part of the idea's details, above the conversation, at every size.
       const decision = region(page, 'Decision')
-      const [d, c] = await Promise.all([decision.boundingBox(), region(page, 'Comments').boundingBox()])
-      if (size.width > 600) {
-        expect(d!.x).toBeGreaterThan(c!.x + c!.width - 1)
-      } else {
-        expect(d!.y).toBeGreaterThan(c!.y + c!.height - 1)
-      }
+      const [d, c] = await Promise.all([decision.boundingBox(), region(page, "Priya's notes").boundingBox()])
+      expect(d!.y + d!.height).toBeLessThanOrEqual(c!.y + 1)
       await expect(decision.getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true')
-      await expect(decision.getByText('Yes, from Sam')).toBeVisible()
-      await expect(decision.getByText("Who's giving it?")).toBeVisible()
+      // Said once: the chosen choice and giver, not again in words.
+      await expect(decision.getByRole('group', { name: "Who's giving it?" }).getByRole('button', { name: 'Sam' })).toHaveAttribute('aria-pressed', 'true')
+      await expect(decision.getByText(/Yes, from/)).toHaveCount(0)
       await expectNoHorizontalScroll(page)
       await expectAccessible(page)
     })
@@ -126,9 +135,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(region(page, 'Your notes').getByText('Size 8, any dark colour is fine.')).toBeVisible()
       await expect(box(page, 'Add a note')).toBeVisible()
       await expect(page.getByRole('button', { name: 'Add note' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'Rename' })).toBeVisible()
-      await expect(page.getByRole('button', { name: 'I changed my mind' })).toBeVisible()
-      await expect(ideaMenu(page, 'Waterproof boots')).toBeVisible()
+      expect(await menuItems(page, 'Waterproof boots')).toEqual(['Rename', 'I changed my mind', 'Delete'])
       await expect(page.getByText(OWN_EXPLAINER)).toHaveCount(0)
       await expect(page.locator('.idea-explainer')).toHaveCount(0)
       // Neither are they in what she is told when a note can't be posted.
@@ -174,15 +181,13 @@ test("Sam on another person's idea sees the other explainer, and Alex can delete
   await expect(page.getByText("For Priya, suggested by Alex")).toBeVisible()
   await expect(page.getByText(/Priya's notes/)).toHaveCount(0)
   await expect(region(page, 'Comments').getByText('The grey one from that shop on Main Street.')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Rename' })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^More actions/ })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: 'I changed my mind' })).toHaveCount(0)
+  // Sam can rename it, but only its suggester can delete it, and only its recipient can change their mind.
+  expect(await menuItems(page, 'Wool scarf')).toEqual(['Rename'])
   await expectAccessible(page)
 
   await open(page, f.people.alex, f.ideas.scarfForPriya.id)
   await expect(page.getByText("For Priya, suggested by you")).toBeVisible()
-  await expect(ideaMenu(page, 'Wool scarf')).toBeVisible()
-  await expect(menuDelete(page)).toHaveCount(0)
+  expect(await menuItems(page, 'Wool scarf')).toEqual(['Rename', 'Delete'])
 })
 
 test("Priya gets the standard not-found page for an idea hidden from her, the same as for an unknown one", async ({ page }) => {
@@ -214,11 +219,11 @@ test('the decision panel: Yes reveals givers, a choice reads "Yes, from Ruth", a
   await givers.getByRole('button', { name: 'Sam' }).click()
   await expect(givers.getByRole('button', { name: 'Sam' })).toHaveAttribute('aria-pressed', 'false')
   await givers.getByRole('button', { name: 'Ruth' }).click()
-  await expect(decision.getByText('Yes, from Ruth')).toBeVisible()
+  await expect(givers.getByRole('button', { pressed: true })).toHaveText(['Ruth'])
   const saved = () => sql`select person_id from idea_givers where idea_id = ${f.ideas.bootsForPriya.id}`
   await expect.poll(async () => (await saved()).map((r) => r.person_id)).toEqual([f.people.ruth.id])
   await page.reload()
-  await expect(decision.getByText('Yes, from Ruth')).toBeVisible()
+  await expect(givers.getByRole('button', { pressed: true })).toHaveText(['Ruth'])
 
   await decision.getByRole('button', { name: 'No', exact: true }).click()
   await expect(decision.getByRole('button', { name: 'No', exact: true })).toHaveAttribute('aria-pressed', 'true')
@@ -231,8 +236,8 @@ test('the decision panel: Yes reveals givers, a choice reads "Yes, from Ruth", a
   await expect(givers.getByRole('button', { pressed: true })).toHaveCount(0)
   await givers.getByRole('button', { name: 'Walt' }).click()
   await givers.getByRole('button', { name: 'Dana' }).click()
-  await expect(decision.getByText(/Yes, from .*Walt/)).toBeVisible()
-  await expect(decision.getByText(/Yes, from .*Dana/)).toBeVisible()
+  await expect(givers.getByRole('button', { name: 'Walt' })).toHaveAttribute('aria-pressed', 'true')
+  await expect(givers.getByRole('button', { name: 'Dana' })).toHaveAttribute('aria-pressed', 'true')
   await decision.getByRole('button', { name: 'Considering' }).click()
   await expect(decision.getByRole('button', { name: 'Considering' })).toHaveAttribute('aria-pressed', 'true')
   await expect.poll(async () => (await sql`select decision from ideas where id = ${f.ideas.bootsForPriya.id}`)[0].decision).toBe('considering')
@@ -295,7 +300,7 @@ test('posting a comment adds it to the thread and clears the box', async ({ page
   await expect(scarf.getByText('3 comments')).toBeVisible()
 })
 
-test('typing @Pri lists Priya struck through with the reason and cannot select her; @Ru selects Ruth', async ({ page }) => {
+test('typing @Pri lists Priya greyed out with the reason and cannot select her; @Ru selects Ruth', async ({ page }) => {
   const f = await seed('christmas')
   await quiet(f.people.sam)
   await open(page, f.people.sam, f.ideas.bootsForPriya.id)
@@ -307,7 +312,8 @@ test('typing @Pri lists Priya struck through with the reason and cannot select h
   const priya = menu.getByRole('option', { name: /Priya/ })
   await expect(priya).toHaveAttribute('aria-disabled', 'true')
   await expect(priya).toContainText(BLOCKED)
-  await expect(priya.getByText('Priya', { exact: true })).toHaveCSS('text-decoration-line', 'line-through')
+  // Floating over the box, so nothing on the page moves.
+  await expect(menu).toHaveCSS('position', 'absolute')
   await expectAccessible(page)
   await priya.click({ force: true })
   await expect(input).toHaveValue('Thanks @Pri')
@@ -618,32 +624,11 @@ test('the same when the page finds out another way, and with no draft it is the 
   await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
 })
 
-test('the first comment is followed by one offer of a photo, and Skip ends it', async ({ page }) => {
+test('posting a comment never asks for a photo here, where it could be read as a photo of the idea', async ({ page }) => {
   const f = await seed('christmas')
   await open(page, f.people.sam, f.ideas.scarfForPriya.id)
-  const offer = region(page, 'Add a photo')
-  await expect(offer).toHaveCount(0)
   await post(page, 'Add a comment', 'Post comment', 'First one')
   await expect(comment(page, 'First one')).toBeVisible()
-  await expect(offer).toBeVisible()
-  await expectAccessible(page)
-  await offer.getByRole('button', { name: 'Skip' }).click()
-  await expect(offer).toHaveCount(0)
-  await post(page, 'Add a comment', 'Post comment', 'Second one')
-  await expect(comment(page, 'Second one')).toBeVisible()
-  await expect(offer).toHaveCount(0)
-  await page.reload()
-  await post(page, 'Add a comment', 'Post comment', 'Third one')
-  await expect(comment(page, 'Third one')).toBeVisible()
-  await expect(offer).toHaveCount(0)
-})
-
-test('a person who already has a photo is not offered one', async ({ page }) => {
-  const f = await seed('christmas')
-  await sql`update people set photo_path = 'https://example.test/me.png' where id = ${f.people.sam.id}`
-  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
-  await post(page, 'Add a comment', 'Post comment', 'Hello')
-  await expect(comment(page, 'Hello')).toBeVisible()
   await expect(region(page, 'Add a photo')).toHaveCount(0)
 })
 
@@ -651,10 +636,12 @@ test('renaming is inline, refuses a blank title, and keeps the keyboard where it
   const f = await seed('christmas')
   await quiet(f.people.sam, f.people.priya)
   await open(page, f.people.sam, f.ideas.scarfForPriya.id)
-  const rename = page.getByRole('button', { name: 'Rename' })
-  await rename.click()
+  const menu = ideaMenu(page, 'Wool scarf')
+  await choose(page, 'Wool scarf', 'Rename')
   const title = box(page, 'Idea title')
   await expect(title).toBeFocused()
+  // The box takes the title's place.
+  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(0)
   await expect(title).toHaveValue('Wool scarf')
   await title.fill('   ')
   await title.press('Enter')
@@ -662,14 +649,14 @@ test('renaming is inline, refuses a blank title, and keeps the keyboard where it
   await expect(title).toBeFocused()
   await title.press('Escape')
   await expect(title).toHaveCount(0)
-  await expect(rename).toBeFocused()
+  await expect(menu).toBeFocused()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Wool scarf')
 
-  await rename.click()
+  await choose(page, 'Wool scarf', 'Rename')
   await title.fill('Green wool scarf')
   await title.press('Enter')
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Green wool scarf')
-  await expect(rename).toBeFocused()
+  await expect(ideaMenu(page, 'Green wool scarf')).toBeFocused()
   await page.reload()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Green wool scarf')
   await page.goto(`/events/${f.eventId}`)
@@ -677,7 +664,7 @@ test('renaming is inline, refuses a blank title, and keeps the keyboard where it
 
   // Priya renames her own.
   await open(page, f.people.priya, f.ideas.bootsForPriya.id)
-  await page.getByRole('button', { name: 'Rename' }).click()
+  await choose(page, 'Waterproof boots', 'Rename')
   await box(page, 'Idea title').fill('Hiking boots')
   await page.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Hiking boots')
@@ -688,8 +675,9 @@ test('Priya changes her mind and puts it back; the group sees the tag; deleting 
   const f = await seed('christmas')
   await quiet(f.people.priya, f.people.sam)
   await open(page, f.people.priya, f.ideas.bootsForPriya.id)
-  await page.getByRole('button', { name: 'I changed my mind' }).click()
-  await expect(page.getByRole('button', { name: 'Put it back' })).toBeFocused()
+  await choose(page, 'Waterproof boots', 'I changed my mind')
+  await expect(ideaMenu(page, 'Waterproof boots')).toBeFocused()
+  await expect(page.getByText('You changed your mind')).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('text-decoration-line', 'line-through')
 
   const context = await browser.newContext({ baseURL: 'http://localhost:3100' })
@@ -698,8 +686,9 @@ test('Priya changes her mind and puts it back; the group sees the tag; deleting 
   await expect(other.getByText('Priya changed their mind')).toBeVisible()
   await context.close()
 
-  await page.getByRole('button', { name: 'Put it back' }).click()
-  await expect(page.getByRole('button', { name: 'I changed my mind' })).toBeFocused()
+  await choose(page, 'Waterproof boots', 'Put it back')
+  await expect(ideaMenu(page, 'Waterproof boots')).toBeFocused()
+  await expect(page.getByText('You changed your mind')).toHaveCount(0)
   await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('text-decoration-line', 'none')
 
   await deleteIdea(page, 'Waterproof boots')
@@ -875,8 +864,8 @@ test('a bubble is the color of its writer’s avatar, and a note is butter with 
   )
   expect(tints).toHaveLength(3)
   for (const t of tints) {
-    if (t.note) expect(t).toMatchObject({ tint: 'var(--butter)', size: 52 })
-    else expect(t).toMatchObject({ tint: t.avatar, size: 44 })
+    if (t.note) expect(t).toMatchObject({ tint: 'var(--butter)', size: 48 })
+    else expect(t).toMatchObject({ tint: t.avatar, size: 40 })
   }
   expect(tints.filter((t) => t.note)).toHaveLength(1)
 })

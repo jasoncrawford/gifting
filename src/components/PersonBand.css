@@ -1,0 +1,46 @@
+.person-band-inner {
+  padding: 16px;
+}
+.person-band-ribbon {
+  position: absolute;
+  right: 28px;
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  background: var(--card-ribbon);
+}
+.person-band-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 50px);
+  padding: 5px 18px 5px 5px;
+  border-radius: 26px;
+  background: var(--white);
+}
+.person-band-name h3,
+.person-band-name span:last-child {
+  min-width: 0;
+  font: 800 22px/1.1 var(--font-heading);
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+/* A list under a band: the white card every person's ideas sit in. */
+.list-card {
+  min-width: 0;
+  background: var(--white);
+  border-radius: 24px;
+  overflow: hidden;
+}
+.list-card-body {
+  container: idea-list / inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 4px 12px 14px;
+}
+.list-card-empty {
+  padding: 10px 4px 0;
+  color: var(--ink-muted);
+}

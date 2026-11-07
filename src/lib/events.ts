@@ -52,6 +52,8 @@ export type EventDetail = {
   isPast: boolean
   pastOccurrences: { id: string; date: string; isPast: true }[]
   viewerIsCreator: boolean
+  // The viewer's own daily digest setting for this event.
+  viewerDigestOn: boolean
   members: Member[]
   // What they had when they left, so adding them back restores it.
   removedMembers: { person: PersonRef; getsGifts: boolean; participates: boolean }[]

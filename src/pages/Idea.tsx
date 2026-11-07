@@ -1,17 +1,16 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback, useId, useRef, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { Button, LinkButton } from '../components/Button'
 import { CommentBubble } from '../components/CommentBubble'
 import { Composer } from '../components/Composer'
 import { DecisionPanel } from '../components/DecisionPanel'
-import { DeleteMenu } from '../components/DeleteMenu'
 import { FormError } from '../components/FormError'
+import { IdeaMenu, type MenuItem } from '../components/IdeaMenu'
 import { IdeaTitle } from '../components/IdeaTitle'
 import { NotFound } from '../components/NotFound'
 import { PaperHeader } from '../components/PaperHeader'
 import { PlainPage } from '../components/PlainPage'
-import { PhotoOffer } from '../components/PhotoOffer'
 import { SubscribeToggle } from '../components/SubscribeToggle'
 import { api, ApiError } from '../lib/api'
 import { eventQuery } from '../lib/events'
@@ -56,7 +55,14 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const thread = useQuery(threadQuery(ideaId))
   const [hasDraft, setHasDraft] = useState(false)
   const [deleted, setDeleted] = useState(false)
-  const [posted, setPosted] = useState(false)
+  const [renaming, setRenaming] = useState(false)
+  const menuButton = useRef<HTMLButtonElement>(null)
+  // The menu is back once renaming ends; the keyboard goes back to it.
+  const wasRenaming = useRef(false)
+  useEffect(() => {
+    if (wasRenaming.current && !renaming) menuButton.current?.focus()
+    wasRenaming.current = renaming
+  }, [renaming])
   const [problem, setProblem] = useState<string | null>(null)
   const noteField = useRef<HTMLTextAreaElement>(null)
   const commentField = useRef<HTMLTextAreaElement>(null)
@@ -68,10 +74,6 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const absent = missing || isNotFound(event.error)
   const gone = deleted || (absent && hasDraft)
   const refresh = useCallback(() => void refreshIdea(queryClient, ideaId, context.eventId), [queryClient, ideaId, context.eventId])
-  const onPosted = useCallback(() => {
-    setPosted(true)
-    refresh()
-  }, [refresh])
   const onGone = useCallback(() => setDeleted(true), [])
   const onDraft = useCallback((has: boolean) => setHasDraft(has), [])
 
@@ -96,7 +98,6 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const sunk = idea.withdrawn || (page.access === 'group' && page.idea.decision === 'no')
   const group = page.access === 'group' ? page.idea : null
   const candidates = (detail?.members ?? []).filter((m) => m.participates && m.person.id !== context.recipient.id).map((m) => m.person)
-  const offerPhoto = posted && !!person && !person.photoUrl && !person.photoPromptedAt
 
   async function setWithdrawn(next: boolean) {
     setProblem(null)
@@ -124,6 +125,10 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const showNotes = mine || !!group?.isOwn
   const canDelete = mine || !!group?.canDelete
   const canRename = !readOnly && !gone && (mine || !!group?.canRename)
+  const menuItems: MenuItem[] = [
+    ...(canRename ? [{ label: 'Rename', onSelect: () => setRenaming(true) }] : []),
+    ...(mine ? [{ label: idea.withdrawn ? 'Put it back' : 'I changed my mind', onSelect: () => void setWithdrawn(!idea.withdrawn) }] : []),
+  ]
 
   const bubbles = (list: CommentView[], noun: 'comment' | 'note', empty: string): ReactNode =>
     list.length === 0 ? (
@@ -162,66 +167,59 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
         )}
 
         <div className="idea-head">
-          <IdeaTitle ideaId={ideaId} eventId={context.eventId} title={idea.title} sunk={sunk} canRename={canRename} onGone={refresh} />
-          <p className="idea-for">{subtitle}</p>
-          {group?.withdrawn && <p className="idea-tag">{recipient} changed their mind</p>}
+          <div className="idea-head-row">
+            <IdeaTitle
+              ideaId={ideaId}
+              eventId={context.eventId}
+              title={idea.title}
+              sunk={sunk}
+              editing={renaming && canRename}
+              onDone={() => setRenaming(false)}
+              onGone={refresh}
+            />
+            {!readOnly && !gone && !renaming && (
+              <IdeaMenu
+                title={idea.title}
+                triggerRef={menuButton}
+                items={menuItems}
+                remove={canDelete ? { variant: mine ? 'recipient' : 'group', ideaId, onDeleted: () => navigate(eventPath, { state: { focusHeading: true } }) } : undefined}
+              />
+            )}
+          </div>
+          <div className="idea-for">
+            <span>{subtitle}</span>
+            {idea.withdrawn && <span className="tag tag-mind">{mine ? 'You' : recipient} changed {mine ? 'your' : 'their'} mind</span>}
+          </div>
         </div>
         {explainer && <p className="idea-explainer">{explainer}</p>}
         {!detail && event.isError && !absent && (
           <p className="idea-explainer">We couldn't check this event, so nothing can be changed here. Reload to try again.</p>
         )}
-
-        {!readOnly && !gone && (mine || canDelete) && (
-          <div className="idea-actions">
-            {mine && (
-              <Button variant="secondary" onClick={() => void setWithdrawn(!idea.withdrawn)}>
-                {idea.withdrawn ? 'Put it back' : 'I changed my mind'}
-              </Button>
-            )}
-            {canDelete && (
-              <DeleteMenu
-                title={idea.title}
-                variant={mine ? 'recipient' : 'group'}
-                ideaId={ideaId}
-                onDeleted={() => navigate(eventPath, { state: { focusHeading: true } })}
-              />
-            )}
-          </div>
-        )}
         <FormError>{problem}</FormError>
 
-        <div className="idea-columns">
-          <div className="idea-main">
-            {showNotes && (
-              <section className="idea-section" aria-labelledby={notesId}>
-                <h2 id={notesId}>{mine ? 'Your notes' : `${recipient}'s notes`}</h2>
-                {threadProblem}
-                {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
-                {mine && (!readOnly || gone) && (
-                  <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
-                )}
-              </section>
-            )}
-            {!mine && (
-              <section className="idea-section" aria-labelledby={commentsId}>
-                <h2 id={commentsId}>Comments</h2>
-                {threadProblem}
-                {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
-                {(!readOnly || gone) && (
-                  <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={onPosted} onGone={onGone} onDraft={onDraft} />
-                )}
-              </section>
-            )}
-            {offerPhoto && <PhotoOffer />}
-          </div>
+        {group && !gone && <DecisionPanel idea={group} eventId={context.eventId} candidates={candidates} readOnly={readOnly} />}
 
-          {group && !gone && (
-            <div className="idea-side">
-              <DecisionPanel idea={group} eventId={context.eventId} candidates={candidates} readOnly={readOnly} />
-              {!readOnly && <SubscribeToggle ideaId={ideaId} />}
-            </div>
-          )}
-        </div>
+        {showNotes && (
+          <section className="idea-section" aria-labelledby={notesId}>
+            <h2 id={notesId}>{mine ? 'Your notes' : `${recipient}'s notes`}</h2>
+            {threadProblem}
+            {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
+            {mine && (!readOnly || gone) && (
+              <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={refresh} onGone={onGone} onDraft={onDraft} />
+            )}
+          </section>
+        )}
+        {!mine && (
+          <section className="idea-section" aria-labelledby={commentsId}>
+            <h2 id={commentsId}>Comments</h2>
+            {threadProblem}
+            {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
+            {(!readOnly || gone) && (
+              <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={refresh} onGone={onGone} onDraft={onDraft} />
+            )}
+            {group && !gone && !readOnly && <SubscribeToggle ideaId={ideaId} />}
+          </section>
+        )}
       </main>
     </>
   )

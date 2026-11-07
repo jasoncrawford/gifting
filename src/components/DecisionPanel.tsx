@@ -1,7 +1,7 @@
 import { useId, useState } from 'react'
 import type { Decision, GroupIdea, PersonRef } from '../lib/events'
 import { useDecision } from '../lib/idea'
-import { DecisionPill } from './DecisionPill'
+import { names } from './DecisionPill'
 import { FormError } from './FormError'
 import './DecisionPanel.css'
 
@@ -33,11 +33,14 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
     <section className="decision" aria-labelledby={heading}>
       <h2 id={heading}>Decision</h2>
       {readOnly ? (
-        <p className="decision-result">{idea.decision === 'yes' && idea.givers.length > 0 ? `Yes, from ${idea.givers.map((g) => g.name).join(', ')}` : CHOICES.find((c) => c.decision === idea.decision)!.label}</p>
+        <p className="decision-result">
+          {idea.decision === 'yes' && idea.givers.length > 0
+            ? `Yes, from ${names(idea.givers.map((g) => g.name))}`
+            : CHOICES.find((c) => c.decision === idea.decision)!.label}
+        </p>
       ) : (
-        <>
-          <DecisionPill title={idea.title} decision={idea.decision} givers={givers.map((g) => g.name)} />
-          <div className="decision-choices">
+        <div className="decision-body">
+          <div className="decision-choices" role="group" aria-labelledby={heading}>
             {CHOICES.map(({ decision, label }) => (
               <button
                 key={decision}
@@ -50,7 +53,6 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
               </button>
             ))}
           </div>
-          <FormError>{problem}</FormError>
           {idea.decision === 'yes' && (
             <div className="decision-givers" role="group" aria-labelledby={giversLabel}>
               <div id={giversLabel} className="decision-givers-label">
@@ -61,7 +63,7 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
                   <button
                     key={c.id}
                     type="button"
-                    className="choice"
+                    className="chip"
                     aria-pressed={chosen.has(c.id)}
                     onClick={() => decide('yes', chosen.has(c.id) ? givers.filter((g) => g.id !== c.id) : [...givers, c])}
                   >
@@ -71,7 +73,8 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
               </div>
             </div>
           )}
-        </>
+          <FormError>{problem}</FormError>
+        </div>
       )}
     </section>
   )

@@ -249,7 +249,7 @@ test.describe('idea page', () => {
     // The person who suggested an idea can delete it.
     await signInAs(page, f.people.alex, `/ideas/${f.ideas.scarfForPriya.id}`)
     await page.getByRole('button', { name: 'More actions for Wool scarf' }).click()
-    await page.locator('.delete-menu-list').getByRole('button', { name: 'Delete' }).click()
+    await page.locator('.idea-menu-list').getByRole('button', { name: 'Delete' }).click()
     await expect(page.getByRole('dialog')).toBeVisible()
     await checkScreen(page, 'delete dialog')
     await page.setViewportSize(SIZES[0].size)

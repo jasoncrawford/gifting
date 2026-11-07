@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { EmailProblemNotice } from '../components/EmailProblemNotice'
+import { EventDigestToggle } from '../components/EventDigestToggle'
 import { InviteDialog } from '../components/InviteDialog'
 import { NotFound } from '../components/NotFound'
 import { PaperHeader } from '../components/PaperHeader'
@@ -124,26 +125,30 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
         )}
 
         {shown && person && (
-          <div className="event-columns">
-            {shown.wishList && <WishList ideas={shown.wishList} recipientId={person.id} actions={actions} readOnly={readOnly} />}
+          <div className="event-lists">
+            {shown.wishList && <WishList ideas={shown.wishList} person={person} actions={actions} readOnly={readOnly} />}
             {shown.recipients.length > 0 && (
-              <section className="event-others" aria-labelledby="others-title">
-                <div className="event-others-head">
-                  <h2 id="others-title">Everyone else</h2>
+              <section className="event-section" {...(shown.wishList ? { 'aria-labelledby': 'others-title' } : { 'aria-label': 'Ideas' })}>
+                <div className="event-section-head">
+                  {/* Only needed to set the others apart from the viewer's own list. */}
+                  {shown.wishList && <h2 id="others-title">Everyone else</h2>}
                   <p>People only see the ideas they added for themselves, marked in yellow. Everything else here stays hidden from the person it's for.</p>
                 </div>
-                <div className="event-cards">
-                  {shown.recipients.map((r) => (
-                    <RecipientCard key={r.person.id} recipient={r} nameOf={nameOf} actions={actions} readOnly={readOnly} />
-                  ))}
-                </div>
+                {shown.recipients.map((r) => (
+                  <RecipientCard key={r.person.id} recipient={r} nameOf={nameOf} actions={actions} readOnly={readOnly} />
+                ))}
               </section>
             )}
           </div>
         )}
 
         {!readOnly && person && <EmailProblemNotice event={event} />}
-        {!readOnly && person && <PeoplePanel event={event} viewerId={person.id} />}
+        {!readOnly && person && (
+          <div className="event-lists">
+            <EventDigestToggle eventId={event.id} on={event.viewerDigestOn} />
+            <PeoplePanel event={event} viewerId={person.id} />
+          </div>
+        )}
       </main>
       {inviting && (
         <InviteDialog

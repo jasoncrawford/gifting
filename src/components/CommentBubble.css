@@ -1,7 +1,41 @@
 .bubble-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'avatar bubble'
+    '. tools';
+  column-gap: 10px;
+  justify-items: start;
+}
+.bubble-row > .avatar {
+  grid-area: avatar;
+  align-self: end;
+}
+.bubble {
+  grid-area: bubble;
+}
+/* Small and quiet, under the bubble: only its author sees them. */
+.bubble-tools {
+  grid-area: tools;
   display: flex;
-  align-items: flex-end;
-  gap: 10px;
+  /* Each is a full 44px target; the margins keep that from spacing the thread out. */
+  margin: -8px 0 -10px 2px;
+}
+.bubble-tool {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+}
+.bubble-tool:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 .bubble {
   min-width: 0;

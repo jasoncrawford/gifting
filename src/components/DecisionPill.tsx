@@ -19,28 +19,29 @@ type Props = {
 // The group's decision on an idea. Tapping it moves on to the next: considering, yes, no.
 export function DecisionPill({ title, decision, givers, onCycle }: Props) {
   const text = decision === 'yes' && givers.length > 0 ? `Yes, from ${names(givers)}` : WORD[decision]
-  const body = (
-    <>
+  const face = (
+    <span className={`pill pill-${decision}`}>
       {decision === 'yes' && (
-        <svg aria-hidden="true" width="24" height="14" viewBox="0 0 120 70">
+        <svg aria-hidden="true" width="20" height="12" viewBox="0 0 120 70">
           <path d="M60 42C40 4 4 4 10 30c3 18 30 18 50 12z" fill="var(--butter)" />
           <path d="M60 42c20-38 56-38 50-12-3 18-30 18-50 12z" fill="var(--butter)" />
           <rect x="49" y="30" width="22" height="22" rx="7" fill="var(--pink)" />
         </svg>
       )}
       {text}
-    </>
+    </span>
   )
-  if (!onCycle) return <span className={`pill pill-${decision}`}>{body}</span>
+  if (!onCycle) return face
+  // The button is the full 44px a finger needs; the pill drawn inside it is smaller.
   return (
     <button
       type="button"
-      className={`pill pill-${decision} pill-button`}
+      className="pill-button"
       aria-label={`Decision for ${title}: ${text}. Tap to change to ${WORD[NEXT[decision]]}.`}
       data-focus-target
       onClick={onCycle}
     >
-      {body}
+      {face}
     </button>
   )
 }

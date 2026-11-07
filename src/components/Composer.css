@@ -81,3 +81,16 @@
   font-size: 15px;
   font-weight: 600;
 }
+/* The menu of people to tag floats over the box rather than pushing the page down. */
+.composer-field {
+  position: relative;
+}
+.composer-hint {
+  align-self: center;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+.composer-dropping {
+  box-shadow: inset 0 0 0 2px var(--pine);
+  background: color-mix(in srgb, var(--mint) 30%, var(--white));
+}

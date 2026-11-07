@@ -1,17 +1,6 @@
 .idea-title {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.idea-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 16px;
-}
-.idea-title h1 {
   min-width: 0;
-  font-size: clamp(32px, 5vw, 48px);
+  font-size: clamp(32px, 5vw, 44px);
   line-height: 1.05;
   overflow-wrap: anywhere;
 }
@@ -20,20 +9,23 @@
   text-decoration: line-through;
 }
 .idea-title-edit {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  max-width: 560px;
+  gap: 10px;
 }
+/* Set like the title it replaces, so the words stay where they were. */
 .idea-title-edit input {
   width: 100%;
-  min-height: 48px;
-  padding: 0 14px;
+  margin: -6px 0 0 -10px;
+  padding: 2px 8px;
   border: 2px solid var(--edge);
   border-radius: 12px;
   background: var(--white);
   color: var(--ink);
-  font: 600 18px var(--font-body);
+  font: 800 clamp(32px, 5vw, 44px) / 1.1 var(--font-heading);
+  letter-spacing: -0.02em;
 }
 .idea-title-edit input[aria-invalid='true'] {
   border-color: var(--ribbon-text);

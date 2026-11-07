@@ -43,6 +43,11 @@ const everyone = (page: Page) => page.getByRole('region', { name: 'Everyone else
 const card = (page: Page, name: string) => page.getByRole('article', { name })
 const rowIn = (scope: Locator, title: string) =>
   scope.getByRole('listitem').filter({ has: scope.page().getByRole('link', { name: title, exact: true }) })
+// Opens an idea's ⋯ menu and chooses one of its items.
+async function choose(scope: Locator, title: string, item: string) {
+  await scope.getByRole('button', { name: `More actions for ${title}` }).click()
+  await scope.page().locator('.idea-menu-list').getByRole('button', { name: item, exact: true }).click()
+}
 const titlesIn = (scope: Locator) => scope.getByRole('listitem').getByRole('link').allTextContents()
 const addBox = (scope: Locator, label: string) => scope.getByRole('textbox', { name: label })
 
@@ -338,8 +343,9 @@ for (const { label, size } of VIEWPORTS) {
       const wish = wishList(page)
       await addIdea(wish, 'Add an idea for yourself', 'Hat')
       const boots = rowIn(wish, 'Waterproof boots')
-      await boots.getByRole('button', { name: 'I changed my mind' }).click()
-      await expect(boots.getByRole('button', { name: 'Put it back' })).toBeFocused()
+      await choose(boots, 'Waterproof boots', 'I changed my mind')
+      await expect(boots.getByRole('button', { name: 'More actions for Waterproof boots' })).toBeFocused()
+      await expect(boots.getByText('You changed your mind')).toBeVisible()
       await expect(boots.getByRole('link')).toHaveCSS('text-decoration-line', 'line-through')
       const bootsLeft = await boots.getByRole('link').evaluate((el) => el.getBoundingClientRect().left)
       const hatLeft = await rowIn(wish, 'Hat').getByRole('link').evaluate((el) => el.getBoundingClientRect().left)
@@ -355,8 +361,9 @@ for (const { label, size } of VIEWPORTS) {
       await expect(seen.getByText('Priya changed their mind')).toBeVisible()
       await expect(seen.getByRole('link')).toHaveCSS('text-decoration-line', 'line-through')
 
-      await boots.getByRole('button', { name: 'Put it back' }).click()
-      await expect(boots.getByRole('button', { name: 'I changed my mind' })).toBeFocused()
+      await choose(boots, 'Waterproof boots', 'Put it back')
+      await expect(boots.getByRole('button', { name: 'More actions for Waterproof boots' })).toBeFocused()
+      await expect(boots.getByText('You changed your mind')).toHaveCount(0)
       await expect.poll(() => titlesIn(wish)).toEqual(['Waterproof boots', 'Hat'])
       await sam.page.reload()
       await expect(rowIn(card(sam.page, 'Priya'), 'Waterproof boots')).toBeVisible()
@@ -511,9 +518,24 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('heading', { name: 'Everyone else' })).toHaveCount(0)
       await expect(page.getByRole('article')).toHaveCount(0)
       await expectNoHorizontalScroll(page)
+      // Ben has no wish list here, so the cards need no heading to set them apart; the note about secrecy stays.
       await open(page, f.people.ben, `/events/${f.eventId}`)
       await expect(card(page, 'Theo')).toBeVisible()
+      await expect(page.getByRole('heading', { name: 'Everyone else' })).toHaveCount(0)
+      await expect(page.getByText(/People only see the ideas they added for themselves/)).toBeVisible()
+      // With a wish list, the heading is back.
+      await open(page, f.people.theo, `/events/${f.eventId}`)
+    })
+
+    test('the wish list and everyone else are one column, at any width', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.priya)
+      await open(page, f.people.priya, `/events/${f.eventId}`)
       await expect(page.getByRole('heading', { name: 'Everyone else' })).toBeVisible()
+      const lefts = await page.evaluate(() =>
+        [document.querySelector('[aria-labelledby="wish-title"]'), ...document.querySelectorAll('main article')].map((el) => Math.round(el!.getBoundingClientRect().left)),
+      )
+      expect(new Set(lefts).size).toBe(1)
     })
 
     test('the band ribbon runs the full height of the band, from the paper edges', async ({ page }) => {
@@ -522,8 +544,8 @@ for (const { label, size } of VIEWPORTS) {
       await open(page, f.people.sam, `/events/${f.eventId}`)
       const ruth = card(page, 'Ruth')
       const geometry = await ruth.evaluate((el) => {
-        const band = el.querySelector('.recipient-band')!.getBoundingClientRect()
-        const ribbon = el.querySelector('.recipient-ribbon')!.getBoundingClientRect()
+        const band = el.querySelector('.person-band')!.getBoundingClientRect()
+        const ribbon = el.querySelector('.person-band-ribbon')!.getBoundingClientRect()
         return { top: ribbon.top - band.top, bottom: band.bottom - ribbon.bottom, fromRight: band.right - ribbon.right }
       })
       expect(geometry.top).toBe(0)

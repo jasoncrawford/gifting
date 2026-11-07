@@ -1,48 +1,95 @@
+/* The group's decision, part of the idea's details: a label, then one row of choices. */
 .decision {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 14px;
-  padding: 20px;
-  border-radius: 24px;
-  background: var(--white);
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  align-items: start;
+  gap: 8px 16px;
+  padding: 16px 0;
+  border-top: 1px solid var(--hairline);
+  border-bottom: 1px solid var(--hairline);
 }
 .decision h2 {
-  font-size: 26px;
+  padding-top: 12px;
+  font: 700 16px/1.5 var(--font-body);
+  letter-spacing: 0;
 }
-.decision-choices,
-.decision-chips {
+@media (max-width: 520px) {
+  .decision {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .decision h2 {
+    padding-top: 0;
+  }
+}
+.decision-body {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  width: 100%;
+  flex-direction: column;
+  gap: 14px;
+  min-width: 0;
+}
+.decision-result {
+  padding-top: 12px;
+  font-weight: 600;
+}
+/* Three choices joined into one control. */
+.decision-choices {
+  display: inline-flex;
+  align-self: flex-start;
+  max-width: 100%;
+  padding: 2px;
+  border-radius: 26px;
+  background: var(--white);
+  box-shadow: inset 0 0 0 1.5px var(--hairline);
+}
+.choice {
+  min-height: 44px;
+  padding: 0 18px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--ink);
+  font: 700 15px var(--font-body);
+  cursor: pointer;
+}
+.choice:not([aria-pressed='true']):hover {
+  background: var(--calm);
+}
+.choice[aria-pressed='true'] {
+  background: var(--pine);
+  color: var(--white);
 }
 .decision-givers {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 100%;
 }
 .decision-givers-label {
-  font-weight: 700;
+  color: var(--ink-muted);
+  font-size: 15px;
+  font-weight: 600;
 }
-.choice {
-  flex: 1 1 auto;
+.decision-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.chip {
   min-height: 44px;
-  padding: 0 14px;
-  border: 2px solid var(--edge);
+  padding: 0 16px;
+  border: 1.5px solid var(--edge);
   border-radius: 22px;
   background: var(--white);
   color: var(--ink);
-  font: 700 15px var(--font-body);
-  overflow-wrap: anywhere;
+  font: 600 15px var(--font-body);
   cursor: pointer;
 }
-.choice[aria-pressed='true'] {
-  border-color: var(--pine);
-  background: var(--pine);
-  color: var(--white);
-}
-.choice:not([aria-pressed='true']):hover {
+.chip:not([aria-pressed='true']):hover {
   background: var(--calm);
+}
+.chip[aria-pressed='true'] {
+  border-color: var(--pine);
+  background: var(--mint);
+}
+.chip[aria-pressed='true']::before {
+  content: '✓ ';
 }

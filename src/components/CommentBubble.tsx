@@ -98,7 +98,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
   const tint = note ? 'var(--butter)' : avatarColor(comment.author.id)
   return (
     <article className="bubble-row" aria-labelledby={nameId}>
-      <Avatar person={comment.author} size={note ? 52 : 44} />
+      <Avatar person={comment.author} size={note ? 48 : 40} />
       <div className={note ? 'bubble bubble-note' : 'bubble'} style={{ ['--bubble-tint' as string]: tint }}>
         <div className="bubble-head">
           <strong id={nameId}>{comment.author.name}</strong>
@@ -144,16 +144,6 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
           </>
         )}
 
-        {comment.mine && !readOnly && mode === 'read' && (
-          <div className="bubble-actions">
-            <button ref={editButton} type="button" className="bubble-link" onClick={() => { setDraft(comment.body); setMode('edit') }}>
-              Edit
-            </button>
-            <button ref={deleteButton} type="button" className="bubble-link" onClick={() => setMode('confirm')}>
-              Delete
-            </button>
-          </div>
-        )}
         {mode === 'confirm' && (
           <div className="bubble-confirm">
             <p>Delete this {noun}?</p>
@@ -178,6 +168,16 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
           </div>
         )}
       </div>
+      {comment.mine && !readOnly && mode === 'read' && (
+        <div className="bubble-tools">
+          <button ref={editButton} type="button" className="bubble-tool" onClick={() => { setDraft(comment.body); setMode('edit') }}>
+            Edit
+          </button>
+          <button ref={deleteButton} type="button" className="bubble-tool" onClick={() => setMode('confirm')}>
+            Delete
+          </button>
+        </div>
+      )}
     </article>
   )
 }
