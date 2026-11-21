@@ -44,7 +44,7 @@ describe('CI', () => {
     const ci = await read('.github/workflows/test.yml')
     expect(ci).toMatch(/pull_request:\s+branches: \[main\]/)
     expect(ci).toMatch(/run: .*npm run build/)
-    expect(ci).toMatch(/timeout-minutes: 30\b/)
+    expect(ci).toMatch(/timeout-minutes: 20\b/)
   })
 })
 

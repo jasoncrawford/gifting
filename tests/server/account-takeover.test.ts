@@ -284,20 +284,48 @@ describe('a link made while an address is being replaced', () => {
   it('never gives a session in a plain race with the merge, with no locks and no help', async () => {
     let merged = 0
     vi.spyOn(console, 'error').mockImplementation(() => {})
-    for (let i = 0; i < 25; i++) {
+    const trial = async () => {
       const { s, attackerToken, eventId, puppet, puppetEmail, mail } = await setup()
       const victim = await Person.ensure({ name: 'Victim', email: `victim-${s}@example.test` })
       await tokenFor(victim)
       mail.length = 0
-      // Spread over the whole window, so some links land mid-merge and some after, however fast the machine.
-      const base = 15 + i * 2
-      const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
-      const asks = [0, 4, 8, 12, 16].map((ms) => sleep(base + ms).then(() => json('POST', '/api/auth/request-link', { email: puppetEmail })))
+      return { attackerToken, eventId, puppet, puppetEmail, mail, victim }
+    }
+    // How long the merge takes here, with nothing racing it: the median of three. It sets where the
+    // links start and how far each trial moves them.
+    const takes: number[] = []
+    for (let n = 0; n < 3; n++) {
+      const { attackerToken, eventId, puppet, victim } = await trial()
+      const start = performance.now()
+      const res = await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
+      takes.push(performance.now() - start)
+      expect(res.status).toBe(200)
+      await backgroundSettled()
+    }
+    const merge = takes.sort((a, b) => a - b)[1]
+    // Only links made just before the person's row is deleted roll the merge back, and where that
+    // moment falls depends on the machine and how busy it is. So the links follow it: after a merge
+    // they go earlier (even before the merge starts), after a rollback later, until both outcomes
+    // have happened enough times.
+    const step = Math.max(2, merge / 12)
+    let offset = merge / 2
+    let rolledBack = 0
+    let trials = 0
+    while (trials < 60 && (merged < 5 || rolledBack < 5)) {
+      trials++
+      const i = trials
+      const { attackerToken, eventId, puppet, puppetEmail, mail, victim } = await trial()
+      // A negative offset sends the links first and holds the merge back.
+      const patch = sleep(Math.max(0, -offset)).then(() =>
+        json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken))
+      const asks = [0, 4, 8, 12, 16].map((ms) => sleep(Math.max(0, offset) + ms).then(() => json('POST', '/api/auth/request-link', { email: puppetEmail })))
       const [{ status }] = await Promise.all([patch, ...asks])
       await backgroundSettled()
       // A link made just before the person's row is deleted fails the merge's foreign key, and the
       // whole merge rolls back. The attacker then only ever holds a link to their own puppet.
       if (status === 200) merged++
+      else rolledBack++
+      offset += status === 200 ? -step : step
       for (const m of mail.filter((m) => m.to === puppetEmail)) {
         const ex = await json('POST', '/api/auth/exchange', { token: linkIn(m) })
         if (status === 200) expect(ex.status, `trial ${i}`).toBe(410)
@@ -305,9 +333,10 @@ describe('a link made while an address is being replaced', () => {
       }
     }
     // Both outcomes must have happened, or the race proved nothing.
-    expect(merged).toBeGreaterThanOrEqual(4)
-    expect(25 - merged).toBeGreaterThanOrEqual(4)
-  }, 280_000)
+    const seen = `${merged} merges and ${rolledBack} rollbacks in ${trials} trials, the merge taking ${Math.round(merge)}ms`
+    expect(merged, seen).toBeGreaterThanOrEqual(5)
+    expect(rolledBack, seen).toBeGreaterThanOrEqual(5)
+  }, 400_000)
 
   it('never gives a session in a plain race with the correction, with no locks and no help', async () => {
     for (let i = 0; i < 25; i++) {
