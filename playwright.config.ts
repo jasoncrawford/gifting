@@ -10,8 +10,9 @@ const API = 'http://localhost:3101'
 
 export default defineConfig({
   testDir: 'tests/e2e',
-  fullyParallel: false,
-  workers: 1,
+  // Every test seeds its own people and event, so tests run side by side against one server.
+  fullyParallel: true,
+  workers: Number(process.env.E2E_WORKERS ?? 3),
   outputDir: path.join(out, 'test-results'),
   reporter: [['html', { open: 'never', outputFolder: path.join(out, 'playwright-report') }]],
   use: { baseURL: WEB },

@@ -9,8 +9,8 @@ describe('health', () => {
     expect(await res.json()).toEqual({ ok: true })
   })
 
-  it('runs against the test schema', async () => {
+  it("runs against its worker's own test schema", async () => {
     const [row] = await sql`select current_schema() as schema`
-    expect(row.schema).toBe('test')
+    expect(row.schema).toMatch(/^test_[0-9]+$/)
   })
 })

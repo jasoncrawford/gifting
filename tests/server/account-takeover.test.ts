@@ -205,9 +205,9 @@ describe('a link made while an address is being replaced', () => {
 
   it('a correction that commits while the exchange checks the bearer token still refuses the link', async () => {
     const { s, attackerToken, eventId, link, puppet } = await setup()
-    const real = service.auth.getUser.bind(service.auth)
+    const real = service.auth.getClaims.bind(service.auth)
     let fired = false
-    vi.spyOn(service.auth, 'getUser').mockImplementation(async (t?: string) => {
+    vi.spyOn(service.auth, 'getClaims').mockImplementation(async (t?: string) => {
       if (t === 'junk.junk.junk' && !fired) {
         fired = true
         const p = await json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: `newcomer-${s}@example.test` }, attackerToken)
@@ -289,7 +289,8 @@ describe('a link made while an address is being replaced', () => {
       const victim = await Person.ensure({ name: 'Victim', email: `victim-${s}@example.test` })
       await tokenFor(victim)
       mail.length = 0
-      const base = 25 + (i % 5) * 6
+      // Spread over the whole window, so some links land mid-merge and some after, however fast the machine.
+      const base = 15 + i * 2
       const patch = json('PATCH', `/api/events/${eventId}/members/${puppet.id}`, { email: victim.email }, attackerToken)
       const asks = [0, 4, 8, 12, 16].map((ms) => sleep(base + ms).then(() => json('POST', '/api/auth/request-link', { email: puppetEmail })))
       const [{ status }] = await Promise.all([patch, ...asks])
@@ -303,8 +304,9 @@ describe('a link made while an address is being replaced', () => {
         else expect((await sessionFrom(ex))?.id, `trial ${i}`).toBe(puppet.id)
       }
     }
-    // Otherwise the race proved nothing.
-    expect(merged).toBeGreaterThanOrEqual(13)
+    // Both outcomes must have happened, or the race proved nothing.
+    expect(merged).toBeGreaterThanOrEqual(4)
+    expect(25 - merged).toBeGreaterThanOrEqual(4)
   }, 280_000)
 
   it('never gives a session in a plain race with the correction, with no locks and no help', async () => {

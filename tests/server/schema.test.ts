@@ -207,7 +207,7 @@ describe('row level security', () => {
     await publicSql.end()
   })
 
-  it.each(['test', 'public'])('every app table in the %s schema has RLS enabled', async (schema) => {
+  it.each([process.env.DB_SCHEMA!, 'public'])('every app table in the %s schema has RLS enabled', async (schema) => {
     const rows = await publicSql`
       select c.relname, c.relrowsecurity from pg_class c join pg_namespace n on n.oid = c.relnamespace
       where n.nspname = ${schema} and c.relname = any(${TABLES})`
@@ -222,7 +222,7 @@ describe('row level security', () => {
   it('no app table has a policy', async () => {
     const rows = await publicSql`
       select schemaname, tablename from pg_policies
-      where schemaname in ('test', 'public') and tablename = any(${TABLES})`
+      where schemaname in (${process.env.DB_SCHEMA!}, 'public') and tablename = any(${TABLES})`
     expect(rows).toEqual([])
   })
 

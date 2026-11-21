@@ -320,7 +320,7 @@ describe('requireViewer', () => {
   it('answers 500, not 401, when Auth itself fails, so an outage does not sign anyone out', async () => {
     const token = await tokenFor((await christmasFixture()).people.alex)
     const fail = (error: unknown) =>
-      vi.spyOn(service.auth, 'getUser').mockResolvedValue({ data: { user: null }, error } as never)
+      vi.spyOn(service.auth, 'getClaims').mockResolvedValue({ data: null, error } as never)
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
     fail(new AuthRetryableFetchError('fetch failed', 0))
     expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
@@ -328,7 +328,7 @@ describe('requireViewer', () => {
     expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
     fail(new AuthUnknownError('???', new Error('x')))
     expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
-    vi.spyOn(service.auth, 'getUser').mockRejectedValue(new Error('socket hang up'))
+    vi.spyOn(service.auth, 'getClaims').mockRejectedValue(new Error('socket hang up'))
     expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
     // Auth saying the token is bad still means 401.
     fail(new AuthApiError('invalid JWT', 403, 'bad_jwt'))
@@ -342,6 +342,52 @@ describe('requireViewer', () => {
       fail(new AuthApiError('not about the token', status, code))
       expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(500)
     }
+    quiet.mockRestore()
+  })
+
+  it('checks the token without asking Auth, once the person is linked', async () => {
+    const token = await tokenFor((await christmasFixture()).people.alex)
+    const asked = vi.spyOn(service.auth, 'getUser')
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(200)
+    expect(asked).not.toHaveBeenCalled()
+  })
+
+  it('refuses a token as soon as its session is signed out, though it has not expired', async () => {
+    const token = await tokenFor((await christmasFixture()).people.alex)
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(200)
+    const { error } = await service.auth.admin.signOut(token, 'global')
+    expect(error).toBeNull()
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(401)
+  })
+
+  it('refuses a token once its login is deleted or banned', async () => {
+    const f = await christmasFixture()
+    const banned = await tokenFor(f.people.alex)
+    const deleted = await tokenFor(f.people.sam)
+    await service.auth.admin.updateUserById((await personRow(f.people.alex.id)).auth_user_id, { ban_duration: '24h' })
+    await service.auth.admin.deleteUser((await personRow(f.people.sam.id)).auth_user_id)
+    expect((await call('GET', '/account', undefined, bearer(banned))).status).toBe(401)
+    expect((await call('GET', '/account', undefined, bearer(deleted))).status).toBe(401)
+  })
+
+  it('refuses a token whose signature, claims or algorithm were tampered with', async () => {
+    const token = await tokenFor((await christmasFixture()).people.alex)
+    const [header, payload, signature] = token.split('.')
+    const b64 = (o: unknown) => Buffer.from(JSON.stringify(o)).toString('base64url')
+    const read = (part: string) => JSON.parse(Buffer.from(part, 'base64url').toString('utf8'))
+    const other = await tokenFor((await christmasFixture()).people.sam)
+    const flipped = signature.slice(0, -2) + (signature.endsWith('AA') ? 'BB' : 'AA')
+    const forged = [
+      `${header}.${payload}.${flipped}`,
+      // Someone else's claims under this token's signature.
+      `${header}.${other.split('.')[1]}.${signature}`,
+      `${b64({ ...read(header), alg: 'none' })}.${payload}.`,
+      `${b64({ ...read(header), alg: 'RS256' })}.${payload}.${signature}`,
+      `${b64({ ...read(header), alg: 'HS256' })}.${payload}.${signature}`,
+      `${header}.${b64({ ...read(payload), session_id: 'not-a-uuid' })}.${signature}`,
+    ]
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const t of forged) expect((await call('GET', '/account', undefined, bearer(t))).status, t).toBe(401)
     quiet.mockRestore()
   })
 

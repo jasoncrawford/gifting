@@ -36,11 +36,19 @@ Mail goes to files in `.tmp/mail`.
 
 ## Test
 
-These need the local Supabase stack running (`supabase start`).
+Unit tests check pure logic and need nothing running. They take about a second:
 
 ```bash
-npm test
+npm run test:unit
 ```
+
+Integration tests send real requests through the API, against the local Supabase stack (`supabase start`). Four files run at once, each worker in its own schema (`test_1` to `test_4`) with its own mail folder:
+
+```bash
+npm run test:integration
+```
+
+`npm test` runs both. The browser tests also need Supabase, and run three at a time (set `E2E_WORKERS` to change that):
 
 ```bash
 npm run test:e2e

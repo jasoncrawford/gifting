@@ -38,44 +38,72 @@ export function bearerToken(c: Context): string | null {
 // Passwords belong to this server, not Supabase Auth. A session made by signing
 // in with a password at Supabase (for example after a forwarded link let someone
 // call updateUser({password})) carries the amr method "password", and is refused.
-function signedInWithSupabasePassword(token: string): boolean {
-  try {
-    const claims = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString('utf8'))
-    return Array.isArray(claims.amr) && claims.amr.some((a: { method?: string }) => a?.method === 'password')
-  } catch {
-    return true
-  }
+function signedInWithSupabasePassword(claims: { amr?: unknown }): boolean {
+  return Array.isArray(claims.amr) && claims.amr.some((a: { method?: string }) => a?.method === 'password')
 }
 
-// A bad or revoked token is a 401 or 403 from Auth. The client also reports a missing session, as a 400.
+// A bad or revoked token is a 401 or 403 from Auth, or a JWT that fails its own checks. The client
+// also reports a missing session, as a 400.
 function tokenRefused(error: AuthError): boolean {
-  return error.status === 401 || error.status === 403 || isAuthSessionMissingError(error)
+  return error.status === 401 || error.status === 403 || isAuthSessionMissingError(error) || error.code === 'invalid_jwt'
 }
 
-// Verifies the bearer token with Supabase Auth and finds the Person it belongs to:
-// by auth user id, else by a *verified* email (linking the two), else a new Person
-// for a verified email nobody has used. An unverified email never attaches to, or
-// claims, a Person: otherwise anyone could take over an invited person's account
-// and their gift threads by signing up with their address.
+// What Auth failing (not refusing) looks like: our problem, never a reason to sign someone out.
+const authFailed = (error: AuthError) => new Error(`Verifying the token failed: ${error.name} ${error.status ?? ''} ${error.message}`)
+
+const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)
+
+// The login a token belongs to, or null if the token is refused. The signature and expiry are
+// checked locally against Auth's published keys (Auth is asked only when that can't be done), and
+// the session it names must still be live, so signing out or deleting the login takes effect at once.
+async function verifiedLogin(token: string): Promise<{ id: string; email: string | null } | null> {
+  let result
+  try {
+    result = await service.auth.getClaims(token)
+  } catch (e) {
+    // Checking the signature of a token whose algorithm is unknown, or doesn't fit its key, throws
+    // instead of reporting. That is a bad token. Anything else thrown is our failure.
+    if (e instanceof DOMException || (e instanceof Error && e.message === 'Invalid alg claim')) return null
+    throw e
+  }
+  const { data, error } = result
+  if (error) {
+    if (tokenRefused(error)) return null
+    throw authFailed(error)
+  }
+  const claims = data?.claims
+  if (!claims || !isUuid(claims.sub) || !isUuid(claims.session_id)) return null
+  if (signedInWithSupabasePassword(claims)) return null
+  const [login] = await sql`
+    select u.id, u.email from auth.sessions s join auth.users u on u.id = s.user_id
+    where s.id = ${claims.session_id}::uuid and s.user_id = ${claims.sub}::uuid
+      and (s.not_after is null or s.not_after > now())
+      and u.deleted_at is null and (u.banned_until is null or u.banned_until <= now())`
+  return login ? { id: login.id as string, email: login.email as string | null } : null
+}
+
+// Verifies the bearer token and finds the Person it belongs to: by auth user id, else by a
+// *verified* email (linking the two), else a new Person for a verified email nobody has used. An
+// unverified email never attaches to, or claims, a Person: otherwise anyone could take over an
+// invited person's account and their gift threads by signing up with their address.
 export async function requireViewer(c: Context): Promise<Person> {
   const token = bearerToken(c)
   if (!token) throw unauthorized()
-  const { data, error } = await service.auth.getUser(token)
-  // Only Auth saying the token is bad signs someone out. An outage, a timeout, its rate limit or
-  // anything else is our failure, not theirs, and surfaces as a 500.
-  if (error && !tokenRefused(error)) {
-    throw new Error(`Verifying the token failed: ${error.name} ${error.status ?? ''} ${error.message}`)
-  }
-  const user = data?.user
-  // The server verified the token above, so its claims can be trusted.
-  if (error || !user || signedInWithSupabasePassword(token)) throw unauthorized()
+  const login = await verifiedLogin(token)
+  if (!login) throw unauthorized()
 
-  const linked = await Person.findByAuthUser(user.id)
+  const linked = await Person.findByAuthUser(login.id)
   if (linked) {
     // The login and the person must still name the same address.
-    if (!user.email || user.email.toLowerCase() !== linked.email?.toLowerCase()) throw unauthorized()
+    if (!login.email || login.email.toLowerCase() !== linked.email?.toLowerCase()) throw unauthorized()
     return linked
   }
+
+  // A first sign-in: the full login, with its identities, comes from Auth.
+  const { data, error } = await service.auth.getUser(token)
+  if (error && !tokenRefused(error)) throw authFailed(error)
+  const user = data?.user
+  if (error || !user || user.id !== login.id) throw unauthorized()
 
   if (!user.email || !user.email_confirmed_at) throw unauthorized()
   const existing = await Person.findByEmail(user.email)

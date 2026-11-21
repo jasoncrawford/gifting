@@ -7,23 +7,27 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The whole job takes about 10 minutes. Going well past that means something got slow: look, don't raise it.
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-      - uses: supabase/setup-cli@v1
-        with:
-          version: 2.78.1
-      - name: Start Supabase
-        run: supabase start
       - run: npm ci
-      - run: npm test
+      # The quick checks first, so a mistake fails in a minute rather than after the slow tests.
+      - run: npm run test:unit
       - run: npm run typecheck
       - name: Build
         run: npx env-cmd -f .env.test npm run build
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.78.1
+      # Only what the app uses: database, Auth, Storage, Realtime and the REST API.
+      - name: Start Supabase
+        run: supabase start -x studio,edge-runtime,logflare,vector,postgres-meta,imgproxy,mailpit,supavisor
+      - run: npm run test:integration
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - name: Upload test output

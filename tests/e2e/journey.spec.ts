@@ -310,7 +310,8 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
 
   // --- The next digest, run on a fixed clock the morning after.
   const tomorrow = new Date(`${addDays(today(new Date()), 1)}T15:00:00Z`)
-  await runDigests(tomorrow)
+  // Only this test's event: other tests run alongside on the same database.
+  await runDigests(tomorrow, { eventIds: [eventId] })
   await runOutbox(tomorrow)
   await backgroundSettled()
   const digestOf = async (address: string) => (await mailsTo(address)).filter((m) => m.subject === "What's new in Christmas")
@@ -394,7 +395,8 @@ test('a four-year-old who only gets gifts is never emailed and cannot get in, on
   await expectAccessible(page)
 
   const tomorrow = new Date(`${addDays(today(new Date()), 1)}T15:00:00Z`)
-  await runDigests(tomorrow)
+  // Only this test's event: other tests run alongside on the same database.
+  await runDigests(tomorrow, { eventIds: [eventId] })
   await runOutbox(tomorrow)
   await backgroundSettled()
   await waitForEmailTo(benEmail, 2)
