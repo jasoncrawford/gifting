@@ -203,7 +203,7 @@ test.describe('home and events', () => {
     await atBothSizes(page, 'people panel', async () => {
       await page.goto(`/events/${f.eventId}`)
       await page.getByRole('region', { name: 'People' }).getByText(/^People \(/).click()
-      await expect(page.getByRole('button', { name: 'Remove Raj' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'More actions for Raj' })).toBeVisible()
     })
     await signInAs(page, f.people.ruth)
     await atBothSizes(page, 'leave dialog', async () => {

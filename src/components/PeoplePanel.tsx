@@ -3,8 +3,10 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
 import type { EventDetail, Member } from '../lib/events'
+import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { FormError } from './FormError'
+import { IdeaMenu, type MenuItem } from './IdeaMenu'
 import { Modal } from './Modal'
 import './PeoplePanel.css'
 
@@ -26,6 +28,13 @@ function togglesFor(m: Member, isSelf: boolean, viewerIsCreator: boolean) {
   }
 }
 
+// Why a toggle can't be changed, for its tooltip.
+function lockedWhy(m: Member, isSelf: boolean) {
+  if (m.getsGifts !== m.participates) return 'One of these has to stay on. To take someone off the event, remove them.'
+  if (!m.participates) return 'They need an email address to take part.'
+  return isSelf ? 'To step back, leave the event.' : 'Only the person who made the event can change this.'
+}
+
 // Who is on the event: a short list, with the changes the viewer is allowed to make.
 export function PeoplePanel({ event, viewerId }: Props) {
   const queryClient = useQueryClient()
@@ -38,7 +47,9 @@ export function PeoplePanel({ event, viewerId }: Props) {
 
   useEffect(() => {
     if (!focusKey) return
-    const el = root.current?.querySelector<HTMLElement>(`[data-focus-key="${focusKey}"]`)
+    const found = root.current?.querySelector<HTMLElement>(`[data-focus-key="${focusKey}"]`)
+    // A wrapper marks where focus goes; the control inside it takes it.
+    const el = found && !found.matches('button, input, [tabindex]') ? found.querySelector<HTMLElement>('button') : found
     if (el) {
       el.focus()
       setFocusKey(null)
@@ -70,6 +81,23 @@ export function PeoplePanel({ event, viewerId }: Props) {
       setFocusKey(`person-${person.id}`)
   }
 
+  const toggle = (m: Member, field: 'getsGifts' | 'participates', label: string, enabled: boolean, why: string) => {
+    const name = m.person.name
+    const on = m[field]
+    return (
+      <label className={`pp-toggle${on ? ' pp-toggle-on' : ''}`} title={enabled ? undefined : why}>
+        <input
+          type="checkbox"
+          aria-label={`${name} ${label.toLowerCase()}`}
+          checked={on}
+          disabled={!enabled}
+          onChange={(e) => void patch(m.person.id, { [field]: e.target.checked })}
+        />
+        <span aria-hidden="true">{label}</span>
+      </label>
+    )
+  }
+
   return (
     <section ref={root} className="people-panel" aria-label="People">
       <details>
@@ -80,16 +108,26 @@ export function PeoplePanel({ event, viewerId }: Props) {
               const isSelf = m.person.id === viewerId
               const can = togglesFor(m, isSelf, event.viewerIsCreator)
               const name = m.person.name
+              const items: MenuItem[] = []
+              if (m.canCorrectName) items.push({ label: 'Correct name', onSelect: () => setRenaming({ id: m.person.id, name }) })
+              if (event.viewerIsCreator && !isSelf) items.push({ label: 'Remove from event', onSelect: () => void remove(m.person.id) })
               return (
-                <li key={m.person.id} className="people-panel-row">
+                <li key={m.person.id} className="pp-row">
+                  <Avatar person={m.person} size={36} />
                   {renaming?.id === m.person.id ? (
                     <form
-                      className="people-panel-rename"
+                      className="pp-rename"
                       onSubmit={async (e) => {
                         e.preventDefault()
                         if (renaming.name.trim() && (await patch(m.person.id, { name: renaming.name.trim() }))) {
                           setRenaming(null)
-                          setFocusKey(`correct-${m.person.id}`)
+                          setFocusKey(`menu-${m.person.id}`)
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Escape') {
+                          setRenaming(null)
+                          setFocusKey(`menu-${m.person.id}`)
                         }
                       }}
                     >
@@ -106,49 +144,17 @@ export function PeoplePanel({ event, viewerId }: Props) {
                     </form>
                   ) : (
                     <>
-                      <span className="people-panel-name" tabIndex={-1} data-focus-key={`person-${m.person.id}`}>
+                      <span className="pp-name" tabIndex={-1} data-focus-key={`person-${m.person.id}`}>
                         {name}
-                        {isSelf && ' (you)'}
+                        {isSelf && <span className="pp-you"> (you)</span>}
                       </span>
-                      <div className="people-panel-controls">
-                        {can.gets && (
-                          <label className="people-panel-toggle">
-                            <input
-                              type="checkbox"
-                              aria-label={`${name} gets gifts`}
-                              checked={m.getsGifts}
-                              onChange={(e) => void patch(m.person.id, { getsGifts: e.target.checked })}
-                            />
-                            <span>Gets gifts</span>
-                          </label>
-                        )}
-                        {can.participates && (
-                          <label className="people-panel-toggle">
-                            <input
-                              type="checkbox"
-                              aria-label={`${name} participates`}
-                              checked={m.participates}
-                              onChange={(e) => void patch(m.person.id, { participates: e.target.checked })}
-                            />
-                            <span>Participates</span>
-                          </label>
-                        )}
-                        {m.canCorrectName && (
-                          <Button variant="quiet" aria-label={`Correct name for ${name}`} data-focus-key={`correct-${m.person.id}`} onClick={() => setRenaming({ id: m.person.id, name })}>
-                            Correct name
-                          </Button>
-                        )}
-                        {event.viewerIsCreator && !isSelf && (
-                          <Button variant="quiet" aria-label={`Remove ${name}`} onClick={() => void remove(m.person.id)}>
-                            Remove
-                          </Button>
-                        )}
-                        {isSelf && (
-                          <Button variant="quiet" data-focus-key="leave" onClick={() => setLeaving(true)}>
-                            Leave this event
-                          </Button>
-                        )}
+                      <div className="pp-toggles">
+                        {toggle(m, 'getsGifts', 'Gets gifts', can.gets, lockedWhy(m, isSelf))}
+                        {toggle(m, 'participates', 'Participates', can.participates, lockedWhy(m, isSelf))}
                       </div>
+                      <span className="pp-menu" data-focus-key={`menu-${m.person.id}`}>
+                        <IdeaMenu title={name} items={items} />
+                      </span>
                     </>
                   )}
                 </li>
@@ -161,10 +167,12 @@ export function PeoplePanel({ event, viewerId }: Props) {
               <h3>Removed</h3>
               <ul className="people-panel-list">
                 {event.removedMembers.map((removed) => (
-                  <li key={removed.person.id} className="people-panel-row">
-                    <span className="people-panel-name">{removed.person.name}</span>
+                  <li key={removed.person.id} className="pp-row pp-row-removed">
+                    <Avatar person={removed.person} size={36} />
+                    <span className="pp-name">{removed.person.name}</span>
                     <Button
-                      variant="quiet"
+                      variant="secondary"
+                      className="pp-add-back"
                       aria-label={`Add back ${removed.person.name}`}
                       data-focus-key={`add-back-${removed.person.id}`}
                       onClick={() => void addBack(removed)}
@@ -177,6 +185,11 @@ export function PeoplePanel({ event, viewerId }: Props) {
             </div>
           )}
           <FormError>{error}</FormError>
+          <div className="people-panel-foot">
+            <Button variant="quiet" data-focus-key="leave" onClick={() => setLeaving(true)}>
+              Leave this event
+            </Button>
+          </div>
         </div>
       </details>
       {leaving && (

@@ -577,7 +577,8 @@ for (const { label, size } of VIEWPORTS) {
       await expectNoHorizontalScroll(page)
 
       // The creator removes someone and brings them back.
-      await panel.getByRole('button', { name: 'Remove Raj' }).click()
+      await panel.getByRole('button', { name: 'More actions for Raj' }).click()
+      await panel.getByRole('button', { name: 'Remove from event' }).click()
       await expect(card(page, 'Raj')).toHaveCount(0)
       await panel.getByRole('button', { name: 'Add back Raj' }).click()
       // He comes back as he was: still getting gifts, still taking part.
@@ -587,29 +588,36 @@ for (const { label, size } of VIEWPORTS) {
       await expect(panel.getByText('Alex (you)')).toBeVisible()
 
       // Zoe gets gifts but has no email address: she comes back too, with her card.
-      await panel.getByRole('button', { name: 'Remove Zoe' }).click()
+      await panel.getByRole('button', { name: 'More actions for Zoe' }).click()
+      await panel.getByRole('button', { name: 'Remove from event' }).click()
       await expect(card(page, 'Zoe')).toHaveCount(0)
       await expect(panel.getByRole('button', { name: 'Add back Zoe' })).toBeFocused()
       await panel.getByRole('button', { name: 'Add back Zoe' }).click()
       await expect(card(page, 'Zoe')).toBeVisible()
-      // (Her toggle isn't offered: gets gifts is the only thing she has on.)
+      // Her toggle can't be changed: gets gifts is the only thing she has on.
+      await expect(panel.getByLabel('Zoe gets gifts')).toBeDisabled()
       await expect(panel.getByText('Zoe', { exact: true })).toBeFocused()
       await expect(panel.getByRole('button', { name: 'Add back Zoe' })).toHaveCount(0)
       await expect(panel.getByRole('alert')).toHaveCount(0)
 
       // Zoe has never signed in, so anyone may correct her name.
-      await panel.getByRole('button', { name: 'Correct name for Zoe' }).click()
+      await panel.getByRole('button', { name: 'More actions for Zoe' }).click()
+      await panel.getByRole('button', { name: 'Correct name' }).click()
       await panel.getByLabel('Name for Zoe').fill('Zoe B.')
       await panel.getByRole('button', { name: 'Save name' }).click()
       await expect(card(page, 'Zoe B.')).toBeVisible()
-      await expect(panel.getByRole('button', { name: 'Correct name for Zoe B.' })).toBeFocused()
+      await expect(panel.getByRole('button', { name: 'More actions for Zoe B.' })).toBeFocused()
       await expectAccessible(page)
 
       const sam = await second(browser, f.people.sam, `/events/${f.eventId}`)
       const samPanel = sam.page.getByRole('region', { name: 'People' })
       await samPanel.getByText(/^People \(/).click()
       await expect(samPanel.getByText('Nora', { exact: true })).toBeVisible()
-      await expect(samPanel.getByRole('button', { name: /^Remove / })).toHaveCount(0)
+      // Others can correct a name but can't remove anyone or stop them taking part.
+      await samPanel.getByRole('button', { name: 'More actions for Zoe B.' }).click()
+      await expect(samPanel.getByRole('button', { name: 'Correct name' })).toBeVisible()
+      await expect(samPanel.getByRole('button', { name: 'Remove from event' })).toHaveCount(0)
+      await expect(samPanel.getByLabel('Raj participates')).toBeDisabled()
       await sam.context.close()
     })
 
