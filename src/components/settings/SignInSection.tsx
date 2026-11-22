@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { api, ApiError, setEndingSessionOnPurpose } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { signInPath } from '../../lib/nextPath'
-import { signOut, type Account } from '../../lib/session'
+import type { Account } from '../../lib/session'
 import { supabase } from '../../lib/supabase'
 import { Button } from '../Button'
 import { FormError } from '../FormError'
@@ -109,23 +109,20 @@ function PasswordChange({ token, person, onSpent, onExpired }: ChangeProps) {
     if (password.length < MIN_PASSWORD) return setFieldError(`Use at least ${MIN_PASSWORD} characters.`)
     // Changing the password ends every session; the new ones arrive with the answer.
     setEndingSessionOnPurpose(true)
-    try {
-      const result = await run(() =>
-        api<Partial<Tokens> & { signInAgain?: boolean }>('/api/account/password', { method: 'POST', json: { sensitiveToken: token, password } }),
-      )
-      if (!result) return
-      if (result.access_token && result.refresh_token) {
-        const { error: sessionError } = await supabase.auth.setSession({ access_token: result.access_token, refresh_token: result.refresh_token })
-        if (!sessionError) {
-          await queryClient.invalidateQueries({ queryKey: ['account'] })
-          return onSpent('Your password is saved.')
-        }
+    const result = await run(() =>
+      api<Partial<Tokens> & { signInAgain?: boolean }>('/api/account/password', { method: 'POST', json: { sensitiveToken: token, password } }),
+    )
+    if (!result) return setEndingSessionOnPurpose(false)
+    if (result.access_token && result.refresh_token) {
+      const { error: sessionError } = await supabase.auth.setSession({ access_token: result.access_token, refresh_token: result.refresh_token })
+      if (!sessionError) {
+        setEndingSessionOnPurpose(false)
+        await queryClient.invalidateQueries({ queryKey: ['account'] })
+        return onSpent('Your password is saved.')
       }
-      navigate(signInPath('/settings'), { replace: true, state: { passwordChanged: true } })
-      await signOut()
-    } finally {
-      setEndingSessionOnPurpose(false)
     }
+    // The sign-in page ends the old session once it is showing (see SignIn).
+    navigate(signInPath('/settings'), { replace: true, state: { passwordChanged: true } })
   }
   return (
     <form onSubmit={submit} noValidate aria-labelledby="change-password">
@@ -153,14 +150,10 @@ function DeleteAccount({ token, onExpired }: ChangeProps) {
   const [asking, setAsking] = useState(false)
   async function remove() {
     setEndingSessionOnPurpose(true)
-    try {
-      const done = await run(() => api('/api/account', { method: 'DELETE', json: { sensitiveToken: token } }))
-      if (!done) return
-      navigate('/sign-in', { replace: true, state: { accountDeleted: true } })
-      await signOut()
-    } finally {
-      setEndingSessionOnPurpose(false)
-    }
+    const done = await run(() => api('/api/account', { method: 'DELETE', json: { sensitiveToken: token } }))
+    if (!done) return setEndingSessionOnPurpose(false)
+    // The sign-in page ends the session once it is showing (see SignIn).
+    navigate('/sign-in', { replace: true, state: { accountDeleted: true } })
   }
   return (
     <div className="settings-block" role="group" aria-labelledby="delete-account">

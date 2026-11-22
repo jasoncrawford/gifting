@@ -1,8 +1,9 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams, Link } from 'react-router-dom'
-import { api } from '../lib/api'
+import { api, setEndingSessionOnPurpose } from '../lib/api'
 import { messageFor } from '../lib/errors'
 import { nextPath } from '../lib/nextPath'
+import { signOut } from '../lib/session'
 import { supabase } from '../lib/supabase'
 import { AuthCard } from '../components/AuthCard'
 import { Button } from '../components/Button'
@@ -17,6 +18,13 @@ export function SignIn() {
   const next = nextPath(useSearchParams()[0].get('next'))
   const navigate = useNavigate()
   const arrivedWith = (useLocation().state ?? {}) as { accountDeleted?: boolean; passwordChanged?: boolean }
+  // Deleting the account or changing the password ended the session on the server, and the old one is
+  // signed out here, only once this page shows. Signing out on the way, while settings was still on
+  // screen, could send the person to sign in from there instead, without this page's message.
+  const endsSession = !!(arrivedWith.accountDeleted || arrivedWith.passwordChanged)
+  useEffect(() => {
+    if (endsSession) void signOut().finally(() => setEndingSessionOnPurpose(false))
+  }, [endsSession])
   const [usePassword, setUsePassword] = useState(false)
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
