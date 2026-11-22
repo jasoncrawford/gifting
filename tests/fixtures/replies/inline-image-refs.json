@@ -1,0 +1,6 @@
+{
+  "client": "Outlook with inline image references and control characters",
+  "text": "Here it is [image: boots.png]\r\n[cid:image001.png@01D9A1B2.3C4D5E60]\r\nlooks good\u0000\u0007 to me cid:image002.png@01D9A1B2\r\n",
+  "html": null,
+  "expected": "Here it is\nlooks good to me"
+}

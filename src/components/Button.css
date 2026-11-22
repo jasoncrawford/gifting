@@ -1,0 +1,43 @@
+.button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 24px;
+  border: 2px solid transparent;
+  border-radius: 24px;
+  font: 700 16px var(--font-body);
+  text-decoration: none;
+  cursor: pointer;
+  transition: background-color 0.15s;
+}
+
+.button-primary {
+  background: var(--pine);
+  color: var(--white);
+}
+.button-primary:hover {
+  background: var(--deep-pine);
+}
+
+.button-secondary {
+  background: var(--white);
+  border-color: var(--pine);
+  color: var(--pine);
+}
+.button-secondary:hover {
+  background: var(--calm);
+}
+
+.button-quiet {
+  padding: 0 12px;
+  background: transparent;
+  color: var(--pine);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}

@@ -1,0 +1,76 @@
+.idea {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+/* One column: the idea's details, then the conversation. */
+.idea > * {
+  width: 100%;
+  max-width: 760px;
+}
+.idea-head {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.idea-head-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+.idea-head-row .idea-title {
+  flex: 1 1 auto;
+}
+.idea-head-row .idea-menu {
+  margin-top: 2px;
+}
+.idea-for {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ink-muted);
+  font-size: 18px;
+}
+.idea-explainer {
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--soft-pink);
+  font-weight: 500;
+}
+.idea-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.idea-section h2 {
+  font-size: 26px;
+}
+.idea-thread {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.idea-empty {
+  color: var(--ink-set-aside);
+}
+.idea-gone {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 16px 20px;
+  border-radius: 18px;
+  background: var(--butter);
+}
+.idea-gone p:first-child {
+  font: 800 22px var(--font-heading);
+}
+.idea-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--ribbon-text);
+  font-weight: 600;
+}

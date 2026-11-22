@@ -1,0 +1,6 @@
+{
+  "client": "Plain text with a signature block",
+  "text": "Count me in for half.\n\n-- \nSam Lee\nSent from my iPad\n\nOn Tue, Nov 3, 2026 at 4:12 PM Ruth via Under Wraps <notifications@mail.localhost> wrote:\n> Priya can't see this\n",
+  "html": null,
+  "expected": "Count me in for half."
+}

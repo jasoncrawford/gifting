@@ -1,0 +1,6 @@
+{
+  "client": "Gmail (web), plain text part",
+  "text": "Sounds good, I'll order the grey one tonight.\n\nAlso, can we split the cost with Dana?\n\nOn Tue, Nov 3, 2026 at 4:12 PM Ruth via Under Wraps <notifications@mail.localhost> wrote:\n\n> Priya can't see this\n>\n> Ruth commented\n> The grey one from that shop on Main Street.\n>\n> Reply to this email to add a comment.\n> Open in Under Wraps: https://app.example.test/l/abc123\n> You're getting this because you follow this idea or are down to give it.\n> Stop emails about this idea: https://app.example.test/u/def456\n> Stop all email from Under Wraps: https://app.example.test/u/ghi789\n",
+  "html": null,
+  "expected": "Sounds good, I'll order the grey one tonight.\n\nAlso, can we split the cost with Dana?"
+}

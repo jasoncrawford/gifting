@@ -1,0 +1,39 @@
+.sortable {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.sortable-row {
+  position: relative;
+}
+.sortable-row-lifted {
+  z-index: 3;
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--ink) 25%, transparent);
+  background: var(--white);
+  border-radius: 12px;
+}
+.grip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  cursor: grab;
+  /* Panning is left alone until the hold has picked the row up. */
+  touch-action: manipulation;
+}
+.grip-spacer {
+  flex: none;
+  width: 44px;
+  height: 44px;
+}
+.grip:active {
+  cursor: grabbing;
+}

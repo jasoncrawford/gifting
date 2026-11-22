@@ -1,0 +1,29 @@
+.inline-add {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.inline-add label {
+  display: block;
+}
+.inline-add input {
+  width: 100%;
+  min-height: 48px;
+  padding: 0 16px;
+  border: 1.5px dashed var(--edge);
+  border-radius: 14px;
+  background: var(--calm);
+  color: var(--ink);
+  font: 500 16px var(--font-body);
+}
+.inline-add input::placeholder {
+  color: var(--ink-muted);
+}
+.inline-add-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ribbon-text);
+  font-size: 15px;
+}

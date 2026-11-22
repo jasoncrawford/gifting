@@ -1,0 +1,113 @@
+/* A row in any list of ideas. The grip and the menu sit level with the title; the decision sits
+   at the right, or, in a narrow list, under the line about the idea. */
+.list-row {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+  grid-template-areas:
+    'grip title decision menu'
+    'grip meta decision menu';
+  column-gap: 6px;
+  align-items: center;
+  padding: 2px 0 4px;
+  border-top: 1px solid var(--hairline);
+}
+.sortable > li:first-child .list-row {
+  border-top: 0;
+}
+.list-row-plain {
+  grid-template-columns: minmax(0, 1fr) auto 44px;
+  grid-template-areas:
+    'title decision menu'
+    'meta decision menu';
+  padding-left: 8px;
+}
+.list-row-grip {
+  grid-area: grip;
+  align-self: start;
+}
+.list-row-menu {
+  grid-area: menu;
+  align-self: start;
+}
+/* The link is the full 44px a finger needs; the line under it tucks up into its padding. */
+.list-row-title {
+  grid-area: title;
+  justify-self: start;
+  max-width: 100%;
+  padding: 11px 0;
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+  text-decoration: none;
+}
+.list-row-title:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.list-row-sunk .list-row-title {
+  color: var(--ink-set-aside);
+  font-weight: 600;
+  text-decoration: line-through;
+}
+.list-row-meta {
+  grid-area: meta;
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: -9px;
+  padding-bottom: 8px;
+  color: var(--ink-muted);
+  font-size: 14px;
+  line-height: 20px;
+}
+.list-row-meta:empty {
+  display: none;
+}
+.list-row-decision {
+  grid-area: decision;
+  align-self: start;
+  justify-self: end;
+  min-width: 0;
+  max-width: 220px;
+}
+
+@container idea-list (max-width: 460px) {
+  .list-row {
+    grid-template-columns: 44px minmax(0, 1fr) 44px;
+    grid-template-areas:
+      'grip title menu'
+      'grip meta menu'
+      'grip decision menu';
+  }
+  .list-row-plain {
+    grid-template-columns: minmax(0, 1fr) 44px;
+    grid-template-areas:
+      'title menu'
+      'meta menu'
+      'decision menu';
+  }
+  .list-row-decision {
+    justify-self: start;
+    max-width: 100%;
+    margin-top: -6px;
+  }
+}
+
+.tag {
+  padding: 0 8px;
+  border-radius: 999px;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tag-own {
+  background: var(--butter);
+}
+.tag-mind {
+  background: var(--lilac);
+}

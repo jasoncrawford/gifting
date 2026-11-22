@@ -1,0 +1,6 @@
+{
+  "client": "Outlook on the web, HTML only",
+  "text": null,
+  "html": "<html><head><meta http-equiv=\"Content-Type\" content=\"text/html; charset=utf-8\"><style type=\"text/css\">p {margin:0}</style></head><body><div style=\"font-family:Aptos,Arial;font-size:12pt\">I can pick it up on Saturday.</div><div id=\"appendonsend\"></div><hr style=\"display:inline-block;width:98%\" tabindex=\"-1\"><div id=\"divRplyFwdMsg\" dir=\"ltr\"><font face=\"Calibri, sans-serif\" style=\"font-size:11pt\" color=\"#000000\"><b>From:</b> Ruth via Under Wraps &lt;notifications@mail.localhost&gt;<br><b>Sent:</b> Tuesday, November 3, 2026 4:12 PM<br><b>To:</b> Sam<br><b>Subject:</b> Gift idea for Priya: Hiking boots</font><div>&nbsp;</div></div><div><p>Priya can't see this</p><p>Reply to this email to add a comment.</p></div></body></html>",
+  "expected": "I can pick it up on Saturday."
+}

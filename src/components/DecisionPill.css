@@ -1,0 +1,51 @@
+.pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 32px;
+  padding: 3px 12px;
+  border: 1.5px solid var(--ink);
+  border-radius: 16px;
+  font: 700 14px/1.2 var(--font-body);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.pill svg {
+  flex: none;
+}
+.pill-considering {
+  background: var(--white);
+  color: var(--ink);
+  border-color: var(--edge);
+}
+.pill-yes {
+  background: var(--pine);
+  color: var(--white);
+  border-color: var(--pine);
+}
+.pill-no {
+  background: transparent;
+  color: var(--ink-set-aside);
+  border-color: var(--hairline);
+}
+.pill-button {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.pill-button:hover .pill {
+  filter: brightness(0.94);
+}
+.pill-button:focus-visible {
+  outline: none;
+}
+.pill-button:focus-visible .pill {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}

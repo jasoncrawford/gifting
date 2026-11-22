@@ -1,0 +1,123 @@
+.bubble-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    'avatar bubble'
+    '. tools';
+  column-gap: 10px;
+  justify-items: start;
+}
+.bubble-row > .avatar {
+  grid-area: avatar;
+  align-self: end;
+}
+.bubble {
+  grid-area: bubble;
+}
+/* Small and quiet, under the bubble: only its author sees them. */
+.bubble-tools {
+  grid-area: tools;
+  display: flex;
+  /* Each is a full 44px target; the margins keep that from spacing the thread out. */
+  margin: -8px 0 -10px 2px;
+}
+.bubble-tool {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 13px var(--font-body);
+  cursor: pointer;
+}
+.bubble-tool:hover {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.bubble {
+  min-width: 0;
+  max-width: 100%;
+  padding: 12px 16px;
+  border-radius: 20px 20px 20px 6px;
+  background: color-mix(in srgb, var(--bubble-tint) 38%, var(--white));
+}
+.bubble-note {
+  padding: 14px 18px;
+  border-radius: 22px 22px 22px 6px;
+}
+.bubble-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+}
+.bubble-head time,
+.bubble-edited {
+  color: var(--ink-set-aside);
+  font-size: 14px;
+  line-height: 24px;
+}
+.bubble-text {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.bubble-text a {
+  color: var(--ink);
+  font-weight: 700;
+}
+.bubble-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.bubble-photos img {
+  width: 280px;
+  max-width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: contain;
+  border-radius: 12px;
+  background: var(--white);
+}
+.bubble-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 4px;
+  margin-top: 4px;
+}
+.bubble-edit,
+.bubble-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+.bubble-confirm {
+  font-weight: 600;
+}
+.bubble-edit textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid var(--edge);
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+  font: 400 16px var(--font-body);
+  resize: vertical;
+}
+.bubble-link {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  font: 700 15px var(--font-body);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}

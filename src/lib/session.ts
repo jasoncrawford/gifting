@@ -1,0 +1,57 @@
+import { useQuery } from '@tanstack/react-query'
+import { useSyncExternalStore } from 'react'
+import { api } from './api'
+import { queryClient } from './queryClient'
+import { supabase } from './supabase'
+
+export type Account = {
+  id: string
+  name: string
+  email: string
+  photoUrl: string | null
+  emailPreferences: { allEmailOff: boolean }
+  emailStatus: 'ok' | 'bounced' | 'complained'
+  hasPassword: boolean
+  googleConnected: boolean
+  photoPromptedAt: string | null
+  eventPhotoPromptedAt: string | null
+}
+
+export const accountQuery = {
+  queryKey: ['account'],
+  queryFn: () => api<Account>('/api/account'),
+}
+
+// undefined until the stored session has been read; then the signed-in user's id, or null.
+let userId: string | null | undefined
+const listeners = new Set<() => void>()
+
+supabase.auth.onAuthStateChange((_event, session) => {
+  const next = session?.user.id ?? null
+  // Whatever was cached belongs to the previous person.
+  if (userId !== undefined && userId !== next) queryClient.clear()
+  userId = next
+  listeners.forEach((l) => l())
+})
+
+const subscribe = (l: () => void) => {
+  listeners.add(l)
+  return () => listeners.delete(l)
+}
+const snapshot = () => userId
+
+export type SessionStatus = 'loading' | 'signedOut' | 'signedIn' | 'error'
+
+export function useSession(): { person: Account | null; status: SessionStatus; retry: () => void } {
+  const who = useSyncExternalStore(subscribe, snapshot)
+  const account = useQuery({ ...accountQuery, enabled: !!who })
+  const retry = () => void account.refetch()
+  if (who === undefined) return { person: null, status: 'loading', retry }
+  if (who === null) return { person: null, status: 'signedOut', retry }
+  if (account.data) return { person: account.data, status: 'signedIn', retry }
+  return { person: null, status: account.isError ? 'error' : 'loading', retry }
+}
+
+export async function signOut(): Promise<void> {
+  await supabase.auth.signOut({ scope: 'local' })
+}

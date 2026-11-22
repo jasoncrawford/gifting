@@ -1,0 +1,6 @@
+{
+  "client": "Broken HTML: a stray close of an ancestor inside the quote",
+  "text": null,
+  "html": "<div>Yes.</div><div><blockquote>The grey one.</div>Still the quote.</blockquote>",
+  "expected": "Yes."
+}

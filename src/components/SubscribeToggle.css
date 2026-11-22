@@ -1,0 +1,27 @@
+.subscribe {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 20px;
+  border-radius: 24px;
+  background: var(--white);
+}
+.subscribe-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.subscribe-row input {
+  flex: 0 0 24px;
+  width: 24px;
+  height: 24px;
+  accent-color: var(--pine);
+}
+.subscribe-note {
+  color: var(--ink-set-aside);
+  font-size: 15px;
+}

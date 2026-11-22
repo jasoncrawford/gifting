@@ -1,0 +1,194 @@
+.people-panel {
+  background: var(--white);
+  border-radius: 20px;
+  container: people-panel / inline-size;
+}
+.people-panel summary {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 20px;
+  font: 800 18px var(--font-heading);
+  cursor: pointer;
+}
+.people-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 0 20px 16px;
+}
+.people-panel-body h3 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--ink-muted);
+}
+.people-panel-removed {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* One grid for every row, so the toggles line up in columns whoever's row it is. */
+.people-panel-list {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto auto 44px;
+  column-gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pp-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 60px;
+  border-top: 1px solid var(--hairline);
+}
+.pp-name {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.pp-you {
+  font-weight: 400;
+  color: var(--ink-muted);
+}
+.pp-toggles {
+  display: contents;
+}
+.pp-menu {
+  grid-column: 5;
+}
+
+/* A toggle reads as a chip: mint and ticked when on, outlined when off, plain text when it can't be changed. */
+.pp-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 1.5px solid var(--edge);
+  border-radius: 22px;
+  background: var(--white);
+  font: 600 15px var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pp-toggle input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+}
+.pp-toggle:hover:not(:has(input:disabled)) {
+  background: var(--calm);
+}
+.pp-toggle-on {
+  border-color: var(--pine);
+  background: var(--mint);
+}
+.pp-toggle-on:hover:not(:has(input:disabled)) {
+  background: color-mix(in srgb, var(--mint) 80%, var(--pine));
+}
+.pp-toggle-on span::before {
+  content: '✓ ';
+}
+.pp-toggle:has(input:focus-visible) {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.pp-toggle:has(input:disabled) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-weight: 500;
+  cursor: default;
+}
+.pp-toggle-on:has(input:disabled) {
+  background: var(--calm);
+  color: var(--ink);
+}
+.pp-toggle:not(.pp-toggle-on):has(input:disabled) span {
+  text-decoration: line-through;
+  text-decoration-color: var(--edge);
+}
+
+.pp-row-removed .avatar {
+  opacity: 0.55;
+}
+.pp-row-removed .pp-name {
+  font-weight: 600;
+  color: var(--ink-set-aside);
+}
+.pp-add-back {
+  grid-column: 3 / -1;
+  justify-self: end;
+}
+
+.pp-rename {
+  grid-column: 2 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+}
+.pp-rename label {
+  flex: 1 1 160px;
+}
+.pp-rename input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 2px solid var(--edge);
+  border-radius: 12px;
+  font: 700 16px var(--font-body);
+}
+
+.people-panel-foot {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+  border-top: 1px solid var(--hairline);
+}
+.people-panel-foot .button-quiet {
+  color: var(--ink-muted);
+  font-weight: 600;
+  font-size: 15px;
+  text-decoration: none;
+}
+.people-panel-foot .button-quiet:hover {
+  text-decoration: underline;
+}
+
+/* Narrow: the toggles move under the name. */
+@container people-panel (max-width: 520px) {
+  .people-panel-list {
+    grid-template-columns: 36px minmax(0, 1fr) 44px;
+  }
+  .pp-row {
+    padding: 8px 0;
+    row-gap: 4px;
+  }
+  .pp-menu {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .pp-toggles {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    grid-column: 2 / -1;
+  }
+  .pp-row-removed {
+    display: flex;
+    gap: 8px;
+  }
+  .pp-row-removed .pp-add-back {
+    margin-left: auto;
+  }
+}

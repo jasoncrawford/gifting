@@ -1,0 +1,104 @@
+import { execFile } from 'node:child_process'
+import { readFile } from 'node:fs/promises'
+import { promisify } from 'node:util'
+import { describe, expect, it } from 'vitest'
+import handler from '../../api/index.js'
+import { loadEnv } from '../../server/env.js'
+
+const read = (path: string) => readFile(new URL(`../../${path}`, import.meta.url), 'utf8')
+
+describe('the Vercel entry', () => {
+  it('exports a handler with .fetch, which @vercel/node calls with a web Request', async () => {
+    // A bare default function is called as listener(req, res) instead, and a Response it returns is never written.
+    expect(typeof (handler as { fetch?: unknown }).fetch).toBe('function')
+    const res = await handler.fetch(new Request('https://example.test/api/health'))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ ok: true })
+  })
+})
+
+describe('what Vercel can run', () => {
+  it('uses Node 22 everywhere', async () => {
+    expect(JSON.parse(await read('package.json')).engines.node).toBe('22.x')
+    expect((await read('.nvmrc')).trim()).toBe('22')
+    expect(await read('.github/workflows/test.yml')).toMatch(/node-version: 22\b/)
+  })
+
+  it('stays on TypeScript 5, whose compiler API @vercel/node needs', async () => {
+    expect(JSON.parse(await read('package.json')).devDependencies.typescript).toMatch(/^[~^]?5\./)
+  })
+
+  it('sets the basic security headers on every path', async () => {
+    const vercel = JSON.parse(await read('vercel.json'))
+    const all = vercel.headers.find((h: { source: string }) => h.source === '/(.*)')
+    expect(Object.fromEntries(all.headers.map((h: { key: string; value: string }) => [h.key, h.value]))).toEqual({
+      'X-Frame-Options': 'DENY',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'same-origin',
+    })
+  })
+})
+
+describe('CI', () => {
+  it('builds, on pull requests to main, with room to finish', async () => {
+    const ci = await read('.github/workflows/test.yml')
+    expect(ci).toMatch(/pull_request:\s+branches: \[main\]/)
+    expect(ci).toMatch(/run: .*npm run build/)
+    expect(ci).toMatch(/timeout-minutes: 20\b/)
+  })
+})
+
+describe('the production bundle', () => {
+  it('keeps local Supabase values out of the files a production build reads', async () => {
+    expect(await read('.env')).not.toMatch(/^VITE_/m)
+    const dev = await read('.env.development')
+    expect(dev).toMatch(/^VITE_SUPABASE_URL=/m)
+    expect(dev).toMatch(/^VITE_SUPABASE_ANON_KEY=/m)
+  })
+
+  it('refuses to build without them, and says which', async () => {
+    const stripped = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('VITE_')))
+    const failure = await promisify(execFile)('npx', ['vite', 'build', '--outDir', '.tmp/never-built'], {
+      cwd: new URL('../../', import.meta.url).pathname,
+      env: stripped,
+    }).then(() => null, (err: { stderr: string; stdout: string }) => err)
+    expect(failure).not.toBeNull()
+    expect(`${failure!.stdout}${failure!.stderr}`).toMatch(/VITE_SUPABASE_URL, VITE_SUPABASE_ANON_KEY/)
+  }, 60_000)
+})
+
+describe('settings needed at startup', () => {
+  const base = {
+    DATABASE_URL: 'postgres://x', SUPABASE_URL: 'http://x', SUPABASE_ANON_KEY: 'a', SUPABASE_SERVICE_KEY: 's',
+    APP_URL: 'https://x.test', MAIL_DOMAIN: 'x.test', MAIL_DRIVER: 'file', CRON_SECRET: 'c', LINK_SECRET: 'l',
+  }
+  const resend = { ...base, MAIL_DRIVER: 'resend', RESEND_API_KEY: 'k', RESEND_WEBHOOK_SECRET: 'w' }
+  const without = (source: Record<string, string>, name: string) =>
+    Object.fromEntries(Object.entries(source).filter(([k]) => k !== name))
+
+  it('needs both Resend settings for the resend driver, and neither for the file driver', () => {
+    expect(() => loadEnv(resend)).not.toThrow()
+    expect(() => loadEnv(base)).not.toThrow()
+    expect(() => loadEnv(without(resend, 'RESEND_API_KEY'))).toThrow(/RESEND_API_KEY/)
+    expect(() => loadEnv(without(resend, 'RESEND_WEBHOOK_SECRET'))).toThrow(/RESEND_WEBHOOK_SECRET/)
+    expect(() => loadEnv({ ...resend, RESEND_API_KEY: '' })).toThrow(/RESEND_API_KEY/)
+  })
+
+  it('always needs the cron and link secrets', () => {
+    for (const source of [base, resend]) {
+      expect(() => loadEnv(without(source, 'CRON_SECRET'))).toThrow(/CRON_SECRET/)
+      expect(() => loadEnv(without(source, 'LINK_SECRET'))).toThrow(/LINK_SECRET/)
+    }
+  })
+
+  it('rejects an unknown mail driver', () => {
+    expect(() => loadEnv({ ...base, MAIL_DRIVER: 'carrier-pigeon' })).toThrow(/MAIL_DRIVER/)
+  })
+
+  it('defaults the pool to 10 and takes DB_POOL_MAX, refusing nonsense', () => {
+    expect(loadEnv(base).DB_POOL_MAX).toBe(10)
+    expect(loadEnv({ ...base, DB_POOL_MAX: '2' }).DB_POOL_MAX).toBe(2)
+    expect(() => loadEnv({ ...base, DB_POOL_MAX: 'lots' })).toThrow(/DB_POOL_MAX/)
+    expect(() => loadEnv({ ...base, DB_POOL_MAX: '0' })).toThrow(/DB_POOL_MAX/)
+  })
+})

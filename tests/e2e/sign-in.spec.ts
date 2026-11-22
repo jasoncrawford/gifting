@@ -1,0 +1,358 @@
+import { randomUUID } from 'node:crypto'
+import { expect, test, type Page } from '@playwright/test'
+import { service } from '../../server/supabase.js'
+import {
+  emailLinkFor,
+  expectAccessible,
+  expectNoHorizontalScroll,
+  expireLinksOf,
+  lastEmailTo,
+  linkIn,
+  resetRateLimits,
+  seed,
+  setPassword,
+  signInAs,
+  waitForEmailTo,
+} from './helpers.js'
+
+const PHONE = { width: 360, height: 740 }
+const SENT = "If that address has an account, we've sent a link."
+// A 1x1 transparent PNG.
+const PNG = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+  'base64',
+)
+
+test.beforeEach(async () => {
+  await resetRateLimits()
+})
+
+const newAddress = (tag: string) => `${tag}-${randomUUID().slice(0, 8)}@example.test`
+
+async function accountName(page: Page) {
+  return page.getByRole('banner').getByLabel(/^Signed in as /)
+}
+
+test.describe('email links', () => {
+  test('an emailed link signs the person in and lands on its page', async ({ page }) => {
+    const { people } = await seed('christmas')
+    const path = await emailLinkFor(people.ruth, '/events/x')
+    await page.goto(path)
+    await expect(page).toHaveURL(/\/events\/x$/)
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth')
+    // The token is not left in the address bar or history.
+    expect(page.url()).not.toContain('/l/')
+    // Still signed in after a reload.
+    await page.reload()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth')
+  })
+
+  test('a different person already signed in is replaced, with a small notice', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.alex)
+    await expect(page.getByText(/You're now signed in as/)).toHaveCount(0)
+    await page.goto(await emailLinkFor(people.ruth, '/'))
+    await expect(page.getByRole('status').filter({ hasText: "You're now signed in as Ruth" })).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth')
+    // Nothing of the earlier person is left on the page.
+    expect(await page.content()).not.toContain('Alex')
+  })
+
+  test('an unknown link shows the not found page', async ({ page }) => {
+    await page.goto('/l/not-a-real-token')
+    await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+  })
+
+  test('a viewer already signed in as the link owner just opens the page, even if the link expired', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.sam)
+    const path = await emailLinkFor(people.sam, '/events/x')
+    await expireLinksOf(people.sam)
+    await page.goto(path)
+    await expect(page).toHaveURL(/\/events\/x$/)
+    await expect(page.getByText(/expired/)).toHaveCount(0)
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Sam')
+  })
+
+  test('someone else signed in still gets the expired page', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.alex)
+    const path = await emailLinkFor(people.sam, '/events/x')
+    await expireLinksOf(people.sam)
+    await page.goto(path)
+    await expect(page.getByText('This link has expired. We can email you a new one.')).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Alex')
+  })
+
+  test('an expired link offers a new one with a single button, and no address field', async ({ page }) => {
+    const { people } = await seed('christmas')
+    const path = await emailLinkFor(people.sam, '/events/x')
+    await expireLinksOf(people.sam)
+    await page.setViewportSize(PHONE)
+    await page.goto(path)
+    await expect(page.getByText('This link has expired. We can email you a new one.')).toBeVisible()
+    await expect(page.getByRole('textbox')).toHaveCount(0)
+    await expectNoHorizontalScroll(page)
+
+    await page.getByRole('button', { name: 'Email me a new link' }).click()
+    await expect(page.getByText(/on its way/)).toBeVisible()
+    const mail = await waitForEmailTo(people.sam.email!)
+    // The new link opens the same page.
+    await page.goto(new URL(linkIn(mail)).pathname + new URL(linkIn(mail)).search)
+    await expect(page).toHaveURL(/\/events\/x$/)
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Sam')
+  })
+})
+
+test.describe('sign-in page', () => {
+  test('requesting a link says the same thing for any address', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await page.setViewportSize(PHONE)
+    await page.goto('/sign-in')
+    await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
+
+    await page.getByLabel('Email').fill(people.priya.email!)
+    await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    await expect(page.getByText(SENT)).toBeVisible()
+    await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
+    const mail = await waitForEmailTo(people.priya.email!)
+    expect(mail.subject).toContain('sign-in link')
+
+    await page.goto('/sign-in')
+    const stranger = newAddress('nobody')
+    await page.getByLabel('Email').fill(stranger)
+    await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    await expect(page.getByText(SENT)).toBeVisible()
+    expect(await lastEmailTo(stranger)).toBeUndefined()
+  })
+
+  test('the emailed link carries the page the person was heading for', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await page.goto('/settings')
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings$/)
+    await page.getByLabel('Email').fill(people.walt.email!)
+    await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
+    const mail = await waitForEmailTo(people.walt.email!)
+    await page.goto(new URL(linkIn(mail)).pathname + new URL(linkIn(mail)).search)
+    await expect(page).toHaveURL(/\/settings$/)
+  })
+
+  test('password sign-in works, and a wrong password is explained', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await setPassword(people.dana, 'correct horse battery')
+    await page.goto('/sign-in?next=/events/x')
+    await page.getByRole('button', { name: 'Use a password instead' }).click()
+    await page.getByLabel('Email').fill(people.dana.email!)
+    await page.getByLabel('Password').fill('wrong password here')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page.getByRole('alert')).toHaveText('That email or password is not right.')
+
+    await page.getByLabel('Password').fill('correct horse battery')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page).toHaveURL(/\/events\/x$/)
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Dana')
+    await page.reload()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Dana')
+  })
+
+  test('a next address that leaves the app is ignored', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await setPassword(people.mei, 'correct horse battery')
+    await page.goto('/sign-in?next=//evil.example')
+    await page.getByRole('button', { name: 'Use a password instead' }).click()
+    await page.getByLabel('Email').fill(people.mei.email!)
+    await page.getByLabel('Password').fill('correct horse battery')
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+    await expect(page).toHaveURL('/')
+  })
+
+  test('a next that dot segments would turn into another site is ignored', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await setPassword(people.walt, 'correct horse battery')
+    for (const bad of ['/.//evil.example', '/a/..//evil.example', '/%5Cevil.example', '/\\evil.example']) {
+      await page.goto(`/sign-in?next=${bad}`)
+      await page.getByRole('button', { name: 'Use a password instead' }).click()
+      await page.getByLabel('Email').fill(people.walt.email!)
+      await page.getByLabel('Password').fill('correct horse battery')
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click()
+      await expect(page).toHaveURL('/')
+      await page.getByRole('button', { name: 'Signed in as Walt' }).click()
+      await page.getByRole('button', { name: 'Sign out' }).click()
+      await expect(page).toHaveURL(/\/sign-in/)
+    }
+  })
+
+  test('there is no Google button when Google is not configured', async ({ page }) => {
+    await page.goto('/sign-in')
+    await expect(page.getByRole('button', { name: /Google/ })).toHaveCount(0)
+  })
+
+  test('a link opened with an expired session still signs in', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.raj, '/settings')
+    const token = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith('-auth-token'))
+      return key ? (JSON.parse(localStorage.getItem(key)!).access_token as string) : null
+    })
+    await service.auth.admin.signOut(token!, 'global')
+
+    // The page's other calls find out the session is over while the link is still being exchanged.
+    const refused = page.waitForResponse((r) => r.url().endsWith('/api/account') && r.status() === 401)
+    await page.route('**/api/auth/exchange', async (route) => {
+      await refused
+      await route.continue()
+    })
+    await page.goto(await emailLinkFor(people.raj, '/settings'))
+    await expect(page).toHaveURL(/\/settings$/)
+    await expect(page.getByRole('heading', { level: 1, name: 'Settings' })).toBeVisible()
+  })
+
+  test('signing out ends the session, and a revoked session goes back to sign-in', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.raj, '/settings')
+    const token = await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((k) => k.endsWith('-auth-token'))
+      return key ? (JSON.parse(localStorage.getItem(key)!).access_token as string) : null
+    })
+    expect(token).toBeTruthy()
+    await service.auth.admin.signOut(token!, 'global')
+    await page.reload()
+    await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings$/)
+  })
+
+  test('sign out from the header', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.raj)
+    await page.getByRole('button', { name: 'Signed in as Raj' }).click()
+    await page.getByRole('button', { name: 'Sign out' }).click()
+    await expect(page).toHaveURL(/\/sign-in/)
+    await page.goto('/settings')
+    await expect(page).toHaveURL(/\/sign-in/)
+  })
+})
+
+test.describe('signup', () => {
+  test('asks for a name and email, then offers an optional photo after the link is opened', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    await page.goto('/signup')
+    await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
+    const email = newAddress('new')
+    await page.getByLabel('Name').fill('Nora')
+    await page.getByLabel('Email').fill(email)
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    await expect(page.getByText(SENT)).toBeVisible()
+    await expectNoHorizontalScroll(page)
+
+    const mail = await waitForEmailTo(email)
+    await page.goto(new URL(linkIn(mail)).pathname + new URL(linkIn(mail)).search)
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Nora')
+    const offer = page.getByRole('region', { name: 'Add a photo' })
+    await expect(offer).toBeVisible()
+    await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
+    await offer.getByLabel('Choose a photo').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: PNG })
+    await offer.getByRole('button', { name: 'Save photo' }).click()
+    await expect(offer).toHaveCount(0)
+    await expect(page.getByRole('banner').locator('img')).toBeVisible()
+    await page.reload()
+    await expect(page.getByRole('banner').locator('img')).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
+  })
+
+  test('the photo can be skipped, and is not asked for again', async ({ page }) => {
+    await page.goto('/signup')
+    const email = newAddress('skip')
+    await page.getByLabel('Name').fill('Skip Person')
+    await page.getByLabel('Email').fill(email)
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    const mail = await waitForEmailTo(email)
+    await page.goto(new URL(linkIn(mail)).pathname + new URL(linkIn(mail)).search)
+    const offer = page.getByRole('region', { name: 'Add a photo' })
+    await offer.getByRole('button', { name: 'Skip' }).click()
+    await expect(offer).toHaveCount(0)
+    await page.reload()
+    await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
+  })
+
+  test('the photo offer is only for the address that signed up', async ({ page }) => {
+    await page.goto('/signup')
+    const email = newAddress('mine')
+    await page.getByLabel('Name').fill('Mina')
+    await page.getByLabel('Email').fill(email.toUpperCase())
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
+    // Someone else uses the same browser first.
+    const { people } = await seed('christmas')
+    await signInAs(page, people.priya)
+    await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
+  })
+
+  test('a missing name is explained', async ({ page }) => {
+    await page.goto('/signup')
+    await page.getByLabel('Email').fill(newAddress('noname'))
+    await page.getByRole('button', { name: 'Create account' }).click()
+    await expect(page.getByLabel('Name')).toBeFocused()
+  })
+})
+
+test.describe('routes', () => {
+  test('every unknown route shows the not found page, with sign-in offered when signed out', async ({ page }) => {
+    await page.setViewportSize(PHONE)
+    for (const path of ['/nope', '/events', '/events/a/b/c', '/ideas']) {
+      await page.goto(path)
+      await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+      await expect(page.getByRole('link', { name: 'Sign in' })).toBeVisible()
+      await expect(page).toHaveTitle('Under Wraps')
+      await expectNoHorizontalScroll(page)
+    }
+  })
+
+  test('not found, signed in, offers the way home instead of sign-in', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await signInAs(page, people.alex)
+    await page.goto('/nope')
+    await expect(page.getByRole('heading', { name: "We can't find that page" })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Sign in' })).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('link', { name: 'Go home' })).toBeVisible()
+  })
+
+  test('reserved routes need sign-in, and show a heading once signed in', async ({ page }) => {
+    const { people } = await seed('christmas')
+    const paths = [
+      '/',
+      '/past',
+      '/events/new',
+      '/events/11111111-1111-1111-1111-111111111111',
+      '/events/11111111-1111-1111-1111-111111111111/o/22222222-2222-2222-2222-222222222222',
+      '/ideas/33333333-3333-3333-3333-333333333333',
+      '/settings',
+    ]
+    for (const path of paths) {
+      await page.goto(path)
+      await expect(page).toHaveURL(/\/sign-in\?next=/)
+    }
+    await signInAs(page, people.alex)
+    await page.setViewportSize(PHONE)
+    for (const path of paths) {
+      await page.goto(path)
+      await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+      await expect(page).toHaveURL(path)
+      await expect(page).toHaveTitle('Under Wraps')
+      await expectNoHorizontalScroll(page)
+    }
+  })
+
+  test('the unsubscribe page is reachable without signing in', async ({ page }) => {
+    await page.goto('/unsubscribe')
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    await expect(page).toHaveURL('/unsubscribe')
+  })
+})

@@ -1,0 +1,6 @@
+{
+  "client": "Plain text where the writer starts a line with On and pastes a URL",
+  "text": "On second thought, the other shop is cheaper:\nhttps://shop.example.test/boots?size=8&on=sale\nOn Saturday I can drive there.\n\nOn Tue, Nov 3, 2026 at 4:12 PM Ruth via Under Wraps <notifications@mail.localhost> wrote:\n> Priya can't see this\n",
+  "html": null,
+  "expected": "On second thought, the other shop is cheaper:\nhttps://shop.example.test/boots?size=8&on=sale\nOn Saturday I can drive there."
+}

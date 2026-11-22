@@ -1,0 +1,34 @@
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 12px clamp(16px, 4vw, 40px);
+}
+
+/* On paper the paper spans the full width, but the header sits in the same container as the page, so its
+   edges line up with the content below. */
+.app-header-on-paper {
+  position: relative;
+  padding: 18px clamp(16px, 4vw, 40px);
+}
+.app-header-on-paper .logo,
+.app-header-back {
+  padding: 0 16px;
+  border-radius: 22px;
+  background: var(--white);
+}
+.app-header-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--ink);
+  font-weight: 700;
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.app-header-back:hover {
+  text-decoration: underline;
+}

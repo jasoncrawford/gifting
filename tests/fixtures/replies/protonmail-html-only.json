@@ -1,0 +1,6 @@
+{
+  "client": "Proton Mail, HTML only",
+  "text": null,
+  "html": "<div>Count me in.</div><div class=\"protonmail_quote\">On Tue, Ruth wrote:<br><blockquote class=\"protonmail_quote\"><div>The grey one.</div></blockquote></div>",
+  "expected": "Count me in."
+}

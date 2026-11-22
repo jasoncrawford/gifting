@@ -1,0 +1,96 @@
+.composer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: 22px;
+  background: var(--white);
+}
+.composer-label {
+  font-weight: 700;
+}
+.composer textarea {
+  width: 100%;
+  padding: 12px 14px;
+  border: 1.5px solid var(--edge);
+  border-radius: 14px;
+  background: var(--white);
+  color: var(--ink);
+  font: 400 16px var(--font-body);
+  resize: vertical;
+}
+.composer textarea::placeholder {
+  color: var(--ink-muted);
+}
+.composer-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.composer-photos {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.composer-photos li {
+  position: relative;
+  width: 88px;
+  height: 88px;
+}
+.composer-photos img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  border-radius: 12px;
+  background: var(--calm);
+}
+.composer-photo-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+}
+.composer-photo-remove::before {
+  content: '';
+  position: absolute;
+  inset: 8px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.composer-photo-remove svg {
+  position: relative;
+  color: var(--white);
+}
+.composer-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  color: var(--ribbon-text);
+  font-size: 15px;
+  font-weight: 600;
+}
+/* The menu of people to tag floats over the box rather than pushing the page down. */
+.composer-field {
+  position: relative;
+}
+.composer-hint {
+  align-self: center;
+  color: var(--ink-muted);
+  font-size: 14px;
+}
+.composer-dropping {
+  box-shadow: inset 0 0 0 2px var(--pine);
+  background: color-mix(in srgb, var(--mint) 30%, var(--white));
+}

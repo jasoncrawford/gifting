@@ -1,0 +1,6 @@
+{
+  "client": "Apple Mail on iPhone",
+  "text": "Yes please, add me to the list for the boots.\n\nSent from my iPhone\n\n> On Nov 3, 2026, at 4:12 PM, Ruth via Under Wraps <notifications@mail.localhost> wrote:\n> \n> Priya can't see this\n>\n> Ruth commented\n> The grey one from that shop on Main Street.\n>\n> Reply to this email to add a comment.\n> Open in Under Wraps: https://app.example.test/l/abc123\n> You're getting this because you follow this idea or are down to give it.\n> Stop emails about this idea: https://app.example.test/u/def456\n> Stop all email from Under Wraps: https://app.example.test/u/ghi789\n",
+  "html": "<html><head><meta http-equiv=\"content-type\" content=\"text/html; charset=utf-8\"></head><body dir=\"auto\"><div dir=\"ltr\">Yes please, add me to the list for the boots.</div><div dir=\"ltr\"><br><blockquote type=\"cite\">On Nov 3, 2026, at 4:12 PM, Ruth via Under Wraps &lt;notifications@mail.localhost&gt; wrote:<br><br></blockquote></div><blockquote type=\"cite\"><div dir=\"ltr\"><p>Priya can't see this</p></div></blockquote></body></html>",
+  "expected": "Yes please, add me to the list for the boots."
+}

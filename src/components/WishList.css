@@ -1,0 +1,34 @@
+.wrapped .paper-content {
+  position: relative;
+}
+.wrapped-inner {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 104px;
+}
+.wrapped-ribbon {
+  position: absolute;
+  left: 50%;
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  margin-left: -11px;
+  background: var(--pine);
+}
+.wrapped-bow {
+  position: absolute;
+  left: 50%;
+  top: -4px;
+  margin-left: -45px;
+}
+.wrapped-text {
+  position: relative;
+  margin: 44px 16px 14px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: var(--white);
+  font-weight: 700;
+  text-align: center;
+}

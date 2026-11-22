@@ -1,0 +1,110 @@
+.event {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.event-banner-row {
+  /* Above the ribbon that runs down the paper. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  max-width: 1160px;
+  margin: 0 auto;
+  padding: 16px clamp(16px, 4vw, 40px) 28px;
+}
+.event-banner-tag {
+  position: relative;
+  max-width: 100%;
+  padding: 14px 28px 16px 52px;
+  background: var(--white);
+  transform: rotate(-1deg);
+  clip-path: polygon(32px 0, 100% 0, 100% 100%, 32px 100%, 0 50%);
+}
+.event-banner-tag::before {
+  content: '';
+  position: absolute;
+  left: 26px;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin-top: -7px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.event-banner-tag h1 {
+  font-size: clamp(32px, 5vw, 48px);
+  line-height: 1;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.event-banner-tag p {
+  margin-top: 8px;
+  color: var(--ribbon-text);
+  font-size: 18px;
+  font-weight: 600;
+}
+.event-banner-tag .event-banner-togo {
+  margin-top: 0;
+}
+.button.event-invite {
+  min-height: 52px;
+  padding: 0 24px;
+  border-radius: 26px;
+  border-color: var(--ink);
+  background: var(--white);
+  color: var(--ink);
+  font-size: 17px;
+}
+.button.event-invite:hover {
+  background: var(--butter);
+}
+
+.event-lists {
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+  width: 100%;
+  max-width: 760px;
+}
+.event-section {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.event-section h2 {
+  font-size: 30px;
+}
+.event-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.event-section-head p {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.event-problem,
+.event-problem-line {
+  color: var(--ribbon-text);
+  font-weight: 600;
+}
+.event-problem {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.event-no-recipients {
+  margin: 0 0 16px;
+  padding: 16px;
+  border-radius: 16px;
+  max-width: 760px;
+  background: var(--white);
+  font-weight: 500;
+}

@@ -1,0 +1,45 @@
+.mention-menu {
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 6;
+  width: min(320px, 100%);
+  list-style: none;
+  margin: 0;
+  padding: 6px;
+  max-height: 240px;
+  overflow-y: auto;
+  scroll-padding: 6px;
+  border-radius: 14px;
+  background: var(--white);
+  box-shadow: 0 6px 24px color-mix(in srgb, var(--ink) 18%, transparent);
+}
+.mention-option {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 44px;
+  padding: 4px 12px;
+  border-radius: 10px;
+  font-weight: 600;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+.mention-active {
+  background: var(--calm);
+}
+.mention-blocked {
+  cursor: default;
+}
+.mention-blocked.mention-active {
+  background: transparent;
+}
+.mention-blocked .mention-name {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+.mention-reason {
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 400;
+}
