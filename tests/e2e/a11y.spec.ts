@@ -21,6 +21,10 @@ const SIZES = [
   { label: 'desktop', size: { width: 1280, height: 900 } },
 ]
 
+// Each test runs axe and the target check on many screens, at two sizes: long work, especially with
+// other tests running alongside.
+test.describe.configure({ timeout: 90_000 })
+
 test.beforeEach(async () => {
   await resetRateLimits()
 })
