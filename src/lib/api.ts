@@ -48,7 +48,17 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   throw new ApiError(res.status, body)
 }
 
+// Set while the person is ending their own session on purpose (deleting the account, or changing the
+// password, which ends every session). Other requests then fail as signed out, and are left alone:
+// signing out here would send the person off to sign in. The flow that ended the session signs out
+// itself, once it has taken them where they belong with its message.
+let endingOnPurpose = false
+export function setEndingSessionOnPurpose(on: boolean): void {
+  endingOnPurpose = on
+}
+
 async function endSession(): Promise<void> {
+  if (endingOnPurpose) return
   await supabase.auth.signOut({ scope: 'local' })
   const { pathname, search } = window.location
   // The page an emailed link opens is signing someone in already; leaving would abandon that.

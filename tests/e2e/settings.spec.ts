@@ -294,6 +294,57 @@ test.describe('settings', () => {
   })
 })
 
+test.describe('requests that fail because the person just ended their own session', () => {
+  // The server has already ended the session when another request goes out with the old token. Its
+  // 401 must not reload the page to sign in again: that loses the message the flow is about to show.
+  async function refetchBeforeAnswering(page: Page, url: string) {
+    await page.route(url, async (route) => {
+      if (route.request().method() === 'GET') return route.fallback()
+      const response = await route.fetch()
+      const refused = page.waitForResponse((r) => r.url().includes('/api/') && r.status() === 401)
+      // The page refetches what it shows whenever it is looked at again.
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      await refused
+      // Time for the refused request's handling to finish before the flow goes on.
+      await new Promise((r) => setTimeout(r, 1500))
+      await route.fulfill({ response }).catch(() => {})
+    })
+  }
+
+  // Every page load sent to sign in with somewhere to come back to, which only a lost session does.
+  function reloadsToSignIn(page: Page): string[] {
+    const seen: string[] = []
+    page.on('framenavigated', (frame) => {
+      if (frame === page.mainFrame() && /\/sign-in\?next=/.test(frame.url())) seen.push(frame.url())
+    })
+    return seen
+  }
+
+  test('deleting the account goes straight to its message', async ({ page }) => {
+    const f = await seed('christmas')
+    await open(page, f.people.walt)
+    await page.goto(await sensitiveLink(f.people.walt))
+    await refetchBeforeAnswering(page, '**/api/account')
+    const reloads = reloadsToSignIn(page)
+    await page.getByRole('button', { name: 'Delete my account…' }).click()
+    await page.getByRole('button', { name: 'Yes, delete my account' }).click()
+    await expect(page.getByText('Your account has been deleted.')).toBeVisible()
+    expect(reloads).toEqual([])
+  })
+
+  test('setting a password, which ends every session, keeps the person on settings', async ({ page }) => {
+    const f = await seed('christmas')
+    await open(page, f.people.walt)
+    await page.goto(await sensitiveLink(f.people.walt))
+    await refetchBeforeAnswering(page, '**/api/account/password')
+    const reloads = reloadsToSignIn(page)
+    await page.getByLabel('New password').fill('a long enough one')
+    await page.getByRole('button', { name: 'Set password' }).click()
+    await expect(page.getByText('Your password is saved.')).toBeVisible()
+    expect(reloads).toEqual([])
+  })
+})
+
 test.describe('unsubscribe page', () => {
   const link = (personId: string, scope: UnsubscribeScope) => pathOf(unsubscribeUrl(personId, scope))
   const stateOf = async (ideaId: string, personId: string) =>
