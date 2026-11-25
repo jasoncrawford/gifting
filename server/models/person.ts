@@ -146,12 +146,18 @@ export class Person {
   static async ensure(input: { name: string; email: string }, tx: Db = sql): Promise<Person> {
     const [inserted] = await tx<Row[]>`
       insert into people (name, email) values (${input.name}, ${input.email})
-      on conflict (lower(email)) do update set name = excluded.name, updated_at = now()
-        where people.name = '' and excluded.name <> ''
+      on conflict (lower(email)) do nothing
       returning *`
     if (inserted) return Person.fromRow(inserted)
     const existing = await Person.findByEmail(input.email, tx)
     if (!existing) throw new Error('Person.ensure: row vanished after a conflict')
+    // Only then is the row written (and locked): a plain conflict locks nothing, as before.
+    if (existing.needsName && input.name) {
+      const [named] = await tx<Row[]>`
+        update people set name = ${input.name}, updated_at = now() where id = ${existing.id} and name = '' returning *`
+      if (named) return Person.fromRow(named)
+      return (await Person.get(existing.id, tx)) ?? existing
+    }
     return existing
   }
 
