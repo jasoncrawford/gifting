@@ -37,6 +37,10 @@ describe('what Vercel can run', () => {
       'Referrer-Policy': 'same-origin',
     })
   })
+
+  it('runs the functions in Portland, beside the Supabase project in AWS us-west-2', async () => {
+    expect(JSON.parse(await read('vercel.json')).regions).toEqual(['pdx1'])
+  })
 })
 
 describe('CI', () => {
