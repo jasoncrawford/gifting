@@ -86,6 +86,11 @@ export class Person {
     return this.deletedAt !== null
   }
 
+  // Signed up but hasn't given a name yet: the app asks for one before anything else.
+  get needsName(): boolean {
+    return this.name === ''
+  }
+
   // Signing in is what creates the login, so until then anyone on an event can correct the name.
   get hasSignedIn(): boolean {
     return this.authUserId !== null
@@ -135,11 +140,14 @@ export class Person {
   }
 
   // One email address means one person. The email is stored as given and
-  // matched ignoring case.
+  // matched ignoring case. Sign-up creates a person with no name yet (they give it on the welcome
+  // page); if someone invites that address first, the name they enter fills the gap. A name the
+  // person or an inviter already gave is never replaced here.
   static async ensure(input: { name: string; email: string }, tx: Db = sql): Promise<Person> {
     const [inserted] = await tx<Row[]>`
       insert into people (name, email) values (${input.name}, ${input.email})
-      on conflict (lower(email)) do nothing
+      on conflict (lower(email)) do update set name = excluded.name, updated_at = now()
+        where people.name = '' and excluded.name <> ''
       returning *`
     if (inserted) return Person.fromRow(inserted)
     const existing = await Person.findByEmail(input.email, tx)

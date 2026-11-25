@@ -144,13 +144,13 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const sam = await phone(browser)
   const samEmail = `sam-${uniq()}@example.test`
   await sam.page.goto('/signup')
-  await sam.page.getByLabel('Name').fill('Sam')
   await sam.page.getByLabel('Email').fill(samEmail)
   await sam.page.getByRole('button', { name: 'Create account' }).click()
   await expect(sam.page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
   await sam.page.goto(pathOf(linkIn(await waitForEmailTo(samEmail))))
+  await sam.page.getByLabel('Your name').fill('Sam')
+  await sam.page.getByRole('button', { name: 'Continue' }).click()
   await expect(sam.page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
-  await sam.page.getByRole('region', { name: 'Add a photo' }).getByRole('button', { name: 'Skip' }).click()
   await expectNoHorizontalScroll(sam.page)
 
   const priyaEmail = `priya-${uniq()}@example.test`

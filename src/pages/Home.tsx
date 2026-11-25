@@ -1,23 +1,17 @@
 import { useQuery } from '@tanstack/react-query'
 import { LinkButton } from '../components/Button'
-import { PhotoOffer } from '../components/PhotoOffer'
 import { Present } from '../components/Present'
 import { Link } from 'react-router-dom'
 import { formatShort } from '../lib/days'
 import { eventsQuery, suggestionsQuery } from '../lib/events'
 import { useGround } from '../lib/ground'
-import { photoOfferPending } from '../lib/photoOffer'
-import { useSession } from '../lib/session'
 import './Home.css'
 
 // Upcoming events as presents, occasions worth planning for, and a way into past events.
-// A new signup is offered a photo here, once.
 export function Home() {
   useGround('pine')
-  const { person } = useSession()
   const events = useQuery(eventsQuery('upcoming'))
   const suggestions = useQuery(suggestionsQuery)
-  const offerPhoto = person && !person.photoUrl && !person.photoPromptedAt && photoOfferPending(person.email)
   const upcoming = events.data?.events
 
   return (
@@ -73,7 +67,6 @@ export function Home() {
       <Link className="home-past" to="/past">
         See past events
       </Link>
-      {offerPhoto && <PhotoOffer />}
     </div>
   )
 }

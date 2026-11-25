@@ -113,7 +113,7 @@ test.describe('signed out', () => {
     })
     await atBothSizes(page, 'signup', async () => {
       await page.goto('/signup')
-      await expect(page.getByLabel('Name')).toBeVisible()
+      await expect(page.getByLabel('Email')).toBeVisible()
     })
     await atBothSizes(page, 'check your email', async () => {
       await page.goto('/sign-in')

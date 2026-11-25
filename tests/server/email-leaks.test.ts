@@ -180,7 +180,11 @@ const asRecipient = (w: World, k: Key) => ({ id: w.people[k].id, name: w.people[
 type Case = { label: string; kind: EmailKind; payload: object }
 // One entry per kind.
 const HOW: Record<EmailKind, (w: World, who: Key) => Case[]> = {
-  sign_in: (_w, _k) => [{ label: 'sign in', kind: 'sign_in', payload: { purpose: 'sign_in', next: '/' } }],
+  sign_in: (_w, _k) => [
+    { label: 'sign in', kind: 'sign_in', payload: { purpose: 'sign_in', next: '/' } },
+    { label: 'sign in, already had an account', kind: 'sign_in', payload: { purpose: 'sign_in', next: '/', alreadyHadAccount: true } },
+  ],
+  sign_up: () => [{ label: 'sign up', kind: 'sign_up', payload: { next: '/welcome' } }],
   sensitive_link: () => [{ label: 'sensitive', kind: 'sensitive_link', payload: { purpose: 'sensitive' } }],
   email_change: () => [{ label: 'email change', kind: 'email_change', payload: { newEmail: 'new@example.test' } }],
   invitation: (w, k) => [

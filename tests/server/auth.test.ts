@@ -264,39 +264,104 @@ describe('request-link', () => {
 })
 
 describe('signup', () => {
-  it('creates a person, mails a link, and the link confirms the email', async () => {
+  it('takes only an address, creates a person with no name yet, and mails a sign-up link to the welcome page', async () => {
     const email = addr('new')
-    const res = await call('POST', '/auth/signup', { name: 'Newbie', email })
+    const res = await call('POST', '/auth/signup', { email })
     expect(res.status).toBe(200)
+    expect(res.json.message).toBe("We've sent you a link. Open it to finish creating your account.")
     const [person] = await sql`select * from people where lower(email) = ${email}`
-    expect(person.name).toBe('Newbie')
+    expect(person.name).toBe('')
     const mail = mailTo(await readTestMail(), email)
     expect(mail).toHaveLength(1)
+    expect(mail[0].subject).toBe('Confirm your email for Under Wraps')
+    expect(mail[0].text).not.toMatch(/sign-in link/i)
+    expect(mail[0].text).toContain('next=%2Fwelcome')
     const ex = await call('POST', '/auth/exchange', { token: tokenIn(mail[0]) })
     expect(ex.status).toBe(200)
+    expect(ex.json.next).toBe('/welcome')
     const { data } = await service.auth.admin.getUserById((await personRow(person.id)).auth_user_id)
     expect(data.user?.email_confirmed_at).toBeTruthy()
   })
 
-  it('answers the same for an existing address, keeps its name, and still sends a link', async () => {
+  it('answers the same for an address that has an account, and mails it a sign-in link that says so', async () => {
     const p = await newPerson('Original')
-    const fresh = await call('POST', '/auth/signup', { name: 'Whoever', email: addr('fresh') })
-    const existing = await call('POST', '/auth/signup', { name: 'Hijack', email: p.email.toUpperCase() })
+    await sessionFor(p.id)
+    await clearTestMail()
+    const fresh = await call('POST', '/auth/signup', { email: addr('fresh') })
+    const existing = await call('POST', '/auth/signup', { email: p.email.toUpperCase() })
     expect(existing.status).toBe(200)
     expect(existing.text).toBe(fresh.text)
     expect((await personRow(p.id)).name).toBe('Original')
-    expect(mailTo(await readTestMail(), p.email)).toHaveLength(1)
+    const mail = mailTo(await readTestMail(), p.email)
+    expect(mail).toHaveLength(1)
+    expect(mail[0].subject).toBe('You already have an Under Wraps account')
+    expect(mail[0].text).toContain('next=%2F')
+    expect(mail[0].text).not.toContain('welcome')
+  })
+
+  it('sends an invited person who has never signed in a sign-up link, keeping the name they were given', async () => {
+    const p = await newPerson('Invited Ida')
+    await call('POST', '/auth/signup', { email: p.email })
+    const [mail] = mailTo(await readTestMail(), p.email)
+    expect(mail.subject).toBe('Confirm your email for Under Wraps')
+    expect((await personRow(p.id)).name).toBe('Invited Ida')
+  })
+
+  it('ignores a name sent with it', async () => {
+    const email = addr('named')
+    await call('POST', '/auth/signup', { name: 'Typed', email })
+    expect((await sql`select name from people where lower(email) = ${email}`)[0].name).toBe('')
   })
 
   it('is rate limited per address like request-link', async () => {
     const email = addr('lim')
-    for (let i = 0; i < 7; i++) await call('POST', '/auth/signup', { name: 'X', email })
+    for (let i = 0; i < 7; i++) await call('POST', '/auth/signup', { email })
     expect(mailTo(await readTestMail(), email)).toHaveLength(5)
   })
 
-  it('requires a name and a valid email', async () => {
-    expect((await call('POST', '/auth/signup', { name: ' ', email: addr() })).status).toBe(400)
-    expect((await call('POST', '/auth/signup', { name: 'A', email: 'x' })).status).toBe(400)
+  it('requires a valid email', async () => {
+    expect((await call('POST', '/auth/signup', { email: 'x' })).status).toBe(400)
+  })
+
+  it('sends an expired sign-up link again as a sign-up link', async () => {
+    const email = addr('late')
+    await call('POST', '/auth/signup', { email })
+    const [first] = mailTo(await readTestMail(), email)
+    await clearTestMail()
+    expect((await call('POST', '/auth/resend', { token: tokenIn(first) })).status).toBe(200)
+    const [again] = mailTo(await readTestMail(), email)
+    expect(again.subject).toBe('Confirm your email for Under Wraps')
+    expect(again.text).toContain('next=%2Fwelcome')
+  })
+})
+
+describe('a person who has not given a name yet', () => {
+  async function nameless() {
+    const email = addr('nameless')
+    await call('POST', '/auth/signup', { email })
+    const [mail] = mailTo(await readTestMail(), email)
+    const ex = await call('POST', '/auth/exchange', { token: tokenIn(mail) })
+    const [row] = await sql`select id from people where lower(email) = ${email}`
+    return { id: row.id as string, email, access: ex.json.access_token as string }
+  }
+
+  it('can use the account routes, and nothing else until they give a name', async () => {
+    const p = await nameless()
+    const account = await call('GET', '/account', undefined, bearer(p.access))
+    expect(account.status).toBe(200)
+    expect(account.json.name).toBe('')
+    const refused = await call('GET', '/events', undefined, bearer(p.access))
+    expect(refused.status).toBe(403)
+    expect(refused.json).toEqual({ error: 'Add your name first.', needsName: true })
+    expect((await call('POST', '/account/photo', { contentType: 'image/png' }, bearer(p.access))).status).toBe(200)
+    expect((await call('PATCH', '/account', { name: 'Nora', photoPromptedAt: true }, bearer(p.access))).status).toBe(200)
+    expect((await call('GET', '/events', undefined, bearer(p.access))).status).toBe(200)
+  })
+
+  it('takes the name an inviter enters, while they still have none', async () => {
+    const p = await nameless()
+    expect((await Person.ensure({ name: 'From Invite', email: p.email.toUpperCase() })).name).toBe('From Invite')
+    expect((await Person.ensure({ name: 'Second Invite', email: p.email })).name).toBe('From Invite')
   })
 })
 
@@ -925,7 +990,7 @@ describe('sign-in request timing and content', () => {
     await backgroundSettled()
   })
 
-  it('does not put a typed name in sign-in or confirmation mail', async () => {
+  it('does not put a typed name, or the person’s name, in sign-up mail', async () => {
     const victim = await newPerson('Real Name')
     await call('POST', '/auth/signup', { name: 'Click http://evil.example.test now', email: victim.email })
     const fresh = addr('fresh')
@@ -1060,7 +1125,7 @@ describe('account hardening', () => {
       for (const path of ['/auth/request-link', '/auth/password']) {
         expect((await call('POST', path, { email, password: 'x' })).status, JSON.stringify(email)).toBe(400)
       }
-      expect((await call('POST', '/auth/signup', { name: 'N', email })).status).toBe(400)
+      expect((await call('POST', '/auth/signup', { email })).status).toBe(400)
     }
   })
 })
