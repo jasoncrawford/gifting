@@ -8,6 +8,7 @@ import {
   expireLinksOf,
   lastEmailTo,
   linkIn,
+  pastWelcome,
   resetRateLimits,
   seed,
   setPassword,
@@ -133,6 +134,7 @@ test.describe('sign-in page', () => {
 
   test('the emailed link carries the page the person was heading for', async ({ page }) => {
     const { people } = await seed('christmas')
+    await pastWelcome(people.walt)
     await page.goto('/settings')
     await expect(page).toHaveURL(/\/sign-in\?next=%2Fsettings$/)
     await page.getByLabel('Email').fill(people.walt.email!)
@@ -145,6 +147,7 @@ test.describe('sign-in page', () => {
   test('password sign-in works, and a wrong password is explained', async ({ page }) => {
     const { people } = await seed('christmas')
     await setPassword(people.dana, 'correct horse battery')
+    await pastWelcome(people.dana)
     await page.goto('/sign-in?next=/events/x')
     await page.getByRole('button', { name: 'Use a password instead' }).click()
     await page.getByLabel('Email').fill(people.dana.email!)
@@ -163,6 +166,7 @@ test.describe('sign-in page', () => {
   test('a next address that leaves the app is ignored', async ({ page }) => {
     const { people } = await seed('christmas')
     await setPassword(people.mei, 'correct horse battery')
+    await pastWelcome(people.mei)
     await page.goto('/sign-in?next=//evil.example')
     await page.getByRole('button', { name: 'Use a password instead' }).click()
     await page.getByLabel('Email').fill(people.mei.email!)
@@ -174,6 +178,7 @@ test.describe('sign-in page', () => {
   test('a next that dot segments would turn into another site is ignored', async ({ page }) => {
     const { people } = await seed('christmas')
     await setPassword(people.walt, 'correct horse battery')
+    await pastWelcome(people.walt)
     for (const bad of ['/.//evil.example', '/a/..//evil.example', '/%5Cevil.example', '/\\evil.example']) {
       await page.goto(`/sign-in?next=${bad}`)
       await page.getByRole('button', { name: 'Use a password instead' }).click()
@@ -315,6 +320,36 @@ test.describe('signup', () => {
     await open(page, mail)
     await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
     await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth')
+  })
+
+  test('an invitee signing in for the first time checks their name and adds a photo, then goes on', async ({ page }) => {
+    const { people, eventId } = await seed('christmas')
+    await page.goto(await emailLinkFor(people.ruth, `/events/${eventId}`, { firstSignIn: true }))
+    await expect(page).toHaveURL(new RegExp(`/welcome\\?next=${encodeURIComponent(`/events/${eventId}`)}$`))
+    await expect(page.getByText("Check your name and add a photo, so your group knows it's you.")).toBeVisible()
+    // The name the inviter typed, ready to check or change.
+    await expect(page.getByLabel('Your name')).toHaveValue('Ruth')
+    await expectAccessible(page)
+    await page.getByLabel('Your name').fill('Ruth Ann')
+    await page.getByLabel('Add a photo').setInputFiles({ name: 'me.png', mimeType: 'image/png', buffer: PNG })
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page).toHaveURL(new RegExp(`/events/${eventId}$`))
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth Ann')
+    await expect(page.getByRole('banner').locator('img')).toBeVisible()
+    // Once is enough.
+    await page.goto('/')
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+  })
+
+  test('an invitee can keep the name they were given and skip the photo', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await page.goto(await emailLinkFor(people.ruth, '/', { firstSignIn: true }))
+    await expect(page).toHaveURL(/\/welcome$/)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Ruth')
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
   })
 
   test('a missing email is explained', async ({ page }) => {

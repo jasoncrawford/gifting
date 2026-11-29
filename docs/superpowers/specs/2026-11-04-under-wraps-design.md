@@ -179,7 +179,7 @@ The mockups show layout and tone. This section records the behavior they can't s
 
 ### After the first contribution
 
-After a person's first idea or comment, ask once for a photo, with Skip, unless they were already asked on the welcome page. Ask again when they create an event, also with Skip. People without photos get a friendly illustrated avatar in a color derived from their ID, which works in every email and screen.
+The first time someone signs in, the welcome page asks for their name and an optional photo. A new sign-up starts with an empty name; an invitee sees the name their inviter typed, to check or change. Ask again for a photo when they create an event, with Skip. People without photos get a friendly illustrated avatar in a color derived from their ID, which works in every email and screen.
 
 ### Empty and error states
 
@@ -280,7 +280,7 @@ A correction also turns mail back on, since an opt-out came from whoever held th
 
 | Path | How it works |
 |---|---|
-| **Invited** | The account exists from the moment the person is added, using the name and email the inviter entered. Clicking any email link signs them in. No signup form. |
+| **Invited** | The account exists from the moment the person is added, using the name and email the inviter entered. Clicking any email link signs them in. No signup form. The first time, they land on the welcome page with that name filled in, to check it and add a photo, then go on to where the link was taking them. |
 | **Direct signup** | Email only, then a confirmation link ("Confirm your email", never sign-in wording) that opens a welcome page asking for a name (required) and a photo (optional) before anything else. An address that already has an account gets a sign-in link that says so; the form answers the same either way. Google supplies the name and photo itself. |
 | **Returning** | Emailed sign-in link by default. Password if they've set one. Google if they've connected it. |
 

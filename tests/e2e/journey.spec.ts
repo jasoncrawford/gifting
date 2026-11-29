@@ -179,10 +179,12 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const inviteToPriya = await waitForEmailTo(priyaEmail)
   expect(inviteToPriya.subject).toMatch(/Christmas/)
   await priyaPage.goto(pathOf(linkIn(inviteToPriya)))
+  // Her first sign-in: the name Sam typed, to check, and a photo, before the event.
+  await expect(priyaPage.getByLabel('Your name')).toHaveValue('Priya')
+  await priyaPage.getByRole('button', { name: 'Continue' }).click()
   await expect(priyaPage.getByRole('heading', { level: 1, name: 'Christmas' })).toBeVisible()
   await expect(priyaPage.getByText('Everything else about your gifts is under wraps')).toBeVisible()
   await addIdea(priyaPage, 'Add an idea for yourself', 'Hiking boots')
-  await priyaPage.getByRole('region', { name: 'Add a photo' }).getByRole('button', { name: 'Skip' }).click()
   await addIdea(priyaPage, 'Add an idea for yourself', 'Wool hat')
   // She changes her mind about the hat.
   const hat = priyaPage.getByRole('listitem').filter({ has: priyaPage.getByRole('link', { name: 'Wool hat', exact: true }) })

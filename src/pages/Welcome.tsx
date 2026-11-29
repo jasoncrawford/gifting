@@ -15,15 +15,17 @@ import './Welcome.css'
 
 type Upload = { uploadUrl: string; path: string }
 
-// Where a new account lands after confirming its email: a name (required) and a photo (optional),
-// then on to where they were going. Saving marks the photo as asked about, so the app doesn't ask
-// again after their first comment.
+// Where someone new lands the first time they sign in: a name (required) and a photo (optional), then on
+// to where they were going. An invitee arrives with the name the inviter typed, ready to check. Saving
+// marks the photo as asked about, so the page doesn't come back.
 export function Welcome() {
   const { person } = useSession()
   const navigate = useNavigate()
   const next = nextPath(useSearchParams()[0].get('next'))
   const queryClient = useQueryClient()
   const [name, setName] = useState(person?.name ?? '')
+  // Read once: the intro shouldn't change while they type.
+  const [invited] = useState(() => !!person?.name)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
@@ -69,7 +71,7 @@ export function Welcome() {
   }
 
   return (
-    <AuthCard title="Welcome to Under Wraps" intro="Your email is confirmed. Tell your group who you are." pattern="confetti">
+    <AuthCard title="Welcome to Under Wraps" intro={invited ? 'Check your name and add a photo, so your group knows it\'s you.' : 'Your email is confirmed. Tell your group who you are.'} pattern="confetti">
       <form onSubmit={submit} noValidate>
         <TextField
           ref={nameField}
