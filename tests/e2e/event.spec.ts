@@ -687,19 +687,6 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('dialog').getByRole('alert')).toHaveText("You're the only one taking part. Delete the event instead.")
       await expect(page).toHaveURL(/\/events\//)
     })
-
-    test('after a first idea the viewer is offered a photo once, with Skip', async ({ page }) => {
-      const f = await seed('christmas')
-      await open(page, f.people.sam, `/events/${f.eventId}`)
-      await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
-      await addIdea(card(page, 'Ruth'), 'Add an idea for Ruth', 'Slippers')
-      const offer = page.getByRole('region', { name: 'Add a photo' })
-      await expect(offer).toBeVisible()
-      await offer.getByRole('button', { name: 'Skip' }).click()
-      await expect(offer).toHaveCount(0)
-      await addIdea(card(page, 'Ruth'), 'Add an idea for Ruth', 'Gloves')
-      await expect(offer).toHaveCount(0)
-    })
   })
 }
 

@@ -144,13 +144,13 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const sam = await phone(browser)
   const samEmail = `sam-${uniq()}@example.test`
   await sam.page.goto('/signup')
-  await sam.page.getByLabel('Name').fill('Sam')
   await sam.page.getByLabel('Email').fill(samEmail)
   await sam.page.getByRole('button', { name: 'Create account' }).click()
   await expect(sam.page.getByRole('heading', { name: 'Check your email' })).toBeVisible()
   await sam.page.goto(pathOf(linkIn(await waitForEmailTo(samEmail))))
+  await sam.page.getByLabel('Your name').fill('Sam')
+  await sam.page.getByRole('button', { name: 'Continue' }).click()
   await expect(sam.page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
-  await sam.page.getByRole('region', { name: 'Add a photo' }).getByRole('button', { name: 'Skip' }).click()
   await expectNoHorizontalScroll(sam.page)
 
   const priyaEmail = `priya-${uniq()}@example.test`
@@ -179,10 +179,12 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   const inviteToPriya = await waitForEmailTo(priyaEmail)
   expect(inviteToPriya.subject).toMatch(/Christmas/)
   await priyaPage.goto(pathOf(linkIn(inviteToPriya)))
+  // Her first sign-in: the name Sam typed, to check, and a photo, before the event.
+  await expect(priyaPage.getByLabel('Your name')).toHaveValue('Priya')
+  await priyaPage.getByRole('button', { name: 'Continue' }).click()
   await expect(priyaPage.getByRole('heading', { level: 1, name: 'Christmas' })).toBeVisible()
   await expect(priyaPage.getByText('Everything else about your gifts is under wraps')).toBeVisible()
   await addIdea(priyaPage, 'Add an idea for yourself', 'Hiking boots')
-  await priyaPage.getByRole('region', { name: 'Add a photo' }).getByRole('button', { name: 'Skip' }).click()
   await addIdea(priyaPage, 'Add an idea for yourself', 'Wool hat')
   // She changes her mind about the hat.
   const hat = priyaPage.getByRole('listitem').filter({ has: priyaPage.getByRole('link', { name: 'Wool hat', exact: true }) })

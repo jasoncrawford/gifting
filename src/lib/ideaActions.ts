@@ -21,7 +21,7 @@ const sink = (ideas: GroupIdea[]) => [...ideas.filter((i) => !i.sunk), ...ideas.
 
 // The things a person does to ideas on the event page. Each changes the list at once and puts it
 // right again from the server if the request fails, saying so through `fail`.
-export function useIdeaActions(eventId: string, occurrenceId: string, fail: (message: string | null) => void, added: () => void): Actions {
+export function useIdeaActions(eventId: string, occurrenceId: string, fail: (message: string | null) => void): Actions {
   const queryClient = useQueryClient()
   return useMemo(() => {
     const key = eventViewKey(eventId, occurrenceId)
@@ -38,7 +38,6 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
       async add(recipientId, title) {
         await api(`/api/occurrences/${occurrenceId}/ideas`, { method: 'POST', json: { recipientId, title } })
         fail(null)
-        added()
         // Refetch before answering, so the row is there when the input clears.
         await refresh()
       },
@@ -98,5 +97,5 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
           .finally(() => void refresh())
       },
     }
-  }, [queryClient, eventId, occurrenceId, fail, added])
+  }, [queryClient, eventId, occurrenceId, fail])
 }

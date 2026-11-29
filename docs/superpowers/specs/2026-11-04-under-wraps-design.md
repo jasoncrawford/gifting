@@ -179,7 +179,7 @@ The mockups show layout and tone. This section records the behavior they can't s
 
 ### After the first contribution
 
-After a person's first idea or comment, ask once for a photo, with Skip. Ask again when they create an event, also with Skip. People without photos get a friendly illustrated avatar in a color derived from their ID, which works in every email and screen.
+The first time someone signs in, the welcome page asks for their name and an optional photo. A new sign-up starts with an empty name; an invitee sees the name their inviter typed, to check or change. Ask again for a photo when they create an event, with Skip. People without photos get a friendly illustrated avatar in a color derived from their ID, which works in every email and screen.
 
 ### Empty and error states
 
@@ -280,8 +280,8 @@ A correction also turns mail back on, since an opt-out came from whoever held th
 
 | Path | How it works |
 |---|---|
-| **Invited** | The account exists from the moment the person is added, using the name and email the inviter entered. Clicking any email link signs them in. No signup form. |
-| **Direct signup** | Name and email, then a confirmation link, or Google, which supplies the name and photo. A photo is requested but not required. |
+| **Invited** | The account exists from the moment the person is added, using the name and email the inviter entered. Clicking any email link signs them in. No signup form. The first time, they land on the welcome page with that name filled in, to check it and add a photo, then go on to where the link was taking them. |
+| **Direct signup** | Email only, then a confirmation link ("Confirm your email", never sign-in wording) that opens a welcome page asking for a name (required) and a photo (optional) before anything else. An address that already has an account gets a sign-in link that says so; the form answers the same either way. Google supplies the name and photo itself. |
 | **Returning** | Emailed sign-in link by default. Password if they've set one. Google if they've connected it. |
 
 - **Email links.** All links in notifications carry a token that signs the person in and lasts 30 days. It's reusable, so a mail scanner opening the link doesn't burn it. Expired links offer a new one in one click. A browser that's already signed in as that person doesn't need the token (this holds for links mailed to their current address; a link to an old address offers a new one), and sessions stay signed in on a device for a long time. Reply addresses and unsubscribe links don't expire, so replying to an old email still works. If the browser is signed in as someone else, the link's person takes over, with a small notice.

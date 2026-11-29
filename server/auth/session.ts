@@ -25,7 +25,7 @@ export function profileOf(user: User): { name: string; photo: string | null } {
 export async function optionalViewer(c: Context): Promise<Person | null> {
   if (!bearerToken(c)) return null
   try {
-    return await requireViewer(c)
+    return await resolveViewer(c)
   } catch {
     return null
   }
@@ -86,7 +86,17 @@ async function verifiedLogin(token: string): Promise<{ id: string; email: string
 // *verified* email (linking the two), else a new Person for a verified email nobody has used. An
 // unverified email never attaches to, or claims, a Person: otherwise anyone could take over an
 // invited person's account and their gift threads by signing up with their address.
-export async function requireViewer(c: Context): Promise<Person> {
+//
+// Someone who signed up but hasn't given a name yet can use only the account routes, which the welcome
+// page needs ({ nameless: true }); everything else is refused until they do, so a person with no name
+// never reaches anyone else's screen.
+export async function requireViewer(c: Context, opts: { nameless?: boolean } = {}): Promise<Person> {
+  const person = await resolveViewer(c)
+  if (person.needsName && !opts.nameless) throw new HttpError(403, { error: 'Add your name first.', needsName: true })
+  return person
+}
+
+async function resolveViewer(c: Context): Promise<Person> {
   const token = bearerToken(c)
   if (!token) throw unauthorized()
   const login = await verifiedLogin(token)
@@ -110,8 +120,11 @@ export async function requireViewer(c: Context): Promise<Person> {
   if (existing) {
     // Link only a person who has no login yet and still has the address read above (a correction
     // may have changed it since); the unique index makes a race safe.
+    // Someone who signed up by email and never gave a name takes the one Google has, if this is Google.
+    const googleName = user.identities?.some((i) => i.provider === 'google') ? profileOf(user).name : ''
     const [row] = await sql`
-      update people set auth_user_id = ${user.id}, updated_at = now()
+      update people set auth_user_id = ${user.id}, updated_at = now(),
+        name = case when name = '' then ${googleName} else name end
       where id = ${existing.id} and auth_user_id is null and lower(email) = lower(${existing.email!})
       returning id`
     const person = row ? await Person.get(existing.id) : await Person.findByAuthUser(user.id)

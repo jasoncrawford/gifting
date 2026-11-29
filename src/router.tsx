@@ -12,6 +12,7 @@ import { Settings } from './pages/Settings'
 import { SignIn } from './pages/SignIn'
 import { Signup } from './pages/Signup'
 import { Unsubscribe } from './pages/Unsubscribe'
+import { Welcome } from './pages/Welcome'
 
 // Routes later tasks fill in are reserved here as placeholders. Anything not
 // listed is NotFound.
@@ -26,6 +27,7 @@ export const router = createBrowserRouter([
       {
         element: <RequireSession />,
         children: [
+          { path: '/welcome', element: <Welcome /> },
           { path: '/', element: <Home /> },
           { path: '/past', element: <PastEvents /> },
           { path: '/events/new', element: <CreateEvent /> },

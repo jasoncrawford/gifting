@@ -35,7 +35,7 @@ export function AccountMenu({ person }: { person: Account }) {
         ref={button}
         type="button"
         className="account-menu-button"
-        aria-label={`Signed in as ${person.name}`}
+        aria-label={`Signed in as ${person.name || person.email}`}
         aria-expanded={open}
         onClick={() => setOpen(!open)}
       >

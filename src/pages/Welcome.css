@@ -1,0 +1,19 @@
+.welcome-photo {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.welcome-photo-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+.welcome-photo-label {
+  font-weight: 600;
+}
+.welcome-preview {
+  width: 64px;
+  height: 64px;
+  flex: none;
+}

@@ -1,7 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ApiError } from '../lib/api'
-import { clearPhotoOffer } from '../lib/photoOffer'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
 import { Button } from './Button'
 import { FilePicker } from './FilePicker'
@@ -26,7 +25,6 @@ export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
 
   async function finish(photoPath: string | null) {
     await api('/api/account', { method: 'PATCH', json: { ...(photoPath ? { photoPath } : {}), [prompt]: true } })
-    clearPhotoOffer()
     await queryClient.invalidateQueries({ queryKey: ['account'] })
     onDone?.()
   }

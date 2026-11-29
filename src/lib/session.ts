@@ -17,6 +17,13 @@ export type Account = {
   eventPhotoPromptedAt: string | null
 }
 
+// Who goes to the welcome page before anything else: someone with no name yet (a new sign-up), and
+// someone who has never been asked about a photo and has none (an invitee signing in for the first time).
+// Saving the welcome page marks the photo as asked about.
+export function needsWelcome(account: Pick<Account, 'name' | 'photoUrl' | 'photoPromptedAt'>): boolean {
+  return account.name === '' || (!account.photoUrl && !account.photoPromptedAt)
+}
+
 export const accountQuery = {
   queryKey: ['account'],
   queryFn: () => api<Account>('/api/account'),
