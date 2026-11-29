@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { Hono, type Context } from 'hono'
+import { avatarUpload, parseAvatarPath } from '../avatars.js'
 import { hashPassword } from '../auth/password.js'
 import { bearerToken, issueSession, requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
-import { HttpError, NOT_FOUND_BODY, UUID_PATTERN, parseEmail, readJson } from '../http.js'
+import { HttpError, NOT_FOUND_BODY, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { LoginToken } from '../models/login-token.js'
 import { Person } from '../models/person.js'
@@ -13,14 +14,6 @@ import { service } from '../supabase.js'
 
 export const accountRoutes = new Hono()
 
-// An avatar's object name starts with its owner's id, so one person can't claim (or delete) another's.
-const avatarPath = (personId: string) => new RegExp(`^${personId}/${UUID_PATTERN}\\.(png|jpg|webp|gif)$`)
-const EXTENSIONS: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-}
 const MIN_PASSWORD = 8
 
 const badLink = () =>
@@ -59,18 +52,7 @@ accountRoutes.patch('/', async (c) => {
     if (typeof body.allEmailOff !== 'boolean') throw new HttpError(400, { error: 'allEmailOff must be true or false.' })
     fields.allEmailOff = body.allEmailOff
   }
-  if ('photoPath' in body) {
-    if (body.photoPath === null) {
-      fields.photoPath = null
-    } else {
-      // Only a path from POST /api/account/photo whose upload has happened.
-      const path = body.photoPath
-      const ok =
-        typeof path === 'string' && avatarPath(person.id).test(path) && (await service.storage.from('avatars').exists(path)).data === true
-      if (!ok) throw new HttpError(400, { error: 'Upload the photo first, then save it.' })
-      fields.photoPath = path
-    }
-  }
+  if ('photoPath' in body) fields.photoPath = await parseAvatarPath(person.id, body.photoPath)
   // Prompted times are marked as now by the server, never taken from the client.
   for (const [key, field] of [
     ['photoPromptedAt', 'photoPromptedAt'],
@@ -88,15 +70,7 @@ accountRoutes.patch('/', async (c) => {
 accountRoutes.post('/photo', async (c) => {
   const person = await requireViewer(c)
   const body = await readJson(c)
-  const ext = EXTENSIONS[typeof body.contentType === 'string' ? body.contentType : 'image/jpeg']
-  if (!ext) throw new HttpError(400, { error: 'Photos can be JPEG, PNG, WebP or GIF.' })
-  if (!(await RateLimit.hit(`photo:person:${person.id}`, 20, 3600, now()))) {
-    throw new HttpError(429, { error: 'Too many uploads. Try again later.' })
-  }
-  const path = `${person.id}/${randomUUID()}.${ext}`
-  const { data, error } = await service.storage.from('avatars').createSignedUploadUrl(path)
-  if (error || !data) throw new Error(`createSignedUploadUrl failed: ${error?.message}`)
-  return c.json({ uploadUrl: data.signedUrl, token: data.token, path })
+  return c.json(await avatarUpload(person.id, person.id, body.contentType))
 })
 
 accountRoutes.post('/sensitive-link', async (c) => {

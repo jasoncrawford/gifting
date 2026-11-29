@@ -2,9 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useId, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
-import type { EventDetail, Member } from '../lib/events'
+import type { EventDetail, Member, PersonRef } from '../lib/events'
+import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../lib/photos'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
+import { FilePicker } from './FilePicker'
 import { FormError } from './FormError'
 import { IdeaMenu, type MenuItem } from './IdeaMenu'
 import { Modal } from './Modal'
@@ -42,6 +44,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
   const [error, setError] = useState<string | null>(null)
   const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
   const [leaving, setLeaving] = useState(false)
+  const [photoFor, setPhotoFor] = useState<PersonRef | null>(null)
   // Where focus goes once the list has changed: the control that took the place of the one used.
   const [focusKey, setFocusKey] = useState<string | null>(null)
 
@@ -109,7 +112,12 @@ export function PeoplePanel({ event, viewerId }: Props) {
               const can = togglesFor(m, isSelf, event.viewerIsCreator)
               const name = m.person.name
               const items: MenuItem[] = []
-              if (m.canCorrectName) items.push({ label: 'Correct name', onSelect: () => setRenaming({ id: m.person.id, name }) })
+              // Name and photo are open to everyone taking part until the person signs in.
+              if (m.canCorrectName) {
+                items.push({ label: 'Correct name', onSelect: () => setRenaming({ id: m.person.id, name }) })
+                items.push({ label: m.person.photoUrl ? 'Change photo' : 'Add photo', onSelect: () => setPhotoFor(m.person) })
+                if (m.person.photoUrl) items.push({ label: 'Remove photo', onSelect: () => void patch(m.person.id, { photoPath: null }) })
+              }
               if (event.viewerIsCreator && !isSelf) items.push({ label: 'Remove from event', onSelect: () => void remove(m.person.id) })
               return (
                 <li key={m.person.id} className="pp-row">
@@ -192,6 +200,17 @@ export function PeoplePanel({ event, viewerId }: Props) {
           </div>
         </div>
       </details>
+      {photoFor && (
+        <PhotoDialog
+          eventId={event.id}
+          person={photoFor}
+          onSaved={() => run(async () => {})}
+          onClose={() => {
+            setFocusKey(`menu-${photoFor.id}`)
+            setPhotoFor(null)
+          }}
+        />
+      )}
       {leaving && (
         <LeaveDialog
           event={event}
@@ -203,6 +222,66 @@ export function PeoplePanel({ event, viewerId }: Props) {
         />
       )}
     </section>
+  )
+}
+
+// Adds or changes the photo of someone who hasn't signed in, such as a child who only gets gifts.
+// It is stored as theirs, so once they sign in it is theirs to change.
+function PhotoDialog({ eventId, person, onSaved, onClose }: { eventId: string; person: PersonRef; onSaved: () => Promise<unknown>; onClose: () => void }) {
+  const title = useId()
+  const [file, setFile] = useState<File | null>(null)
+  const [preview, setPreview] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!file) return setPreview(null)
+    const url = URL.createObjectURL(file)
+    setPreview(url)
+    return () => URL.revokeObjectURL(url)
+  }, [file])
+
+  function choose(next: File | null) {
+    setFile(next)
+    setError(next ? photoProblem(next, 0) : null)
+  }
+
+  async function save() {
+    if (!file) return
+    setBusy(true)
+    setError(null)
+    try {
+      const base = `/api/events/${eventId}/members/${person.id}`
+      const up = await api<{ uploadUrl: string; path: string }>(`${base}/photo`, { method: 'POST', json: { contentType: file.type } })
+      await putToSignedUrl(up.uploadUrl, file)
+      await api(base, { method: 'PATCH', json: { photoPath: up.path } })
+    } catch (err) {
+      setError(failure(err))
+      setBusy(false)
+      return
+    }
+    await onSaved()
+    onClose()
+  }
+
+  return (
+    <Modal labelledBy={title} onClose={onClose}>
+      <h2 id={title}>{person.photoUrl ? 'Change' : 'Add'} a photo of {person.name}</h2>
+      <p>Until {person.name} signs in, anyone taking part can set this photo. After that, only they can change it.</p>
+      <div className="pp-photo">
+        <Avatar person={{ ...person, photoUrl: preview ?? person.photoUrl }} size={64} />
+        <FilePicker label="Choose a photo" accept={PHOTO_TYPES.join(',')} file={file} onChange={choose} />
+      </div>
+      <FormError>{error}</FormError>
+      <div className="modal-actions">
+        <Button variant="secondary" onClick={onClose}>
+          Cancel
+        </Button>
+        <Button busy={busy} disabled={!file || !!error} onClick={() => void save()}>
+          Save photo
+        </Button>
+      </div>
+    </Modal>
   )
 }
 
