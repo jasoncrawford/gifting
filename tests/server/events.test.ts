@@ -9,6 +9,7 @@ import { withTx } from '../../server/db.js'
 import { MAX_ATTEMPTS } from '../../server/models/outbox.js'
 import { Person } from '../../server/models/person.js'
 import { RateLimit } from '../../server/models/rate-limit.js'
+import { service } from '../../server/supabase.js'
 import { bearer, tokenFor } from './helpers/auth.js'
 
 const NOW = new Date('2026-11-04T12:00:00Z')
@@ -970,6 +971,107 @@ describe('changing a person on an event', () => {
     }
     expect((await sql`select name from people where id = ${ben.id}`)[0].name).toBe('Ben')
     expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { name: '' })).status).toBe(400)
+  })
+
+  describe('photos of people who have never signed in', () => {
+    const png = () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
+    // A photo uploaded for `personId` through the member route, as `who`.
+    async function uploadFor(who: Actor, eventId: string, personId: string) {
+      const up = await call(who, 'POST', `/events/${eventId}/members/${personId}/photo`, { contentType: 'image/png' })
+      expect(up.status).toBe(200)
+      expect((await service.storage.from('avatars').uploadToSignedUrl(up.json.path, up.json.token, png())).error).toBeNull()
+      return up.json.path as string
+    }
+    const photoOf = async (id: string) => (await sql`select photo_path from people where id = ${id}`)[0].photo_path
+
+    it('lets any participant set, change and remove the photo, kept under the person\'s own id', async () => {
+      const { ben, eventId, zoeId } = await christmas()
+      const path = await uploadFor(ben, eventId, zoeId)
+      expect(path).toMatch(new RegExp(`^${zoeId}/[0-9a-f-]{36}\\.png$`))
+      const set = await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: path })
+      expect(set.status).toBe(200)
+      expect(set.json.member.person.photoUrl).toContain(`/avatars/${path}`)
+      expect(await photoOf(zoeId)).toBe(path)
+      const log = await sql`select kind, actor_id, details from activity_log where event_id = ${eventId} and kind = 'member_changed'`
+      expect(log[0]).toMatchObject({ kind: 'member_changed', actor_id: ben.id, details: { personId: zoeId } })
+
+      const next = await uploadFor(ben, eventId, zoeId)
+      expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: next })).status).toBe(200)
+      expect(await photoOf(zoeId)).toBe(next)
+      const cleared = await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: null })
+      expect(cleared.status).toBe(200)
+      expect(cleared.json.member.person.photoUrl).toBeNull()
+    })
+
+    it('accepts only an uploaded path made for that person', async () => {
+      const { alex, ben, eventId, zoeId } = await christmas()
+      // Not uploaded yet.
+      const up = await call(ben, 'POST', `/events/${eventId}/members/${zoeId}/photo`, { contentType: 'image/png' })
+      expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: up.json.path })).status).toBe(400)
+      // Another not-signed-in member's photo can't be given to Zoe, nor the viewer's own.
+      await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Max', getsGifts: true })
+      const [max] = await sql`select p.id from event_members m join people p on p.id = m.person_id where m.event_id = ${eventId} and p.name = 'Max'`
+      const maxPath = await uploadFor(ben, eventId, max.id)
+      expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: maxPath })).status).toBe(400)
+      const own = await call(ben, 'POST', '/account/photo', { contentType: 'image/png' })
+      await service.storage.from('avatars').uploadToSignedUrl(own.json.path, own.json.token, png())
+      expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: own.json.path })).status).toBe(400)
+      expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: 'https://evil.test/a.png' })).status).toBe(400)
+      expect((await call(ben, 'POST', `/events/${eventId}/members/${zoeId}/photo`, { contentType: 'application/pdf' })).status).toBe(400)
+      expect(await photoOf(zoeId)).toBeNull()
+    })
+
+    it('refuses someone who only gets gifts, and someone not on the event', async () => {
+      const { alex, ben, eventId, zoeId } = await christmas()
+      const path = await uploadFor(ben, eventId, zoeId)
+      const carla = await actor('Carla')
+      await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Carla', email: carla.email, getsGifts: true, participates: false })
+      const outsider = await actor('Olive')
+      for (const who of [carla, outsider]) {
+        expect((await call(who, 'POST', `/events/${eventId}/members/${zoeId}/photo`, { contentType: 'image/png' })).status).toBe(404)
+        expect((await call(who, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: path })).status).toBe(404)
+      }
+      expect(await photoOf(zoeId)).toBeNull()
+      // Not for someone who isn't on this event, even a contact elsewhere.
+      const other = await call(alex, 'POST', '/events', { kind: 'valentines', people: [{ name: 'Y', getsGifts: true }] })
+      const [y] = await sql`select p.id from event_members m join people p on p.id = m.person_id where m.event_id = ${other.json.id} and p.name = 'Y'`
+      expect((await call(ben, 'POST', `/events/${eventId}/members/${y.id}/photo`, { contentType: 'image/png' })).status).toBe(404)
+    })
+
+    it('leaves the photo to the person once they sign in', async () => {
+      const { alex, ben, eventId, zoeId } = await christmas()
+      const path = await uploadFor(ben, eventId, zoeId)
+      await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: path })
+      await sql`update people set email = ${addr('zoe')} where id = ${zoeId}`
+      const zoeToken = await tokenFor({ id: zoeId })
+      expect((await call(alex, 'GET', `/events/${eventId}`)).json.members.find((m: any) => m.person.id === zoeId).canCorrectName).toBe(false)
+      expect((await call(alex, 'POST', `/events/${eventId}/members/${zoeId}/photo`, { contentType: 'image/png' })).status).toBe(403)
+      expect((await call(alex, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: null })).status).toBe(403)
+      expect(await photoOf(zoeId)).toBe(path)
+      // The photo is stored under Zoe's id, so it is theirs to keep or remove in their account settings.
+      const zoe = { id: zoeId, name: 'Zoe', email: '', token: zoeToken }
+      expect((await call(zoe, 'PATCH', '/account', { photoPath: path })).status).toBe(200)
+      expect((await call(zoe, 'PATCH', '/account', { photoPath: null })).status).toBe(200)
+      expect(await photoOf(zoeId)).toBeNull()
+    })
+
+    it('shows a birthday recipient\'s new photo as the event image', async () => {
+      const alex = await actor('Alex')
+      const ben = await actor('Ben')
+      const res = await call(alex, 'POST', '/events', {
+        kind: 'birthday', title: "Theo's birthday", date: '2027-03-01',
+        people: [{ name: 'Theo', getsGifts: true }, { name: 'Ben', email: ben.email, participates: true }],
+      })
+      expect(res.status).toBe(201)
+      const eventId = res.json.id as string
+      const [theo] = await sql`select p.id from event_members m join people p on p.id = m.person_id where m.event_id = ${eventId} and p.name = 'Theo'`
+      const path = await uploadFor(ben, eventId, theo.id)
+      await call(ben, 'PATCH', `/events/${eventId}/members/${theo.id}`, { photoPath: path })
+      const detail = await call(alex, 'GET', `/events/${eventId}`)
+      expect(detail.json.image).toContain(`/avatars/${path}`)
+      const list = await call(alex, 'GET', '/events')
+      expect(list.json.events.find((e: any) => e.id === eventId).image).toContain(`/avatars/${path}`)
+    })
   })
 
   it('merges a gifts-only person into the account that holds the address they are given', async () => {

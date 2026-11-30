@@ -192,3 +192,8 @@
     margin-left: auto;
   }
 }
+.pp-photo {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
