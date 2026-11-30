@@ -1,5 +1,6 @@
 import { useId, useImperativeHandle, useState, type Ref } from 'react'
 import type { Contact } from '../lib/events'
+import { matchByName } from '../lib/nameMatch'
 import { Button } from './Button'
 import './PeopleList.css'
 
@@ -76,7 +77,7 @@ export function PeopleList({ ref, you, entries, onChange, contacts, memberNames 
   const query = name.trim().toLowerCase()
   const options = picked || !query
     ? []
-    : contacts.filter((c) => c.name.toLowerCase().includes(query) && !entries.some((e) => e.personId === c.personId))
+    : matchByName(contacts.filter((c) => !entries.some((e) => e.personId === c.personId)), query)
   const showOptions = open && options.length > 0
   const repeated = !picked && name.trim() !== '' && taken.some((n) => same(n, name))
   const needsEmail = picked ? !picked.emailKnown : true

@@ -21,7 +21,7 @@ const badLink = () =>
 const emailTaken = () => new HttpError(409, { error: 'That email address already has an account.' })
 
 accountRoutes.get('/', async (c) => {
-  const person = await requireViewer(c)
+  const person = await requireViewer(c, { nameless: true })
   const auth = person.authUserId ? (await service.auth.admin.getUserById(person.authUserId)).data.user : null
   return c.json({
     id: person.id,
@@ -38,7 +38,7 @@ accountRoutes.get('/', async (c) => {
 })
 
 accountRoutes.patch('/', async (c) => {
-  const person = await requireViewer(c)
+  const person = await requireViewer(c, { nameless: true })
   const body = await readJson(c)
   const at = now()
   const fields: Parameters<Person['update']>[0] = {}
@@ -68,13 +68,13 @@ accountRoutes.patch('/', async (c) => {
 })
 
 accountRoutes.post('/photo', async (c) => {
-  const person = await requireViewer(c)
+  const person = await requireViewer(c, { nameless: true })
   const body = await readJson(c)
   return c.json(await avatarUpload(person.id, person.id, body.contentType))
 })
 
 accountRoutes.post('/sensitive-link', async (c) => {
-  const person = await requireViewer(c)
+  const person = await requireViewer(c, { nameless: true })
   const at = now()
   if (!(await RateLimit.hit(`sensitive-link:person:${person.id}`, 5, 3600, at))) {
     throw new HttpError(429, { error: 'Too many requests. Try again later.' })
@@ -105,7 +105,7 @@ async function sensitive(
     jwt: string
   }) => Promise<Record<string, unknown> | void>,
 ) {
-  const person = await requireViewer(c)
+  const person = await requireViewer(c, { nameless: true })
   const body = await readJson(c)
   const at = now()
   const token = typeof body.sensitiveToken === 'string' ? body.sensitiveToken : ''
@@ -143,7 +143,7 @@ accountRoutes.post('/email', (c) =>
 // signed-in viewer must be the person who asked, so a mistyped address's owner
 // can't take the account. Anyone else gets the standard 404, and the token stays unspent.
 accountRoutes.post('/email/confirm', async (c) => {
-  const viewer = await requireViewer(c)
+  const viewer = await requireViewer(c, { nameless: true })
   const body = await readJson(c)
   const token = typeof body.token === 'string' ? body.token : ''
   const at = now()

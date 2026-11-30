@@ -37,10 +37,17 @@ export function linkIn(mail: SentMail): string {
   return url
 }
 
-// A link as an email would carry it, as a path the browser can open.
-export async function emailLinkFor(person: FixturePerson, next: string): Promise<string> {
+// A link as an email would carry it, as a path the browser can open. The person is taken to have been
+// here before, past the welcome page a first sign-in shows, unless firstSignIn is set.
+export async function emailLinkFor(person: FixturePerson, next: string, { firstSignIn = false } = {}): Promise<string> {
+  if (!firstSignIn) await pastWelcome(person)
   const url = new URL(await linkFor(person, next, new Date()))
   return url.pathname + url.search
+}
+
+// As if the person had signed in before and been through the welcome page.
+export async function pastWelcome(person: FixturePerson): Promise<void> {
+  await sql`update people set photo_prompted_at = coalesce(photo_prompted_at, now()) where id = ${person.id}`
 }
 
 // Signs in through the real email-link page.

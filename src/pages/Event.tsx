@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { EmailProblemNotice } from '../components/EmailProblemNotice'
@@ -9,7 +9,6 @@ import { NotFound } from '../components/NotFound'
 import { PaperHeader } from '../components/PaperHeader'
 import { PlainPage } from '../components/PlainPage'
 import { PeoplePanel } from '../components/PeoplePanel'
-import { PhotoOffer } from '../components/PhotoOffer'
 import { RecipientCard } from '../components/RecipientCard'
 import { WishList } from '../components/WishList'
 import { ApiError } from '../lib/api'
@@ -64,7 +63,6 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   const { isDragging, setDragging } = useDragging()
   const [problem, setProblem] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
-  const [added, setAdded] = useState(false)
   const inviteButton = useRef<HTMLButtonElement>(null)
   // Leaving the page mid-drag must not leave updates held back.
   useEffect(() => () => setDragging(false), [setDragging])
@@ -74,8 +72,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   const readOnly = earlier || event.isPast
   const date = (earlier ? event.pastOccurrences.find((o) => o.id === occurrenceId)?.date : event.date) ?? undefined
   const shown = useHeldWhile<EventView | undefined>(isDragging, view.data)
-  const justAdded = useCallback(() => setAdded(true), [])
-  const actions = useIdeaActions(event.id, occurrenceId, setProblem, justAdded)
+  const actions = useIdeaActions(event.id, occurrenceId, setProblem)
 
   const names = useMemo(() => {
     const byId = new Map<string, string>()
@@ -91,8 +88,6 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   })
 
   if (notFound(view.error)) return <PlainPage><NotFound /></PlainPage>
-  // After the first idea, once: the server remembers a Skip.
-  const offerPhoto = added && person && !person.photoUrl && !person.photoPromptedAt
 
   return (
     <>
@@ -109,7 +104,6 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
             {problem}
           </p>
         )}
-        {offerPhoto && <PhotoOffer />}
 
         {view.isError && (
           <div className="event-problem">

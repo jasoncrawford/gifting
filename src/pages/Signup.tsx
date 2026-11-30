@@ -2,7 +2,6 @@ import { useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { api } from '../lib/api'
 import { messageFor } from '../lib/errors'
-import { markPhotoOffer } from '../lib/photoOffer'
 import { AuthCard } from '../components/AuthCard'
 import { Button } from '../components/Button'
 import { CheckEmail } from '../components/CheckEmail'
@@ -10,29 +9,25 @@ import { FormError } from '../components/FormError'
 import { GoogleButton, googleEnabled } from '../components/GoogleButton'
 import { TextField } from '../components/TextField'
 
+// Only an email address here. The link we send confirms it, and the welcome page that follows
+// asks for a name and photo.
 export function Signup() {
-  const [name, setName] = useState('')
   const [email, setEmail] = useState('')
-  const [nameError, setNameError] = useState<string | null>(null)
   const [emailError, setEmailError] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  const [sent, setSent] = useState(false)
-  const nameField = useRef<HTMLInputElement>(null)
+  const [sentTo, setSentTo] = useState<string | null>(null)
   const emailField = useRef<HTMLInputElement>(null)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     setError(null)
-    setNameError(name.trim() ? null : 'Enter your name.')
     setEmailError(email.trim() ? null : 'Enter your email address.')
-    if (!name.trim()) return nameField.current?.focus()
     if (!email.trim()) return emailField.current?.focus()
     setBusy(true)
     try {
-      await api('/api/auth/signup', { method: 'POST', json: { name, email }, anonymous: true })
-      markPhotoOffer(email)
-      setSent(true)
+      await api('/api/auth/signup', { method: 'POST', json: { email }, anonymous: true })
+      setSentTo(email.trim())
     } catch (err) {
       setError(messageFor(err))
     } finally {
@@ -40,19 +35,20 @@ export function Signup() {
     }
   }
 
-  if (sent) return <CheckEmail onBack={() => setSent(false)} />
+  if (sentTo) {
+    return (
+      <CheckEmail onBack={() => setSentTo(null)}>
+        <p>
+          We've sent a link to <strong>{sentTo}</strong>.
+        </p>
+        <p>Open it on this device to confirm your address and finish creating your account.</p>
+      </CheckEmail>
+    )
+  }
 
   return (
-    <AuthCard title="Create your account" intro="Tell us your name and we'll email you a link to get started." pattern="confetti">
+    <AuthCard title="Create your account" intro="Enter your email and we'll send you a link to confirm it." pattern="confetti">
       <form onSubmit={submit} noValidate>
-        <TextField
-          ref={nameField}
-          label="Name"
-          autoComplete="name"
-          value={name}
-          onChange={(e) => setName(e.target.value)}
-          error={nameError}
-        />
         <TextField
           ref={emailField}
           label="Email"

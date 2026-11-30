@@ -23,16 +23,24 @@ const FLOOR_MS = 400
 
 // The same answer whatever happened, so these routes reveal nothing.
 const SENT = { ok: true, message: "If that address has an account, we've sent a link." }
+const SIGNUP_SENT = { ok: true, message: "We've sent you a link. Open it to finish creating your account." }
+
+// Where a sign-up link lands: the page that asks for a name and photo.
+const WELCOME = '/welcome'
+
+type LinkMail =
+  | { kind: 'sign_in'; next: string; alreadyHadAccount?: boolean }
+  | { kind: 'sign_up'; next: string }
 
 // Queues the mail and sends it after the response, so the time a send takes
 // can't show whether an address has an account.
-async function sendSignIn(personId: string, next: string, at: Date): Promise<void> {
-  const dedupeKey = `sign_in:${personId}:${randomUUID()}`
-  await mutate(
-    (ctx) =>
-      ctx.queueEmail({ personId, kind: 'sign_in', dedupeKey, payload: { purpose: 'sign_in', next } }),
-    { now: at },
-  )
+async function sendLink(personId: string, mail: LinkMail, at: Date): Promise<void> {
+  const dedupeKey = `${mail.kind}:${personId}:${randomUUID()}`
+  const payload =
+    mail.kind === 'sign_in'
+      ? { purpose: 'sign_in', next: mail.next, ...(mail.alreadyHadAccount ? { alreadyHadAccount: true } : {}) }
+      : { next: mail.next }
+  await mutate((ctx) => ctx.queueEmail({ personId, kind: mail.kind, dedupeKey, payload }), { now: at })
   afterResponse(
     sql`select id from email_outbox where dedupe_key = ${dedupeKey}`.then(([row]) =>
       row ? flushOutbox(1, at, { ids: [row.id] }) : undefined,
@@ -54,27 +62,30 @@ authRoutes.post('/request-link', (c) =>
     const at = now()
     if (await withinLimits('request-link', email, c, at)) {
       const person = await Person.findByEmail(email)
-      if (person) await sendSignIn(person.id, safeNext(body.next), at)
+      if (person) await sendLink(person.id, { kind: 'sign_in', next: safeNext(body.next) }, at)
     }
     return c.json(SENT)
   }),
 )
 
-// Clicking the mailed link confirms the email, so this needs no password and
-// creates no session itself. A name typed here only becomes a new person's name;
-// an existing person is never renamed, and mail never repeats it.
+// Sign-up asks only for an address. Clicking the mailed link confirms it, so this needs no password
+// and creates no session itself; the name and photo are asked for after, on the welcome page. Someone
+// who has never signed in (new, or invited by someone) gets a sign-up mail; an address that already
+// has an account gets a sign-in link that says so. The answer is the same either way.
 authRoutes.post('/signup', (c) =>
   atLeast(FLOOR_MS, async () => {
     const body = await readJson(c)
     const email = parseEmail(body.email)
-    const name = typeof body.name === 'string' ? body.name.trim() : ''
-    if (!name || name.length > 100) throw new HttpError(400, { error: 'Enter your name.' })
     const at = now()
     if (await withinLimits('signup', email, c, at)) {
-      const person = await Person.ensure({ name, email })
-      await sendSignIn(person.id, '/', at)
+      const person = await Person.ensure({ name: '', email })
+      await sendLink(
+        person.id,
+        person.hasSignedIn ? { kind: 'sign_in', next: '/', alreadyHadAccount: true } : { kind: 'sign_up', next: WELCOME },
+        at,
+      )
     }
-    return c.json(SENT)
+    return c.json(SIGNUP_SENT)
   }),
 )
 
@@ -108,7 +119,9 @@ authRoutes.post('/resend', (c) =>
     if (link?.person.email) {
       const at = now()
       if (await RateLimit.hit(`resend:person:${link.person.id}`, PER_PERSON, HOUR, at)) {
-        await sendSignIn(link.person.id, link.next, at)
+        // A sign-up link that expired before it was used is sent again as one.
+        const signingUp = !link.person.hasSignedIn && link.next === WELCOME
+        await sendLink(link.person.id, { kind: signingUp ? 'sign_up' : 'sign_in', next: link.next }, at)
       }
     }
     return c.json(SENT)
