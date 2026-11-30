@@ -114,7 +114,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
               const items: MenuItem[] = []
               // Name and photo are open to everyone taking part until the person signs in.
               if (m.canCorrectName) {
-                items.push({ label: 'Correct name', onSelect: () => setRenaming({ id: m.person.id, name }) })
+                items.push({ label: 'Edit name', onSelect: () => setRenaming({ id: m.person.id, name }) })
                 items.push({ label: m.person.photoUrl ? 'Change photo' : 'Add photo', onSelect: () => setPhotoFor(m.person) })
                 if (m.person.photoUrl) items.push({ label: 'Remove photo', onSelect: () => void patch(m.person.id, { photoPath: null }) })
               }

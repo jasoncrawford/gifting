@@ -608,7 +608,7 @@ for (const { label, size } of VIEWPORTS) {
 
       // Zoe has never signed in, so anyone may correct her name.
       await panel.getByRole('button', { name: 'More actions for Zoe' }).click()
-      await panel.getByRole('button', { name: 'Correct name' }).click()
+      await panel.getByRole('button', { name: 'Edit name' }).click()
       await panel.getByLabel('Name for Zoe').fill('Zoe B.')
       await panel.getByRole('button', { name: 'Save name' }).click()
       await expect(card(page, 'Zoe B.')).toBeVisible()
@@ -621,7 +621,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(samPanel.getByText('Nora', { exact: true })).toBeVisible()
       // Others can correct a name but can't remove anyone or stop them taking part.
       await samPanel.getByRole('button', { name: 'More actions for Zoe B.' }).click()
-      await expect(samPanel.getByRole('button', { name: 'Correct name' })).toBeVisible()
+      await expect(samPanel.getByRole('button', { name: 'Edit name' })).toBeVisible()
       await expect(samPanel.getByRole('button', { name: 'Remove from event' })).toHaveCount(0)
       await expect(samPanel.getByLabel('Raj participates')).toBeDisabled()
       await sam.context.close()
