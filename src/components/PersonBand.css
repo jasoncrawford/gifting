@@ -1,17 +1,3 @@
-/* A person's paper is quieter than a page header's: a wash of the paper's own ground
-   color over the art turns its motifs into a soft tone-on-tone texture. */
-.person-band[data-pattern='stars'] { --paper-ground: var(--pine); }
-.person-band[data-pattern='confetti'] { --paper-ground: var(--butter); }
-.person-band[data-pattern='flowers'] { --paper-ground: #bba4f2; }
-.person-band[data-pattern='arcs'] { --paper-ground: #6fd6b4; }
-.person-band[data-pattern='clouds'] { --paper-ground: #7cc4f5; }
-.person-band .paper-art::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--paper-ground);
-  opacity: 0.78;
-}
 .person-band-inner {
   padding: 16px;
 }

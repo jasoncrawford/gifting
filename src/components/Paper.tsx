@@ -7,15 +7,17 @@ type Props = {
   pattern: PaperPattern
   // Adds a ribbon across the paper with a bow on top.
   ribbon?: boolean
+  // The quiet version of the paper: its motifs in shades of its ground color.
+  tonal?: boolean
   className?: string
   children?: ReactNode
 }
 
 // Wrapping paper: the app's signature. The paper and ribbon are decoration only.
-export function Paper({ pattern, ribbon = false, className, children }: Props) {
+export function Paper({ pattern, ribbon = false, tonal = false, className, children }: Props) {
   return (
-    <div className={['paper', className].filter(Boolean).join(' ')} data-pattern={pattern}>
-      <div className="paper-art" aria-hidden="true" style={{ backgroundImage: `url(/paper/paper-${pattern}.svg)` }} />
+    <div className={['paper', className].filter(Boolean).join(' ')}>
+      <div className="paper-art" aria-hidden="true" style={{ backgroundImage: `url(/paper/${tonal ? 'tonal/' : ''}paper-${pattern}.svg)` }} />
       {ribbon && (
         <>
           <span className="paper-ribbon" aria-hidden="true" />
