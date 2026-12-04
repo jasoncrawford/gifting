@@ -8,7 +8,7 @@ import './PersonBand.css'
 export function PersonBand({ person, headingId }: { person: AvatarPerson; headingId?: string }) {
   const style = { '--card-ribbon': ribbonFor(person.id).ribbon } as CSSProperties
   return (
-    <Paper pattern={paperForId(person.id)} className="person-band">
+    <Paper pattern={paperForId(person.id)} tonal className="person-band">
       <span className="person-band-ribbon" style={style} aria-hidden="true" />
       <div className="person-band-inner">
         <div className="person-band-name">
