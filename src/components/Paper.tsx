@@ -14,7 +14,7 @@ type Props = {
 // Wrapping paper: the app's signature. The paper and ribbon are decoration only.
 export function Paper({ pattern, ribbon = false, className, children }: Props) {
   return (
-    <div className={['paper', className].filter(Boolean).join(' ')}>
+    <div className={['paper', className].filter(Boolean).join(' ')} data-pattern={pattern}>
       <div className="paper-art" aria-hidden="true" style={{ backgroundImage: `url(/paper/paper-${pattern}.svg)` }} />
       {ribbon && (
         <>
