@@ -570,15 +570,31 @@ for (const { label, size } of VIEWPORTS) {
       await dialog.getByLabel('Name').fill('Nora')
       await dialog.getByLabel('Gets gifts', { exact: true }).check()
       await dialog.getByLabel('Participates', { exact: true }).uncheck()
-      await dialog.getByRole('button', { name: 'Add person' }).click()
-      await expectAccessible(page)
+      // One way to add someone, and it saves them: there's no list to send afterwards.
+      await expect(dialog.getByRole('button', { name: 'Add person' })).toHaveCount(0)
       await dialog.getByRole('button', { name: 'Add to event' }).click()
-      await expect(dialog).toHaveCount(0)
+      // The dialog stays to say it's done, and the page behind already has her.
+      const added = dialog.getByRole('list', { name: 'Added' })
+      await expect(added).toContainText('Nora is on the event and gets gifts.')
       await expect(card(page, 'Nora')).toBeVisible()
+      await expect(dialog.getByLabel('Name')).toHaveValue('')
+      await expect(dialog.getByLabel('Name')).toBeFocused()
+      await expectAccessible(page)
+
+      // Someone else, with Enter, and they're invited by email.
+      await dialog.getByLabel('Name').fill('Omar')
+      await dialog.getByLabel('Email').fill('omar@example.test')
+      await dialog.getByLabel('Email').press('Enter')
+      await expect(added).toContainText("Omar is on the event. We've emailed them an invitation.")
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
+      await dialog.getByRole('button', { name: 'Done' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Invite someone' })).toBeFocused()
 
       const panel = page.getByRole('region', { name: 'People' })
       await panel.getByText(/^People \(/).click()
       await expect(panel.getByText('Nora', { exact: true })).toBeVisible()
+      await expect(panel.getByText('Omar', { exact: true })).toBeVisible()
       await expect(panel.getByText('Alex (you)')).toBeVisible()
       await expectNoHorizontalScroll(page)
 
@@ -669,7 +685,18 @@ for (const { label, size } of VIEWPORTS) {
       await expect(theoRow.locator('img')).toHaveCount(0)
     })
 
-    test('an invalid half-entered person is not dropped when inviting', async ({ page }) => {
+    test('someone already on the event is not offered again when inviting', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.alex)
+      await open(page, f.people.alex, `/events/${f.eventId}`)
+      await page.getByRole('button', { name: 'Invite someone' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Invite someone' })
+      await dialog.getByLabel('Name').fill('Raj')
+      await expect(dialog.getByRole('listbox', { name: 'People you know' })).toHaveCount(0)
+      await expect(dialog.getByText("There's already a Raj here. Is this the same person?")).toBeVisible()
+    })
+
+    test('an invalid person is not dropped when inviting', async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.alex)
       await open(page, f.people.alex, `/events/${f.eventId}`)

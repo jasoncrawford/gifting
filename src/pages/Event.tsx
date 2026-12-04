@@ -147,7 +147,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
       {inviting && (
         <InviteDialog
           eventId={event.id}
-          memberNames={event.members.map((m) => m.person.name)}
+          members={event.members.map((m) => ({ id: m.person.id, name: m.person.name }))}
           onClose={() => {
             setInviting(false)
             // Once the dialog has gone.
