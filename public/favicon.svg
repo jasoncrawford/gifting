@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30">
+  <!-- The logo mark: a little wrapped present. Matches src/components/Logo.css. -->
+  <defs><clipPath id="c"><rect width="30" height="30" rx="8"/></clipPath></defs>
+  <g clip-path="url(#c)">
+    <rect width="30" height="30" fill="#ffd35c"/>
+    <rect x="12" width="6" height="30" fill="#e8436e"/>
+    <rect y="12" width="30" height="6" fill="#e8436e"/>
+  </g>
+</svg>
