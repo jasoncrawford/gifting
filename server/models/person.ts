@@ -15,6 +15,7 @@ type Row = {
   all_email_off: boolean
   photo_prompted_at: Date | null
   event_photo_prompted_at: Date | null
+  photo_chosen_at: Date | null
   password_hash: string | null
   deleted_at: Date | null
   created_at: Date
@@ -32,6 +33,7 @@ export class Person {
     readonly allEmailOff: boolean,
     readonly photoPromptedAt: Date | null,
     readonly eventPhotoPromptedAt: Date | null,
+    readonly photoChosenAt: Date | null,
     readonly passwordHash: string | null,
     readonly deletedAt: Date | null,
     readonly createdAt: Date,
@@ -49,6 +51,7 @@ export class Person {
       r.all_email_off,
       r.photo_prompted_at,
       r.event_photo_prompted_at,
+      r.photo_chosen_at,
       r.password_hash,
       r.deleted_at,
       r.created_at,
@@ -169,6 +172,7 @@ export class Person {
       allEmailOff?: boolean
       photoPromptedAt?: Date
       eventPhotoPromptedAt?: Date
+      photoChosenAt?: Date
       passwordHash?: string
     },
     at: Date,
@@ -180,6 +184,7 @@ export class Person {
       all_email_off: fields.allEmailOff,
       photo_prompted_at: fields.photoPromptedAt,
       event_photo_prompted_at: fields.eventPhotoPromptedAt,
+      photo_chosen_at: fields.photoChosenAt,
       password_hash: fields.passwordHash,
     }
     const set: Record<string, unknown> = { updated_at: at }

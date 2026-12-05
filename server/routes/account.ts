@@ -52,7 +52,11 @@ accountRoutes.patch('/', async (c) => {
     if (typeof body.allEmailOff !== 'boolean') throw new HttpError(400, { error: 'allEmailOff must be true or false.' })
     fields.allEmailOff = body.allEmailOff
   }
-  if ('photoPath' in body) fields.photoPath = await parseAvatarPath(person.id, body.photoPath)
+  if ('photoPath' in body) {
+    fields.photoPath = await parseAvatarPath(person.id, body.photoPath)
+    // Setting or removing their own photo makes it theirs: others can no longer set it.
+    fields.photoChosenAt = at
+  }
   // Prompted times are marked as now by the server, never taken from the client.
   for (const [key, field] of [
     ['photoPromptedAt', 'photoPromptedAt'],

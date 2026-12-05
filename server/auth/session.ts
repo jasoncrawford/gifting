@@ -134,8 +134,8 @@ async function resolveViewer(c: Context): Promise<Person> {
 
   const { name, photo } = profileOf(user)
   const [created] = await sql`
-    insert into people (name, email, photo_path, auth_user_id)
-    values (${name}, ${user.email}, ${photo}, ${user.id})
+    insert into people (name, email, photo_path, photo_chosen_at, auth_user_id)
+    values (${name}, ${user.email}, ${photo}, ${photo ? sql`now()` : null}, ${user.id})
     on conflict do nothing returning id`
   // A concurrent request may have created or linked the person first.
   const person = created ? await Person.get(created.id) : await Person.findByAuthUser(user.id)

@@ -477,6 +477,8 @@ describe('requireViewer', () => {
     expect(res.json.name).toHaveLength(100)
     expect(res.json.photoUrl).toBeNull()
     expect(await sql`select 1 from people where lower(email) = ${email}`).toHaveLength(1)
+    // No photo came with the login, so nothing is chosen yet and others may add one.
+    expect((await sql`select photo_chosen_at from people where lower(email) = ${email}`)[0].photo_chosen_at).toBeNull()
   })
 
   it('takes the photo only from a Google identity', () => {

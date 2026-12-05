@@ -13,7 +13,7 @@ const makeClient = (key: string) =>
 
 const COLUMNS: Record<string, string[]> = {
   people: ['id', 'auth_user_id', 'name', 'email', 'photo_path', 'email_status', 'all_email_off',
-    'photo_prompted_at', 'event_photo_prompted_at', 'password_hash', 'deleted_at', 'created_at', 'updated_at'],
+    'photo_prompted_at', 'event_photo_prompted_at', 'photo_chosen_at', 'password_hash', 'deleted_at', 'created_at', 'updated_at'],
   events: ['id', 'creator_id', 'title', 'kind', 'image', 'recurrence', 'deleted_at', 'created_at', 'updated_at'],
   event_members: ['id', 'event_id', 'person_id', 'gets_gifts', 'participates', 'digest_on',
     'last_digest_at', 'removed_at', 'created_at', 'updated_at'],
