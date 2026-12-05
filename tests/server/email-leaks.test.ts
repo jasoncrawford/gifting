@@ -216,6 +216,7 @@ const HOW: Record<EmailKind, (w: World, who: Key) => Case[]> = {
       })),
     ]),
   digest: (w) => [{ label: 'digest', kind: 'digest', payload: { eventId: w.eventId, since: SINCE, until: NOW.toISOString() } }],
+  photo_added: (w) => [{ label: 'photo added', kind: 'photo_added', payload: { uploaderId: w.people.alex.id } }],
   reminder: (w) => [{ label: 'reminder', kind: 'reminder', payload: { occurrenceId: w.occurrenceId } }],
 }
 

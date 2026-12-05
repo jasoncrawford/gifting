@@ -334,6 +334,31 @@ describe('invitation email', () => {
   })
 })
 
+describe('photo added email', () => {
+  it('names who added it, shows the photo and links to settings', async () => {
+    const f: Any = await christmasFixture()
+    const { alex, sam } = f.people
+    await sql`update people set photo_path = ${`${sam.id}/new.png`}, photo_chosen_at = null where id = ${sam.id}`
+    const url = service.storage.from('avatars').getPublicUrl(`${sam.id}/new.png`).data.publicUrl
+    const m = await render('photo_added', { uploaderId: alex.id }, as(sam), NOW)
+    expect(m.subject).toBe('Alex added a photo of you on Under Wraps')
+    expect(m.html).toContain(url)
+    const link = (s: string) => s.match(/https?:\/\/\S*\/l\/\S+/g)?.map((u) => u.replace(/&amp;/g, '&').replace(/["<>)]+$/, '')) ?? []
+    const next = (u: string) => new URL(u).searchParams.get('next')
+    expect(hrefs(m.html).filter((h) => h.includes('/l/')).map(next)).toContain('/settings')
+    expect(link(m.text).map(next)).toContain('/settings')
+  })
+
+  it('is withheld when there is no photo or the person has chosen their own', async () => {
+    const f: Any = await christmasFixture()
+    const { alex, sam } = f.people
+    await sql`update people set photo_path = null, photo_chosen_at = null where id = ${sam.id}`
+    await expect(render('photo_added', { uploaderId: alex.id }, as(sam), NOW)).rejects.toBeInstanceOf(Withheld)
+    await sql`update people set photo_path = ${`${sam.id}/new.png`}, photo_chosen_at = ${NOW} where id = ${sam.id}`
+    await expect(render('photo_added', { uploaderId: alex.id }, as(sam), NOW)).rejects.toBeInstanceOf(Withheld)
+  })
+})
+
 describe('bounce-back note', () => {
   it('links to the idea with a sign-in link only when the person can see it', async () => {
     const f: Any = await christmasFixture()

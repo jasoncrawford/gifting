@@ -504,6 +504,17 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
         await person.update({ photoPath }, at, ctx.tx)
         person = (await Person.get(person.id, ctx.tx))!
         changed = true
+        // Told once, ever: the key stays after the photo is removed and put back. Someone who has
+        // never signed in has no account to change it in, and finds it when they do.
+        if (photoPath !== null && person.hasSignedIn) {
+          await ctx.queueEmail({
+            personId: person.id,
+            kind: 'photo_added',
+            dedupeKey: `photo_added:${person.id}`,
+            payload: { uploaderId: viewer.id },
+            sendNow: true,
+          })
+        }
       }
     }
 

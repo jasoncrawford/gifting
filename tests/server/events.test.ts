@@ -1038,6 +1038,22 @@ describe('changing a person on an event', () => {
       expect((await call(ben, 'POST', `/events/${eventId}/members/${y.id}/photo`, { contentType: 'image/png' })).status).toBe(404)
     })
 
+    it('emails a signed-in person once when someone else adds their photo', async () => {
+      const { alex, ben, eventId } = await christmas()
+      const mails = () => sql`select payload from email_outbox where person_id = ${ben.id} and kind = 'photo_added'`
+      await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(alex, eventId, ben.id) })
+      expect(await mails()).toEqual([{ payload: { uploaderId: alex.id } }])
+      await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: null })
+      await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(alex, eventId, ben.id) })
+      expect(await mails()).toHaveLength(1)
+    })
+
+    it('sends no photo email to someone who has never signed in', async () => {
+      const { ben, eventId, zoeId } = await christmas()
+      await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: await uploadFor(ben, eventId, zoeId) })
+      expect(await sql`select 1 from email_outbox where person_id = ${zoeId} and kind = 'photo_added'`).toHaveLength(0)
+    })
+
     it('lets others add a photo for a signed-in person who has none', async () => {
       const { alex, ben, eventId } = await christmas()
       expect((await call(alex, 'GET', `/events/${eventId}`)).json.members.find((m: any) => m.person.id === ben.id).canSetPhoto).toBe(true)
