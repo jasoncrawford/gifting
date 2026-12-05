@@ -235,7 +235,7 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   // Your own suggestion goes unlabeled: only someone else's says who it is from.
   await expect(card(sam.page, 'Priya').getByRole('link', { name: 'Silk scarf', exact: true })).toBeVisible()
   await card(sam.page, 'Priya').getByRole('link', { name: 'Silk scarf', exact: true }).click()
-  await expect(sam.page.getByText("Priya can't see this idea or anything on this page.")).toBeVisible()
+  await expect(sam.page.getByText("Priya can't see this idea.")).toBeVisible()
   const scarfId = sam.page.url().split('/').pop()!
   await unchanged('after Sam adds an idea for her')
 
