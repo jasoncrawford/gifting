@@ -311,10 +311,26 @@ describe('change of mind mail limit', () => {
   })
 })
 
+// Runs DDL, retrying if Postgres picks it as a deadlock victim. Every DDL commit here also fires
+// Supabase's event triggers (PostgREST's `NOTIFY pgrst`, pg_graphql's schema version), which take
+// database-wide locks shared with the other workers, so a deadlock can come from outside this
+// worker's schema. The victim's transaction rolls back whole, so trying again is safe.
+async function ddl(text: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await sql.unsafe(text)
+      return
+    } catch (err) {
+      if ((err as { code?: string }).code !== '40P01' || attempt >= 5) throw err
+      await new Promise((r) => setTimeout(r, 50 * attempt + Math.random() * 100))
+    }
+  }
+}
+
 describe('recipient-count timing', () => {
   // Records the rows of each insert statement on the outbox, whatever happens to the rows afterwards.
   beforeAll(async () => {
-    await sql.unsafe(`
+    await ddl(`
       create table outbox_statements (kind text, n int);
       create function record_outbox_statement() returns trigger language plpgsql as $$
         begin
@@ -325,7 +341,7 @@ describe('recipient-count timing', () => {
         referencing new table as new_rows for each statement execute function record_outbox_statement();`)
   })
   afterAll(async () => {
-    await sql.unsafe(`
+    await ddl(`
       drop trigger record_outbox_statement on email_outbox;
       drop function record_outbox_statement();
       drop table outbox_statements;`)
