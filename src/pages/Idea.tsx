@@ -193,8 +193,16 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
             <span>{subtitle}</span>
             {idea.withdrawn && <span className="tag tag-mind">{mine ? 'You' : recipient} changed {mine ? 'your' : 'their'} mind</span>}
           </div>
+          {explainer && (
+            <p className="idea-private">
+              <svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round">
+                <rect x="3" y="7" width="10" height="7.5" rx="1.5" />
+                <path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2" />
+              </svg>
+              {explainer}
+            </p>
+          )}
         </div>
-        {explainer && <p className="idea-explainer">{explainer}</p>}
         {!detail && event.isError && !absent && (
           <p className="idea-explainer">We couldn't check this event, so nothing can be changed here. Reload to try again.</p>
         )}

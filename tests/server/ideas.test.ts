@@ -111,7 +111,7 @@ describe('the viewer-shaped event view', () => {
     expect(boots.givers.map((g: any) => g.id)).toEqual([f.people.sam.id])
     expect(Object.keys(boots.givers[0]).sort()).toEqual(['id', 'name', 'photoUrl'])
     expect(Object.keys(boots).sort()).toEqual(
-      ['canDelete', 'canRename', 'commentCount', 'decision', 'givers', 'id', 'isOwn', 'recipientId', 'suggestedBy', 'sunk', 'title', 'withdrawn'])
+      ['canDelete', 'canRename', 'commentCount', 'decision', 'firstComment', 'givers', 'id', 'isOwn', 'recipientId', 'suggestedBy', 'sunk', 'title', 'withdrawn'])
 
     // What the viewer may do: the creator may delete anyone's, a suggester their own, and nobody
     // but the recipient touches an idea the recipient wrote.
@@ -132,6 +132,21 @@ describe('the viewer-shaped event view', () => {
     expect(mAlex.json.wishList).toBeNull()
     // A recipient with no ideas still has a card.
     expect(cardOf(mAlex, mothers.people.dana.id).ideas).toEqual([])
+  })
+
+  it('previews the first comment that is not deleted', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const priya = await view(f, t.priya)
+    expect(cardOf(priya, f.people.zoe.id).ideas[0].firstComment).toEqual({
+      author: { id: f.people.alex.id, name: expect.any(String), photoUrl: null },
+      body: 'Maybe the smaller one.',
+      photos: 0,
+    })
+    expect(cardOf(priya, f.people.ruth.id).ideas.find((i: any) => i.title === 'Jigsaw puzzle').firstComment).toBeNull()
+
+    await sql`update comments set deleted_at = now() where id = ${f.ideas.dollhouseForZoe.commentIds[0]}`
+    expect(cardOf(await view(f, t.priya), f.people.zoe.id).ideas[0].firstComment).toBeNull()
   })
 
   it('counts only comments that are not deleted', async () => {

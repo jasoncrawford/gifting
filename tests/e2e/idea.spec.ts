@@ -80,7 +80,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('link', { name: 'Back to Christmas' })).toHaveAttribute('href', `/events/${f.eventId}`)
       // One explainer on the page, never several.
       await expect(page.getByText(OWN_EXPLAINER)).toBeVisible()
-      await expect(page.locator('.idea-explainer')).toHaveCount(1)
+      await expect(page.locator('.idea-private')).toHaveCount(1)
 
       // Her notes first, then everyone's comments.
       await expect(region(page, "Priya's notes").getByText('Size 8, any dark colour is fine.')).toBeVisible()
@@ -137,7 +137,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('button', { name: 'Add note' })).toBeVisible()
       expect(await menuItems(page, 'Waterproof boots')).toEqual(['Rename', 'I changed my mind', 'Delete'])
       await expect(page.getByText(OWN_EXPLAINER)).toHaveCount(0)
-      await expect(page.locator('.idea-explainer')).toHaveCount(0)
+      await expect(page.locator('.idea-private')).toHaveCount(0)
       // Neither are they in what she is told when a note can't be posted.
       await box(page, 'Add a note').fill('x'.repeat(10_001))
       await page.getByRole('button', { name: 'Add note' }).click()
@@ -177,7 +177,7 @@ test("Sam on another person's idea sees the other explainer, and Alex can delete
   await quiet(f.people.sam, f.people.alex)
   await open(page, f.people.sam, f.ideas.scarfForPriya.id)
   await expect(page.getByText(OTHER_EXPLAINER)).toBeVisible()
-  await expect(page.locator('.idea-explainer')).toHaveCount(1)
+  await expect(page.locator('.idea-private')).toHaveCount(1)
   await expect(page.getByText("For Priya, suggested by Alex")).toBeVisible()
   await expect(page.getByText(/Priya's notes/)).toHaveCount(0)
   await expect(region(page, 'Comments').getByText('The grey one from that shop on Main Street.')).toBeVisible()
@@ -870,27 +870,24 @@ test('a photo in the thread is the same element after a refetch gives it a new a
   })
   // Its space was kept, so nothing below it moved.
   expect(await place()).toEqual(box0)
+  // A refetch still under way when the test ends would otherwise fail it.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
-test('a bubble is the color of its writer’s avatar, and a note is butter with a larger avatar', async ({ page }) => {
+test('a comment is plain text beside its writer, and a note is set on butter', async ({ page }) => {
   const f = await seed('christmas')
   await quiet(f.people.sam)
   await open(page, f.people.sam, f.ideas.bootsForPriya.id)
   await expect(comment(page, 'I will get these.')).toBeVisible()
-  const tints = await page.locator('.bubble').evaluateAll((els) =>
-    els.map((el) => ({
-      note: el.classList.contains('bubble-note'),
-      tint: (el as HTMLElement).style.getPropertyValue('--bubble-tint'),
-      avatar: el.parentElement!.querySelector('.avatar rect')!.getAttribute('fill'),
-      size: el.parentElement!.querySelector('.avatar')!.getBoundingClientRect().width,
-    })),
+  const looks = await page.locator('.bubble').evaluateAll((els) =>
+    els.map((el) => ({ note: el.classList.contains('bubble-note'), background: getComputedStyle(el).backgroundColor })),
   )
-  expect(tints).toHaveLength(3)
-  for (const t of tints) {
-    if (t.note) expect(t).toMatchObject({ tint: 'var(--butter)', size: 48 })
-    else expect(t).toMatchObject({ tint: t.avatar, size: 40 })
+  expect(looks).toHaveLength(3)
+  for (const l of looks) {
+    if (l.note) expect(l.background).not.toBe('rgba(0, 0, 0, 0)')
+    else expect(l.background).toBe('rgba(0, 0, 0, 0)')
   }
-  expect(tints.filter((t) => t.note)).toHaveLength(1)
+  expect(looks.filter((l) => l.note)).toHaveLength(1)
 })
 
 test('a failure to load the event leaves the idea page read-only', async ({ page }) => {

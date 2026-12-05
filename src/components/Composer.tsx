@@ -243,7 +243,7 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
       onDragLeave={(e) => !e.currentTarget.contains(e.relatedTarget as Node | null) && setDragging(false)}
       onDrop={onDrop}
     >
-      <label htmlFor={`${listId}-field`} className="composer-label">
+      <label htmlFor={`${listId}-field`} className="visually-hidden">
         {words.label}
       </label>
       <div className="composer-field">
@@ -253,7 +253,7 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
         <textarea
           id={`${listId}-field`}
           ref={field}
-          rows={3}
+          rows={1}
           value={text}
           readOnly={busy || gone}
           placeholder={words.placeholder}
@@ -299,11 +299,16 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
           <Button busy={busy} disabled={!canPost} onClick={() => void post()}>
             {words.button}
           </Button>
-          <Button variant="secondary" disabled={busy} onClick={() => picker.current?.click()}>
+          <button type="button" className="composer-attach" disabled={busy} onClick={() => picker.current?.click()}>
+            <svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+              <rect x="1.5" y="3" width="13" height="10.5" rx="2" />
+              <circle cx="5.5" cy="7" r="1.3" />
+              <path d="M14.5 11l-3.5-3.5L4 13.5" />
+            </svg>
             Attach a photo
-          </Button>
+          </button>
           <input ref={picker} type="file" hidden multiple accept={PHOTO_TYPES.join(',')} onChange={addPhotos} />
-          <span id={`${listId}-hint`} className="composer-hint">
+          <span id={`${listId}-hint`} className="visually-hidden">
             Or paste or drop a photo into the box.
           </span>
         </div>

@@ -1,7 +1,7 @@
 .idea {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 /* One column: the idea's details, then the conversation. */
 .idea > * {
@@ -11,7 +11,7 @@
 .idea-head {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 4px;
 }
 .idea-head-row {
   display: flex;
@@ -30,26 +30,38 @@
   align-items: center;
   gap: 4px 12px;
   color: var(--ink-muted);
-  font-size: 18px;
+  font-size: var(--text-md);
+}
+/* Who can't see this: said once, quietly, beside who it's for. Not an alarm; it's the normal case. */
+.idea-private {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+}
+.idea-private svg {
+  flex: none;
+  margin-top: 3px;
 }
 .idea-explainer {
-  padding: 12px 16px;
-  border-radius: 14px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
   background: var(--soft-pink);
   font-weight: 500;
 }
 .idea-section {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 .idea-section h2 {
-  font-size: 26px;
+  font-size: var(--text-lg);
 }
 .idea-thread {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 4px;
 }
 .idea-empty {
   color: var(--ink-set-aside);

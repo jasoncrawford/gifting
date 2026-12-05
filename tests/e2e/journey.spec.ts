@@ -232,7 +232,8 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
 
   // --- Sam opens the idea page he will use, then adds an idea for Priya, hidden from her.
   await addIdea(card(sam.page, 'Priya'), 'Add an idea for Priya', 'Silk scarf')
-  await expect(card(sam.page, 'Priya').getByText('Suggested by you')).toBeVisible()
+  // Your own suggestion goes unlabeled: only someone else's says who it is from.
+  await expect(card(sam.page, 'Priya').getByRole('link', { name: 'Silk scarf', exact: true })).toBeVisible()
   await card(sam.page, 'Priya').getByRole('link', { name: 'Silk scarf', exact: true }).click()
   await expect(sam.page.getByText("Priya can't see this idea or anything on this page.")).toBeVisible()
   const scarfId = sam.page.url().split('/').pop()!

@@ -28,7 +28,13 @@ export function DecisionPill({ title, decision, givers, onCycle }: Props) {
           <rect x="49" y="30" width="22" height="22" rx="7" fill="var(--pink)" />
         </svg>
       )}
-      {text}
+      {decision === 'yes' && givers.length > 0 ? (
+        <span>
+          Yes<span className="pill-givers">, from {names(givers)}</span>
+        </span>
+      ) : (
+        text
+      )}
     </span>
   )
   if (!onCycle) return face

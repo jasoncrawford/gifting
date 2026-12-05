@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import type { CommentView } from '../lib/idea'
 import { linkify } from '../lib/linkify'
-import { Avatar, avatarColor } from './Avatar'
+import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { FormError } from './FormError'
 import './CommentBubble.css'
@@ -94,12 +94,10 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
     })
 
   const note = noun === 'note'
-  // A person's bubble is the color of their avatar; a note is butter.
-  const tint = note ? 'var(--butter)' : avatarColor(comment.author.id)
   return (
     <article className="bubble-row" aria-labelledby={nameId}>
-      <Avatar person={comment.author} size={note ? 48 : 40} />
-      <div className={note ? 'bubble bubble-note' : 'bubble'} style={{ ['--bubble-tint' as string]: tint }}>
+      <Avatar person={comment.author} size={32} />
+      <div className={note ? 'bubble bubble-note' : 'bubble'}>
         <div className="bubble-head">
           <strong id={nameId}>{comment.author.name}</strong>
           <time dateTime={comment.createdAt}>{whenLabel(comment.createdAt)}</time>
