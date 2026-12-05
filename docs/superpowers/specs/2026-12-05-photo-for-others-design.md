@@ -51,15 +51,21 @@ using `canCorrectName`. The photo dialog's note changes to "Until {name} picks t
 anyone taking part can set this one."
 
 **Telling the person.** When someone else sets a photo for a person who has signed in, email that
-person once: "{Uploader} added a photo of you on Gifting," showing the photo, with one link to
+person once: "{Uploader} added a photo of you on Under Wraps," showing the photo, with one link to
 their account settings (signed in through the existing emailed-link flow) to keep, change or
 remove it. If they do nothing, the photo stays.
 
 ## Calls I made (check these)
 
-- **The email goes out once per person**, the first time someone else sets their photo, tracked by
-  `people.photo_notice_sent_at`. Later changes by others send nothing, so the email can't turn into
-  a stream of messages.
+- **The email goes out once per person**, the first time someone else sets their photo, using the
+  outbox dedupe key `photo_added:<personId>`, so no new column is needed. Later changes by others
+  send nothing, so the email can't turn into a stream of messages.
+- **A Google profile photo counts as chosen.** Signing up with Google sets `photo_chosen_at`.
+- **Backfill:** signed-in people who already have a photo are marked as having chosen it. That keeps
+  today's behaviour for them, and the change reaches only the people with no photo, who are the
+  ones this is for.
+- **Your own row:** the member route refuses to set your own photo (you use settings), and the
+  people panel shows no photo items on your own row.
 - **It respects the global "all email off" setting.** It's a notice, not a security message.
 - **People who haven't signed in get no email.** That matches today's behaviour.
 - **A photo others set before sign-in can still be changed by others after sign-in**, until the
