@@ -1,46 +1,54 @@
-/* A row in any list of ideas. The grip and the menu sit level with the title; the decision sits
-   at the right, or, in a narrow list, under the line about the idea. */
+/* A row in any list of ideas: the title with a line about it, and under that a peek at the first
+   comment. The grip, the menu and an undecided idea's pill only show on hover where there is a
+   mouse; on a touch screen they stay. */
 .list-row {
   display: grid;
-  grid-template-columns: 44px minmax(0, 1fr) auto 44px;
+  grid-template-columns: 28px minmax(0, 1fr) auto 32px;
   grid-template-areas:
     'grip title decision menu'
+    'grip preview decision menu'
     'grip meta decision menu';
-  column-gap: 6px;
+  column-gap: 4px;
   align-items: center;
-  padding: 2px 0 4px;
+  padding: 8px 0;
   border-top: 1px solid var(--hairline);
 }
 .sortable > li:first-child .list-row {
   border-top: 0;
 }
 .list-row-plain {
-  grid-template-columns: minmax(0, 1fr) auto 44px;
+  grid-template-columns: minmax(0, 1fr) auto 32px;
   grid-template-areas:
     'title decision menu'
+    'preview decision menu'
     'meta decision menu';
   padding-left: 8px;
 }
+/* The grip, the menu and the decision are each a full 44px to tap, centered on the title's line; what
+   doesn't fit their narrow columns reaches into the space around them. */
 .list-row-grip {
   grid-area: grip;
   align-self: start;
+  margin: -11px -8px;
 }
 .list-row-menu {
   grid-area: menu;
   align-self: start;
+  margin: -11px -6px;
 }
-/* The link is the full 44px a finger needs; the line under it tucks up into its padding. */
 .list-row-title {
   grid-area: title;
   justify-self: start;
   max-width: 100%;
-  padding: 11px 0;
   color: var(--ink);
-  font-size: 17px;
-  font-weight: 700;
+  font-size: var(--text-md);
+  font-weight: 600;
   line-height: 22px;
   overflow-wrap: anywhere;
   text-decoration: none;
+  /* A full 44px to tap, without the row growing: the extra reaches into the space around it. */
+  padding: 11px 0;
+  margin: -11px 0;
 }
 .list-row-title:hover {
   text-decoration: underline;
@@ -48,24 +56,60 @@
 }
 .list-row-sunk .list-row-title {
   color: var(--ink-set-aside);
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: line-through;
+}
+/* Where the idea came from leads the line under the title, ahead of the first comment. */
+.list-row-about {
+  color: var(--ink-muted);
+}
+/* Two lines at most: the title, then where it came from and the first comment, cut to one line, with
+   how many comments there are at its end. */
+.list-row-preview {
+  grid-area: preview;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  margin-top: 1px;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  line-height: 20px;
+}
+.list-row-preview-text {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.list-row-preview b {
+  color: var(--ink-set-aside);
+  font-weight: 600;
 }
 .list-row-meta {
   grid-area: meta;
-  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  margin-top: -9px;
-  padding-bottom: 8px;
+  gap: 2px 12px;
+  margin-top: 2px;
   color: var(--ink-muted);
-  font-size: 14px;
-  line-height: 20px;
+  font-size: var(--text-xs);
+  line-height: 18px;
 }
 .list-row-meta:empty {
   display: none;
+}
+.list-row-count {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-xs);
+}
+.list-row-count svg {
+  align-self: center;
 }
 .list-row-decision {
   grid-area: decision;
@@ -73,41 +117,76 @@
   justify-self: end;
   min-width: 0;
   max-width: 220px;
+  margin: -11px 0 -11px 0;
 }
 
+/* With a mouse, what you act on appears when you get to the row. */
+@media (hover: hover) and (pointer: fine) {
+  .list-row .grip,
+  .list-row .idea-menu-button,
+  .list-row .pill-button:has(.pill-considering) {
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .list-row:hover .grip,
+  .list-row:hover .idea-menu-button,
+  .list-row:hover .pill-button,
+  .list-row:focus-within .grip,
+  .list-row:focus-within .idea-menu-button,
+  .list-row:focus-within .pill-button,
+  .list-row .idea-menu-button[aria-expanded='true'] {
+    opacity: 1;
+  }
+}
+
+/* A narrow list keeps the decision on the title's line; a yes says only "Yes" there, and the idea's
+   page says who is giving it. */
 @container idea-list (max-width: 460px) {
   .list-row {
-    grid-template-columns: 44px minmax(0, 1fr) 44px;
     grid-template-areas:
-      'grip title menu'
-      'grip meta menu'
-      'grip decision menu';
+      'grip title decision menu'
+      'grip preview preview menu'
+      'grip meta meta menu';
   }
   .list-row-plain {
-    grid-template-columns: minmax(0, 1fr) 44px;
     grid-template-areas:
-      'title menu'
-      'meta menu'
-      'decision menu';
+      'title decision menu'
+      'preview preview menu'
+      'meta meta menu';
   }
   .list-row-decision {
-    justify-self: start;
-    max-width: 100%;
-    margin-top: -6px;
+    max-width: 120px;
+  }
+  .list-row-decision .pill-givers {
+    display: none;
+  }
+}
+
+/* A touch screen always shows the grip, so it is drawn faintly. */
+@media not ((hover: hover) and (pointer: fine)) {
+  .list-row .grip {
+    color: color-mix(in srgb, var(--ink-muted) 55%, transparent);
   }
 }
 
 .tag {
-  padding: 0 8px;
-  border-radius: 999px;
+  padding: 0 7px;
+  border-radius: var(--radius-full);
   color: var(--ink);
-  font-size: 13px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 18px;
+  white-space: nowrap;
 }
 .tag-own {
-  background: var(--butter);
+  background: color-mix(in srgb, var(--butter) 55%, var(--white));
 }
 .tag-mind {
-  background: var(--lilac);
+  background: color-mix(in srgb, var(--lilac) 60%, var(--white));
+}
+
+.list-row-about.tag {
+  padding: 1px 6px;
+  color: var(--ink);
+  font-size: var(--text-xs);
 }

@@ -68,6 +68,8 @@ export type GroupIdea = {
   suggestedBy: string
   isOwn: boolean
   commentCount: number
+  // The thread's first comment, for a preview under the title.
+  firstComment: { author: PersonRef; body: string; photos: number } | null
   decision: Decision
   givers: PersonRef[]
   withdrawn: boolean

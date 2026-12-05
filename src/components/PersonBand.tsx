@@ -12,7 +12,7 @@ export function PersonBand({ person, headingId }: { person: AvatarPerson; headin
       <span className="person-band-ribbon" style={style} aria-hidden="true" />
       <div className="person-band-inner">
         <div className="person-band-name">
-          <Avatar person={person} size={40} />
+          <Avatar person={person} size={30} />
           {headingId ? <h3 id={headingId}>{person.name}</h3> : <span>{person.name}</span>}
         </div>
       </div>

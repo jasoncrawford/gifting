@@ -14,6 +14,9 @@ export type GroupIdeaView = {
   suggestedBy: string
   isOwn: boolean
   commentCount: number
+  // The thread's first comment, shown under the title in lists: ideas have no description, so it
+  // is usually where the details or a link went. Photos only show as a count.
+  firstComment: { author: PersonRef; body: string; photos: number } | null
   decision: 'considering' | 'yes' | 'no'
   givers: PersonRef[]
   withdrawn: boolean
@@ -398,9 +401,22 @@ async function groupViews(ideas: Idea[], db: Db, may: (idea: Idea) => Powers): P
   const counts = await db<{ idea_id: string; n: number }[]>`
     select idea_id, count(*)::int as n from comments
     where idea_id in ${db(ids)} and deleted_at is null group by idea_id`
+  const firsts = await db<{ idea_id: string; author_id: string; body: string; photos: number }[]>`
+    select distinct on (c.idea_id) c.idea_id, c.author_id, c.body,
+      (select count(*)::int from comment_images ci where ci.comment_id = c.id) as photos
+    from comments c
+    where c.idea_id in ${db(ids)} and c.deleted_at is null
+    order by c.idea_id, c.created_at, c.id`
   const givers = await db<{ idea_id: string; person_id: string }[]>`
     select idea_id, person_id from idea_givers where idea_id in ${db(ids)} order by created_at, person_id`
-  const people = new Map((await Person.getMany([...new Set(givers.map((g) => g.person_id))], db)).map((p) => [p.id, p]))
+  const people = new Map(
+    (await Person.getMany([...new Set([...givers.map((g) => g.person_id), ...firsts.map((f) => f.author_id)])], db)).map((p) => [p.id, p]),
+  )
+  const firstOf = (id: string): GroupIdeaView['firstComment'] => {
+    const f = firsts.find((c) => c.idea_id === id)
+    const author = f && people.get(f.author_id)
+    return f && author ? { author: personRef(author), body: f.body, photos: f.photos } : null
+  }
   return ideas.map((i) => ({
     id: i.id,
     title: i.title,
@@ -408,6 +424,7 @@ async function groupViews(ideas: Idea[], db: Db, may: (idea: Idea) => Powers): P
     suggestedBy: i.suggestedBy,
     isOwn: i.isOwn,
     commentCount: counts.find((c) => c.idea_id === i.id)?.n ?? 0,
+    firstComment: firstOf(i.id),
     decision: i.decision,
     givers: givers.filter((g) => g.idea_id === i.id).flatMap((g) => people.get(g.person_id) ?? []).map(personRef),
     withdrawn: i.withdrawn,

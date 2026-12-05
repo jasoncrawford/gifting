@@ -2,22 +2,23 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 16px;
-  border-radius: 22px;
-  background: var(--white);
-}
-.composer-label {
-  font-weight: 700;
+  margin-top: 4px;
+  border-radius: var(--radius-md);
 }
 .composer textarea {
+  display: block;
   width: 100%;
-  padding: 12px 14px;
-  border: 1.5px solid var(--edge);
-  border-radius: 14px;
+  min-height: 46px;
+  max-height: 320px;
+  padding: 11px 14px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md);
   background: var(--white);
   color: var(--ink);
-  font: 400 16px var(--font-body);
-  resize: vertical;
+  font: 400 var(--text-md)/22px var(--font-body);
+  resize: none;
+  /* Grows with what's written, from one line. */
+  field-sizing: content;
 }
 .composer textarea::placeholder {
   color: var(--ink-muted);
@@ -25,7 +26,26 @@
 .composer-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  align-items: center;
+  gap: 6px;
+}
+.composer-attach {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: var(--control);
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--ink-muted);
+  font: 500 var(--text-sm) var(--font-body);
+  cursor: pointer;
+}
+.composer-attach:hover {
+  background: var(--calm);
+  color: var(--ink);
 }
 .composer-photos {
   display: flex;
@@ -91,6 +111,6 @@
   font-size: 14px;
 }
 .composer-dropping {
-  box-shadow: inset 0 0 0 2px var(--pine);
+  box-shadow: 0 0 0 2px var(--pine);
   background: color-mix(in srgb, var(--mint) 30%, var(--white));
 }

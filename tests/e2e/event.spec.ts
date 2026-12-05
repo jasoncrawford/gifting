@@ -126,7 +126,7 @@ for (const { label, size } of VIEWPORTS) {
       const boots = rowIn(priya, 'Waterproof boots')
       await expect(boots.getByText("Priya's idea")).toBeVisible()
       await expect(boots.getByRole('button', { name: /^Decision/ })).toHaveText(/Yes, from Sam/)
-      await expect(scarf.getByText('Suggested by Alex')).toBeVisible()
+      await expect(scarf.getByText('from Alex', { exact: true })).toBeVisible()
       await expect(scarf.getByText('2 comments')).toBeVisible()
       await expect(page.getByText(WRAPPED)).toBeVisible()
       await expectAccessible(page)
@@ -409,7 +409,8 @@ for (const { label, size } of VIEWPORTS) {
       await dialog.getByRole('button', { name: 'Delete for everyone' }).click()
       await expect(dialog).toHaveCount(0)
       await expect(zoe.getByRole('link', { name: 'Wooden dollhouse' })).toHaveCount(0)
-      await expect(zoe.getByText('No ideas for Zoe yet.')).toBeVisible()
+      await expect(zoe.getByRole('link')).toHaveCount(0)
+      await expect(addBox(zoe, 'Add an idea for Zoe')).toBeVisible()
 
       // And the recipient variant deletes for real.
       await menu.click()
@@ -438,10 +439,10 @@ for (const { label, size } of VIEWPORTS) {
       await quiet(f.people.dana, f.people.alex)
       await open(page, f.people.alex, `/events/${f.eventId}`)
       const dana = card(page, 'Dana')
-      await expect(dana.getByText('No ideas for Dana yet. Add the first one.')).toBeVisible()
+      // An empty card is just its box for adding, and it doesn't take the keyboard on its own.
+      await expect(dana.getByRole('link')).toHaveCount(0)
+      await expect(addBox(dana, 'Add an idea for Dana')).toBeVisible()
       await expect(addBox(dana, 'Add an idea for Dana')).not.toBeFocused()
-      await dana.getByRole('button', { name: 'Add the first one.' }).click()
-      await expect(addBox(dana, 'Add an idea for Dana')).toBeFocused()
       // A viewer who isn't a recipient has no wish list and no wrapped panel.
       await expect(wishList(page)).toHaveCount(0)
       await expect(page.getByText(WRAPPED)).toHaveCount(0)

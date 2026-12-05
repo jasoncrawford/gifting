@@ -30,19 +30,9 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
     <article className="list-card" aria-labelledby={titleId}>
       <PersonBand person={person} headingId={titleId} />
       <div className="list-card-body">
+        {/* An empty list that can be added to is just the box for adding: it says enough on its own. */}
         {ideas.length === 0 ? (
-          <p className="list-card-empty">
-            {readOnly ? (
-              `No ideas for ${person.name}.`
-            ) : (
-              <>
-                No ideas for {person.name} yet.{' '}
-                <button type="button" className="link-button" onClick={focusInput}>
-                  Add the first one.
-                </button>
-              </>
-            )}
-          </p>
+          readOnly && <p className="list-card-empty">No ideas for {person.name}.</p>
         ) : (
           <SortableList<GroupIdea>
             items={ideas}

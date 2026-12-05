@@ -24,6 +24,21 @@
   --ink-set-aside: #36504a;
   --hairline: #e2eae6;
 
+  /* One type scale, one set of corners. Text sizes outside this list are a smell. */
+  --text-xs: 13px;
+  --text-sm: 14px;
+  --text-md: 16px;
+  --text-lg: 20px;
+  --text-xl: 28px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 20px;
+  --radius-full: 999px;
+
+  /* The smallest a control may be to tap or click, in both directions, at every screen size. Where a
+     control should look smaller, it is drawn inside this and the extra reaches into the space around it. */
+  --control: 44px;
+
   --font-heading: 'Bricolage Grotesque', system-ui, sans-serif;
   --font-body: 'Figtree', system-ui, sans-serif;
 }

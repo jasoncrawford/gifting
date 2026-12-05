@@ -1,27 +1,28 @@
 .subscribe {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  padding: 12px 20px;
-  border-radius: 24px;
-  background: var(--white);
+  gap: 2px;
 }
 .subscribe-row {
-  display: flex;
+  display: inline-flex;
+  flex-direction: row-reverse;
+  justify-content: flex-end;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  min-height: 44px;
-  font-weight: 600;
+  align-self: flex-start;
+  gap: 8px;
+  min-height: var(--control);
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
   cursor: pointer;
 }
 .subscribe-row input {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
+  flex: 0 0 16px;
+  width: 16px;
+  height: 16px;
+  margin: 0;
   accent-color: var(--pine);
 }
 .subscribe-note {
   color: var(--ink-set-aside);
-  font-size: 15px;
+  font-size: var(--text-sm);
 }

@@ -1,72 +1,81 @@
 .bubble-row {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  grid-template-areas:
-    'avatar bubble'
-    '. tools';
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-areas: 'avatar bubble tools';
   column-gap: 10px;
-  justify-items: start;
+  align-items: start;
+  padding: 8px 0;
 }
 .bubble-row > .avatar {
   grid-area: avatar;
-  align-self: end;
+  margin-top: 2px;
 }
-.bubble {
-  grid-area: bubble;
-}
-/* Small and quiet, under the bubble: only its author sees them. */
+/* Only its author sees these; with a mouse they wait for the comment to be pointed at. */
 .bubble-tools {
   grid-area: tools;
   display: flex;
-  /* Each is a full 44px target; the margins keep that from spacing the thread out. */
-  margin: -8px 0 -10px 2px;
+  margin: -11px -6px -11px 0;
 }
 .bubble-tool {
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--control);
+  min-height: var(--control);
   padding: 0 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--ink-muted);
-  font: 500 13px var(--font-body);
+  font: 500 var(--text-xs) var(--font-body);
   cursor: pointer;
 }
 .bubble-tool:hover {
+  background: var(--calm);
   color: var(--ink);
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
+@media (hover: hover) and (pointer: fine) {
+  .bubble-tools {
+    opacity: 0;
+    transition: opacity 0.12s;
+  }
+  .bubble-row:hover .bubble-tools,
+  .bubble-row:focus-within .bubble-tools {
+    opacity: 1;
+  }
+}
+/* A comment is plain text beside its author's face, not a chat bubble. */
 .bubble {
+  grid-area: bubble;
   min-width: 0;
   max-width: 100%;
-  padding: 12px 16px;
-  border-radius: 20px 20px 20px 6px;
-  background: color-mix(in srgb, var(--bubble-tint) 38%, var(--white));
 }
+/* The recipient's notes keep a touch of butter, so they read as theirs. */
 .bubble-note {
-  padding: 14px 18px;
-  border-radius: 22px 22px 22px 6px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--butter) 30%, var(--white));
 }
 .bubble-head {
   display: flex;
   flex-wrap: wrap;
+  align-items: baseline;
   gap: 0 8px;
+  font-size: var(--text-sm);
+}
+.bubble-head strong {
+  font-weight: 600;
 }
 .bubble-head time,
 .bubble-edited {
-  color: var(--ink-set-aside);
-  font-size: 14px;
-  line-height: 24px;
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
 }
 .bubble-text {
-  margin-top: 2px;
+  margin-top: 1px;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
 .bubble-text a {
-  color: var(--ink);
-  font-weight: 700;
+  color: var(--pine);
+  font-weight: 500;
 }
 .bubble-photos {
   display: flex;
