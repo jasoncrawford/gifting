@@ -847,6 +847,8 @@ test('a photo in the thread is the same element after a refetch gives it a new a
   })
   // Its space was kept, so nothing below it moved.
   expect(await place()).toEqual(box0)
+  // A refetch still under way when the test ends would otherwise fail it.
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
 
 test('a comment is plain text beside its writer, and a note is set on butter', async ({ page }) => {
