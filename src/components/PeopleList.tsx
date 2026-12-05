@@ -1,6 +1,7 @@
 import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Contact } from '../lib/events'
 import { matchByName } from '../lib/nameMatch'
+import { parsePastedContact } from '../lib/pastedContact'
 import { Button } from './Button'
 import './PeopleList.css'
 
@@ -225,6 +226,27 @@ export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormPro
     },
   }))
 
+  // `Jane Smith <jane@example.com>`, as mail apps copy it, fills both fields from either one.
+  function onPaste(e: React.ClipboardEvent, field: 'name' | 'email') {
+    const contact = parsePastedContact(e.clipboardData.getData('text'))
+    if (!contact) return
+    e.preventDefault()
+    // A bare address pasted into Email is just an address: nothing else changes.
+    if (field === 'email' && !contact.name) {
+      setEmail(contact.email)
+      setErrors(({ email: _, ...rest }) => rest)
+      return
+    }
+    // Typing a name over a picked contact unpicks them, so the address goes with the new name.
+    if (field === 'name' || !name.trim()) {
+      if (contact.name) setName(contact.name)
+      setPicked(null)
+      setOpen(false)
+    }
+    setEmail(contact.email)
+    setErrors(({ toggles }) => (toggles ? { toggles } : {}))
+  }
+
   function onNameKey(e: React.KeyboardEvent) {
     if (showOptions && e.key === 'ArrowDown') {
       e.preventDefault()
@@ -268,6 +290,7 @@ export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormPro
           onFocus={() => setOpen(true)}
           onBlur={() => setOpen(false)}
           onKeyDown={onNameKey}
+          onPaste={(e) => onPaste(e, 'name')}
         />
         {showOptions && (
           <ul id={`${ids}-options`} role="listbox" aria-label="People you know" className="people-options">
@@ -312,6 +335,7 @@ export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormPro
             aria-invalid={errors.email ? true : undefined}
             aria-describedby={emailDescribedBy}
             onChange={(e) => setEmail(e.target.value)}
+            onPaste={(e) => onPaste(e, 'email')}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault()
