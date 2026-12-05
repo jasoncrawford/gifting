@@ -1,11 +1,11 @@
-import { useRef } from 'react'
-import { Link } from 'react-router-dom'
+import { useRef, type ReactNode } from 'react'
 import type { OwnIdea } from '../lib/events'
 import type { Actions } from '../lib/ideaActions'
 import { useRefocus } from '../lib/refocus'
 import type { AvatarPerson } from './Avatar'
 import { IdeaMenu } from './IdeaMenu'
 import { rowClass } from './IdeaRow'
+import { RowTitle, useRenaming } from './RowTitle'
 import { InlineAdd } from './InlineAdd'
 import { Paper } from './Paper'
 import { PersonBand } from './PersonBand'
@@ -42,35 +42,18 @@ export function WishList({ ideas, person, actions, readOnly }: Props) {
               readOnly={readOnly}
               onMove={(id, to, order) => actions.move('wish', id, to, order)}
               renderRow={(idea, handle) => (
-                <div className={rowClass(idea.withdrawn, handle)} data-idea-id={idea.id}>
-                  {handle !== null && <div className="list-row-grip">{handle}</div>}
-                  <Link to={`/ideas/${idea.id}`} className="list-row-title">
-                    {idea.title}
-                  </Link>
-                  {idea.withdrawn && (
-                    <div className="list-row-meta">
-                      <span className="tag tag-mind">You changed your mind</span>
-                    </div>
-                  )}
-                  <div className="list-row-menu">
-                    {!readOnly && (
-                      <IdeaMenu
-                        title={idea.title}
-                        items={[
-                          {
-                            label: idea.withdrawn ? 'Put it back' : 'I changed my mind',
-                            // The row moves to the other end; keep the keyboard on its menu.
-                            onSelect: () => {
-                              refocus(`[data-idea-id="${idea.id}"] [data-focus-target]`)
-                              actions.setWithdrawn(idea.id, !idea.withdrawn)
-                            },
-                          },
-                        ]}
-                        remove={{ variant: 'recipient', ideaId: idea.id, onDeleted: focusInput }}
-                      />
-                    )}
-                  </div>
-                </div>
+                <WishRow
+                  idea={idea}
+                  handle={handle}
+                  readOnly={readOnly}
+                  actions={actions}
+                  onChangeMind={() => {
+                    // The row moves to the other end; keep the keyboard on its menu.
+                    refocus(`[data-idea-id="${idea.id}"] [data-focus-target]`)
+                    actions.setWithdrawn(idea.id, !idea.withdrawn)
+                  }}
+                  onDeleted={focusInput}
+                />
               )}
             />
           )}
@@ -89,5 +72,49 @@ export function WishList({ ideas, person, actions, readOnly }: Props) {
         </Paper>
       </div>
     </section>
+  )
+}
+
+type RowProps = {
+  idea: OwnIdea
+  handle: ReactNode
+  readOnly: boolean
+  actions: Actions
+  onChangeMind: () => void
+  onDeleted: () => void
+}
+
+// One of the viewer's own ideas: its title, whether they changed their mind, and its menu.
+function WishRow({ idea, handle, readOnly, actions, onChangeMind, onDeleted }: RowProps) {
+  const { renaming, start, done, menuButton } = useRenaming()
+  return (
+    <div className={rowClass(idea.withdrawn, handle)} data-idea-id={idea.id}>
+      {handle !== null && <div className="list-row-grip">{handle}</div>}
+      <RowTitle
+        idea={idea}
+        renaming={renaming && !readOnly}
+        onSave={(title) => actions.rename(idea.id, title)}
+        onDone={done}
+        onGone={() => void actions.refresh()}
+      />
+      {idea.withdrawn && (
+        <div className="list-row-meta">
+          <span className="tag tag-mind">You changed your mind</span>
+        </div>
+      )}
+      <div className="list-row-menu">
+        {!readOnly && !renaming && (
+          <IdeaMenu
+            title={idea.title}
+            triggerRef={menuButton}
+            items={[
+              { label: 'Rename', onSelect: start },
+              { label: idea.withdrawn ? 'Put it back' : 'I changed my mind', onSelect: onChangeMind },
+            ]}
+            remove={{ variant: 'recipient', ideaId: idea.id, onDeleted }}
+          />
+        )}
+      </div>
+    </div>
   )
 }

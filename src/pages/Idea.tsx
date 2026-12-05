@@ -55,12 +55,13 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const thread = useQuery(threadQuery(ideaId))
   const [hasDraft, setHasDraft] = useState(false)
   const [deleted, setDeleted] = useState(false)
-  const [renaming, setRenaming] = useState(false)
+  // Renaming, and from where: the keyboard goes back there once it ends.
+  const [renaming, setRenaming] = useState<'menu' | 'pencil' | null>(null)
   const menuButton = useRef<HTMLButtonElement>(null)
-  // The menu is back once renaming ends; the keyboard goes back to it.
-  const wasRenaming = useRef(false)
+  const pencil = useRef<HTMLButtonElement>(null)
+  const wasRenaming = useRef<'menu' | 'pencil' | null>(null)
   useEffect(() => {
-    if (wasRenaming.current && !renaming) menuButton.current?.focus()
+    if (wasRenaming.current && !renaming) (wasRenaming.current === 'pencil' ? pencil : menuButton).current?.focus()
     wasRenaming.current = renaming
   }, [renaming])
   const [problem, setProblem] = useState<string | null>(null)
@@ -126,7 +127,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const canDelete = mine || !!group?.canDelete
   const canRename = !readOnly && !gone && (mine || !!group?.canRename)
   const menuItems: MenuItem[] = [
-    ...(canRename ? [{ label: 'Rename', onSelect: () => setRenaming(true) }] : []),
+    ...(canRename ? [{ label: 'Rename', onSelect: () => setRenaming('menu') }] : []),
     ...(mine ? [{ label: idea.withdrawn ? 'Put it back' : 'I changed my mind', onSelect: () => void setWithdrawn(!idea.withdrawn) }] : []),
   ]
 
@@ -173,8 +174,10 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
               eventId={context.eventId}
               title={idea.title}
               sunk={sunk}
-              editing={renaming && canRename}
-              onDone={() => setRenaming(false)}
+              editing={!!renaming && canRename}
+              onEdit={canRename ? () => setRenaming('pencil') : undefined}
+              pencilRef={pencil}
+              onDone={() => setRenaming(null)}
               onGone={refresh}
             />
             {!readOnly && !gone && !renaming && (

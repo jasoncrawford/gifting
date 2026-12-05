@@ -3,6 +3,7 @@ import { useMemo } from 'react'
 import { api } from './api'
 import { sendDecision } from './sendDecision'
 import { eventViewKey, type Decision, type EventView, type GroupIdea } from './events'
+import { ideaKey } from './idea'
 
 export type MoveTo = { afterId?: string; beforeId?: string }
 export type Actions = {
@@ -10,6 +11,8 @@ export type Actions = {
   decide: (idea: GroupIdea, next: Decision) => void
   move: (list: 'wish' | { recipientId: string }, id: string, to: MoveTo, order: string[]) => void
   setWithdrawn: (id: string, withdrawn: boolean) => void
+  // Saves first, so the box can say what was wrong; rejects with the server's error.
+  rename: (id: string, title: string) => Promise<void>
   // Takes the page's mind off a stale list after something else changed it.
   refresh: () => Promise<void>
 }
@@ -82,6 +85,19 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
         api(`/api/ideas/${id}/move`, { method: 'POST', json: to })
           .catch(() => fail("We couldn't save the new order. It's back as it was."))
           .finally(() => void refresh())
+      },
+
+      async rename(id, title) {
+        await api(`/api/ideas/${id}`, { method: 'PATCH', json: { title } })
+        fail(null)
+        const retitle = <T extends { id: string; title: string }>(items: T[]) => items.map((i) => (i.id === id ? { ...i, title } : i))
+        edit((view) => ({
+          ...view,
+          wishList: view.wishList && retitle(view.wishList),
+          recipients: view.recipients.map((r) => ({ ...r, ideas: retitle(r.ideas) })),
+        }))
+        void queryClient.invalidateQueries({ queryKey: ideaKey(id) })
+        void refresh()
       },
 
       setWithdrawn(id, withdrawn) {

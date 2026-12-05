@@ -1,0 +1,21 @@
+.title-editor {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.title-editor input {
+  width: 100%;
+  border: 2px solid var(--edge);
+  border-radius: 12px;
+  background: var(--white);
+  color: var(--ink);
+}
+.title-editor input[aria-invalid='true'] {
+  border-color: var(--ribbon-text);
+}
+.title-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
