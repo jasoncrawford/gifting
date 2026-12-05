@@ -51,7 +51,9 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
                   refocus(`[data-idea-id="${idea.id}"] [data-focus-target]`)
                   actions.decide(idea, NEXT[idea.decision])
                 }}
+                onRename={(title) => actions.rename(idea.id, title)}
                 onDeleted={focusInput}
+                onGone={() => void actions.refresh()}
               />
             )}
           />

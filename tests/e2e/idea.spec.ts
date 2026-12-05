@@ -671,6 +671,29 @@ test('renaming is inline, refuses a blank title, and keeps the keyboard where it
   await expectAccessible(page)
 })
 
+test('the pencil beside the title renames it too, and the keyboard comes back to the pencil', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam, f.people.priya)
+  await open(page, f.people.sam, f.ideas.scarfForPriya.id)
+  const pencil = page.getByRole('button', { name: 'Rename Wool scarf' })
+  await pencil.click()
+  const title = box(page, 'Idea title')
+  await expect(title).toBeFocused()
+  await title.press('Escape')
+  await expect(pencil).toBeFocused()
+
+  await pencil.click()
+  await title.fill('Red wool scarf')
+  await title.press('Enter')
+  await expect(page.getByRole('heading', { level: 1 })).toHaveText('Red wool scarf')
+  await expect(page.getByRole('button', { name: 'Rename Red wool scarf' })).toBeFocused()
+
+  // No pencil where renaming isn't allowed: Priya's own idea, seen by the group.
+  await open(page, f.people.sam, f.ideas.bootsForPriya.id)
+  await expect(page.getByRole('button', { name: /^Rename/ })).toHaveCount(0)
+  await expectAccessible(page)
+})
+
 test('Priya changes her mind and puts it back; the group sees the tag; deleting asks in her words', async ({ page, browser }) => {
   const f = await seed('christmas')
   await quiet(f.people.priya, f.people.sam)

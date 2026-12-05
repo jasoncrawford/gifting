@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react'
-import { Link } from 'react-router-dom'
 import type { GroupIdea } from '../lib/events'
 import { useSession } from '../lib/session'
 import { DecisionPill } from './DecisionPill'
 import { IdeaMenu } from './IdeaMenu'
+import { RowTitle, useRenaming } from './RowTitle'
 import './IdeaRow.css'
 
 type Props = {
@@ -15,7 +15,10 @@ type Props = {
   handle: ReactNode
   readOnly: boolean
   onCycle: () => void
+  onRename: (title: string) => Promise<void>
   onDeleted: () => void
+  // Something it was about to do found it gone.
+  onGone: () => void
 }
 
 const comments = (n: number) => (n === 1 ? ' comment' : ' comments')
@@ -35,7 +38,9 @@ export const rowClass = (sunk: boolean, handle: ReactNode) =>
 
 // One idea for someone else: the title, and under it where it came from and the first comment, on the left; the group's decision and
 // the menu on the right.
-export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onDeleted }: Props) {
+export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onRename, onDeleted, onGone }: Props) {
+  const { renaming, start, done, menuButton } = useRenaming()
+  const canRename = !readOnly && idea.canRename
   const { person } = useSession()
   const first = idea.firstComment
   const firstBy = first && (first.author.id === person?.id ? 'You' : first.author.name.split(' ')[0])
@@ -51,9 +56,7 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
   return (
     <div className={rowClass(idea.sunk, handle)} data-idea-id={idea.id}>
       {handle !== null && <div className="list-row-grip">{handle}</div>}
-      <Link to={`/ideas/${idea.id}`} className="list-row-title">
-        {idea.title}
-      </Link>
+      <RowTitle idea={idea} renaming={renaming && canRename} onSave={onRename} onDone={done} onGone={onGone} />
       {(about || first) && (
         <div className="list-row-preview">
           <p className="list-row-preview-text">
@@ -82,7 +85,14 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
         <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map((g) => g.name)} onCycle={readOnly ? undefined : onCycle} />
       </div>
       <div className="list-row-menu">
-        {!readOnly && idea.canDelete && <IdeaMenu title={idea.title} remove={{ variant: 'group', ideaId: idea.id, onDeleted }} />}
+        {!readOnly && !renaming && (
+          <IdeaMenu
+            title={idea.title}
+            triggerRef={menuButton}
+            items={canRename ? [{ label: 'Rename', onSelect: start }] : []}
+            remove={idea.canDelete ? { variant: 'group', ideaId: idea.id, onDeleted } : undefined}
+          />
+        )}
       </div>
     </div>
   )

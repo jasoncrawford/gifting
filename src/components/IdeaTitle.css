@@ -1,5 +1,10 @@
-.idea-title {
+/* The pencil follows the title's last word, wherever it wraps. */
+.idea-title-line {
+  flex: 1 1 auto;
   min-width: 0;
+}
+.idea-title {
+  display: inline;
   font-size: clamp(24px, 3.4vw, var(--text-xl));
   font-weight: 700;
   line-height: 1.15;
@@ -9,30 +14,32 @@
   color: var(--ink-set-aside);
   text-decoration: line-through;
 }
+.idea-title-pencil {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-muted);
+  vertical-align: text-bottom;
+  cursor: pointer;
+}
+.idea-title-pencil:hover {
+  background: var(--calm);
+  color: var(--ink);
+}
 .idea-title-edit {
   flex: 1 1 auto;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
 }
 /* Set like the title it replaces, so the words stay where they were. */
 .idea-title-edit input {
-  width: 100%;
   margin: -6px 0 0 -10px;
   padding: 2px 8px;
-  border: 2px solid var(--edge);
-  border-radius: 12px;
-  background: var(--white);
-  color: var(--ink);
   font: 700 clamp(24px, 3.4vw, var(--text-xl)) / 1.15 var(--font-heading);
   letter-spacing: -0.02em;
-}
-.idea-title-edit input[aria-invalid='true'] {
-  border-color: var(--ribbon-text);
-}
-.idea-title-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }

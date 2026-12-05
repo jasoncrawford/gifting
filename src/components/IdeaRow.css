@@ -54,6 +54,17 @@
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* Renaming: the box takes the link's place, its words where the title's were. */
+.list-row-edit {
+  grid-area: title;
+  padding: 4px 0 8px;
+}
+.list-row-edit input {
+  margin-left: -10px;
+  width: calc(100% + 10px);
+  padding: 5px 8px;
+  font: 600 var(--text-md) / 22px var(--font-body);
+}
 .list-row-sunk .list-row-title {
   color: var(--ink-set-aside);
   font-weight: 500;
