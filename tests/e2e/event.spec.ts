@@ -54,6 +54,13 @@ async function choose(scope: Locator, title: string, item: string) {
   await scope.getByRole('button', { name: `More actions for ${title}` }).click()
   await scope.page().locator('.idea-menu-list').getByRole('button', { name: item, exact: true }).click()
 }
+async function menuItems(scope: Locator, title: string): Promise<string[]> {
+  const button = scope.getByRole('button', { name: `More actions for ${title}` })
+  await button.click()
+  const items = await scope.page().locator('.idea-menu-list').getByRole('button').allTextContents()
+  await scope.page().keyboard.press('Escape')
+  return items
+}
 const titlesIn = (scope: Locator) => scope.getByRole('listitem').getByRole('link').allTextContents()
 const addBox = (scope: Locator, label: string) => scope.getByRole('textbox', { name: label })
 
@@ -379,6 +386,60 @@ for (const { label, size } of VIEWPORTS) {
       await sam.context.close()
     })
 
+    test('ideas are renamed in place from their menu, on the wish list and on a card', async ({ page, browser }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.priya, f.people.sam)
+      await open(page, f.people.priya, `/events/${f.eventId}`)
+      const wish = wishList(page)
+      expect(await menuItems(wish, 'Waterproof boots')).toEqual(['Rename', 'I changed my mind', 'Delete'])
+
+      // Escape leaves it as it was, and the keyboard back on the menu.
+      await choose(wish, 'Waterproof boots', 'Rename')
+      const box = wish.getByRole('textbox', { name: 'Idea title' })
+      await expect(box).toBeFocused()
+      await expect(box).toHaveValue('Waterproof boots')
+      await expect(wish.getByRole('link', { name: 'Waterproof boots' })).toHaveCount(0)
+      await box.press('Escape')
+      await expect(box).toHaveCount(0)
+      await expect(wish.getByRole('button', { name: 'More actions for Waterproof boots' })).toBeFocused()
+
+      // A blank title is refused where it was typed.
+      await choose(wish, 'Waterproof boots', 'Rename')
+      await box.fill('  ')
+      await box.press('Enter')
+      await expect(wish.getByRole('alert')).toHaveText('Enter a title.')
+      await expect(box).toBeFocused()
+      await expectNoHorizontalScroll(page)
+      await expectAccessible(page)
+
+      await box.fill('Hiking boots')
+      await box.press('Enter')
+      await expect(wish.getByRole('link', { name: 'Hiking boots', exact: true })).toBeVisible()
+      await expect(wish.getByRole('button', { name: 'More actions for Hiking boots' })).toBeFocused()
+
+      // Priya suggested the dollhouse for Zoe; Save works as well as Enter.
+      const zoe = card(page, 'Zoe')
+      await choose(zoe, 'Wooden dollhouse', 'Rename')
+      await zoe.getByRole('textbox', { name: 'Idea title' }).fill('Doll house')
+      await zoe.getByRole('button', { name: 'Save' }).click()
+      await expect(zoe.getByRole('link', { name: 'Doll house', exact: true })).toBeVisible()
+
+      // It stuck, for everyone.
+      const sam = await second(browser, f.people.sam, `/events/${f.eventId}`)
+      await expect(rowIn(card(sam.page, 'Priya'), 'Hiking boots')).toBeVisible()
+      await expect(rowIn(card(sam.page, 'Zoe'), 'Doll house')).toBeVisible()
+      await sam.context.close()
+      await page.reload()
+      await expect(rowIn(wishList(page), 'Hiking boots')).toBeVisible()
+    })
+
+    test("Sam can't rename Priya's own idea, so its row has no menu", async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      await expect(rowIn(card(page, 'Priya'), 'Waterproof boots').getByRole('button', { name: /More actions/ })).toHaveCount(0)
+    })
+
     test('the delete dialog words each variant, traps focus and closes on Escape', async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.priya)
@@ -425,10 +486,10 @@ for (const { label, size } of VIEWPORTS) {
       const f = await seed('christmas')
       await quiet(f.people.sam)
       await open(page, f.people.sam, `/events/${f.eventId}`)
-      // Alex made the scarf and the event; Sam is neither.
-      await expect(rowIn(card(page, 'Priya'), 'Wool scarf').getByRole('button', { name: /More actions/ })).toHaveCount(0)
+      // Alex made the scarf and the event; Sam is neither, so he can rename it but not delete it.
+      expect(await menuItems(rowIn(card(page, 'Priya'), 'Wool scarf'), 'Wool scarf')).toEqual(['Rename'])
       await addIdea(card(page, 'Priya'), 'Add an idea for Priya', 'Candle')
-      await expect(rowIn(card(page, 'Priya'), 'Candle').getByRole('button', { name: /More actions/ })).toBeVisible()
+      expect(await menuItems(rowIn(card(page, 'Priya'), 'Candle'), 'Candle')).toEqual(['Rename', 'Delete'])
       // Every title is a 44px target.
       for (const link of await card(page, 'Priya').getByRole('link').all()) {
         expect((await link.boundingBox())!.height).toBeGreaterThanOrEqual(44)
