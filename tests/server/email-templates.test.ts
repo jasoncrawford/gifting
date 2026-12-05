@@ -192,7 +192,7 @@ describe('comment email', () => {
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
     const evilName = 'Alex\r\nBcc: x@y.com'
-    await sql`update people set name = ${evilName} where id = ${f.people.alex.id}`
+    await sql`update people set name = ${evilName}, short_name = ${evilName} where id = ${f.people.alex.id}`
     await sql`update ideas set email_subject = ${'Gift idea for Priya: Scarf\r\nBcc: x@y.com'} where id = ${idea.id}`
     const sent = capture()
     const id = await queue(f.people.sam.id, 'comment', { ideaId: idea.id, commentId: idea.commentIds[0] })
@@ -203,21 +203,35 @@ describe('comment email', () => {
     }
     expect(Object.keys(m.headers ?? {}).map((k) => k.toLowerCase())).not.toContain('bcc')
     expect(m.from.split('<')).toHaveLength(2)
-    // A comma and quotes would end the display name early if left bare.
-    await sql`update people set name = ${'Ruth "R", Jr.'} where id = ${f.people.alex.id}`
+    // A comma and quotes would end the display name early if left bare. Mail is from what the sender goes by.
+    await sql`update people set short_name = ${'Ruth "R", Jr.'} where id = ${f.people.alex.id}`
     const quoted = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
     expect(quoted.from).toBe(`"Ruth \\"R\\", Jr. via Under Wraps" <notifications@${env.MAIL_DOMAIN}>`)
   })
 })
 
 describe('headers with real names', () => {
+  it('calls people what they go by, with a last initial where two on the event would look alike', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    await sql`update people set name = 'Alex Stone' where id = ${f.people.alex.id}`
+    await sql`update people set name = 'Priya Shah' where id = ${f.people.priya.id}`
+    let m = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+    expect(m.from).toBe(`Alex via Under Wraps <notifications@${env.MAIL_DOMAIN}>`)
+    expect(m.text).toContain('Wool scarf, for Priya')
+    // Someone else on the event now goes by Alex too.
+    await sql`update people set name = 'Dana Moore', short_name = 'Alex' where id = ${f.people.dana.id}`
+    m = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+    expect(m.from).toBe(`"Alex S. via Under Wraps" <notifications@${env.MAIL_DOMAIN}>`)
+  })
+
   it('keeps joiners in subjects, so emoji and scripts survive, and removes invisible characters from names', async () => {
     const f: Any = await christmasFixture()
     const idea = f.ideas.scarfForPriya
     const family = '👨\u200d👩\u200d👧'
     const hindi = 'क्षत्रिय\u200d'
     await sql`update ideas set email_subject = ${`Gift idea for Priya: ${family} ${hindi} \u200bScarf`} where id = ${idea.id}`
-    await sql`update people set name = ${'Zo\u200bë\u200d 🎁'} where id = ${f.people.alex.id}`
+    await sql`update people set short_name = ${'Zo\u200bë\u200d 🎁'} where id = ${f.people.alex.id}`
     const m = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
     expect(m.subject).toBe(`Gift idea for Priya: ${family} ${hindi} Scarf`)
     expect(m.from).toBe(`Zoë 🎁 via Under Wraps <notifications@${env.MAIL_DOMAIN}>`)

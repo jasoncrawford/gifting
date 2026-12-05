@@ -16,6 +16,7 @@ import { api, ApiError } from '../lib/api'
 import { eventQuery } from '../lib/events'
 import { useFocusFromHash } from '../lib/hashFocus'
 import { ideaKey, ideaQuery, isNotFound, refreshIdea, threadQuery, withChange, type CommentView, type IdeaPage } from '../lib/idea'
+import { EventNames, useNames } from '../lib/names'
 import { paperForId, ribbonFor } from '../lib/paper'
 import { useSession } from '../lib/session'
 import './Idea.css'
@@ -41,11 +42,16 @@ export function Idea() {
     }
     return <PlainPage><p role="status">Loading the idea</p></PlainPage>
   }
-  return <IdeaBody key={id} page={page} missing={isNotFound(query.error)} />
+  return (
+    <EventNames eventId={page.context.eventId}>
+      <IdeaBody key={id} page={page} missing={isNotFound(query.error)} />
+    </EventNames>
+  )
 }
 
 function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const { person } = useSession()
+  const label = useNames()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { context } = page
@@ -94,7 +100,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   if (absent && !gone) return <PlainPage><NotFound /></PlainPage>
 
   const eventPath = earlier ? `/events/${context.eventId}/o/${context.occurrenceId}` : `/events/${context.eventId}`
-  const recipient = context.recipient.name
+  const recipient = label(context.recipient)
   const idea = page.idea
   const sunk = idea.withdrawn || (page.access === 'group' && page.idea.decision === 'no')
   const group = page.access === 'group' ? page.idea : null
@@ -117,7 +123,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
     ? 'Your idea'
     : group?.isOwn
       ? `${recipient}'s own idea`
-      : `For ${recipient}, suggested by ${context.suggestedBy.id === person?.id ? 'you' : context.suggestedBy.name}`
+      : `For ${recipient}, suggested by ${context.suggestedBy.id === person?.id ? 'you' : label(context.suggestedBy)}`
   const explainer = mine
     ? null
     : group?.isOwn

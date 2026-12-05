@@ -7,7 +7,7 @@ import { now } from '../clock.js'
 import { HttpError, NOT_FOUND_BODY, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { LoginToken } from '../models/login-token.js'
-import { Person } from '../models/person.js'
+import { parseShortName, Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
@@ -26,6 +26,7 @@ accountRoutes.get('/', async (c) => {
   return c.json({
     id: person.id,
     name: person.name,
+    shortName: person.shortName,
     email: person.email,
     photoUrl: person.photoUrl,
     emailPreferences: { allEmailOff: person.allEmailOff },
@@ -48,6 +49,7 @@ accountRoutes.patch('/', async (c) => {
     if (!name || name.length > 100) throw new HttpError(400, { error: 'Enter a name.' })
     fields.name = name
   }
+  if ('shortName' in body) fields.goesBy = parseShortName(body.shortName, fields.name ?? person.name)
   if ('allEmailOff' in body) {
     if (typeof body.allEmailOff !== 'boolean') throw new HttpError(400, { error: 'allEmailOff must be true or false.' })
     fields.allEmailOff = body.allEmailOff

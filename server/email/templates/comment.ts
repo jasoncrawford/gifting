@@ -18,13 +18,15 @@ registerTemplate('comment', async (payload, recipient, now) => {
   const [comment] = await sql`
     select author_id, body from comments where id = ${commentId} and idea_id = ${thread.idea.id} and deleted_at is null`
   if (!comment || !canSeeComment(recipient.id, thread.facts, comment.author_id)) throw new Withheld('comment not visible')
-  const author = (await Person.get(comment.author_id))?.name ?? 'Someone'
+  const writer = await Person.get(comment.author_id)
+  const author = writer ? thread.label(writer) : 'Someone'
+  const giftFor = thread.label(thread.giftFor)
   const images = await sql`
     select storage_path from comment_images where comment_id = ${commentId} order by created_at, id`
   const urls = await signedUrls(IMAGE_BUCKET, images.map((i) => i.storage_path), YEAR_SECONDS)
   const shown = images.flatMap((i) => urls.get(i.storage_path) ?? [])
 
-  const heads = `${thread.idea.title}, for ${thread.giftFor.name}`
+  const heads = `${thread.idea.title}, for ${giftFor}`
   const photos = shown.map((url, i) =>
     photo(url, shown.length === 1 ? `Photo from ${author}` : `Photo ${i + 1} of ${shown.length} from ${author}`),
   )
@@ -38,8 +40,8 @@ registerTemplate('comment', async (payload, recipient, now) => {
       heading(heads),
       notice(
         isNote
-          ? `${thread.giftFor.name} can see this note, but not the comments or the decision.`
-          : `${thread.giftFor.name} can't see this`,
+          ? `${giftFor} can see this note, but not the comments or the decision.`
+          : `${giftFor} can't see this`,
       ),
       said,
       ...photos,

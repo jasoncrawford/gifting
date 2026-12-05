@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { api } from '../lib/api'
 import { messageFor } from '../lib/errors'
 import type { EventDetail } from '../lib/events'
+import { useNames } from '../lib/names'
 import { Button } from './Button'
 import { TextField } from './TextField'
 import './EmailProblemNotice.css'
@@ -14,6 +15,7 @@ const list = (names: string[]) =>
 // so everyone on the event sees it, recipients included. A person who has never signed in can have
 // their address corrected here; a signed-in person fixes their own in settings.
 export function EmailProblemNotice({ event }: { event: EventDetail }) {
+  const label = useNames()
   const queryClient = useQueryClient()
   const [correcting, setCorrecting] = useState<{ id: string; name: string } | null>(null)
   const [email, setEmail] = useState('')
@@ -43,7 +45,7 @@ export function EmailProblemNotice({ event }: { event: EventDetail }) {
   return (
     <section className="email-problem" aria-label="Email problems">
       <p className="email-problem-text" role="status">
-        Emails to {list(bouncing.map((m) => m.person.name))} are bouncing.
+        Emails to {list(bouncing.map((m) => label(m.person)))} are bouncing.
       </p>
       {bouncing
         .filter((m) => m.canCorrectEmail && correcting?.id !== m.person.id)
@@ -52,12 +54,12 @@ export function EmailProblemNotice({ event }: { event: EventDetail }) {
             key={m.person.id}
             variant="secondary"
             onClick={() => {
-              setCorrecting({ id: m.person.id, name: m.person.name })
+              setCorrecting({ id: m.person.id, name: label(m.person) })
               setEmail('')
               setError(null)
             }}
           >
-            Correct {m.person.name}'s address
+            Correct {label(m.person)}'s address
           </Button>
         ))}
       {correcting && (

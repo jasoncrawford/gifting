@@ -109,7 +109,7 @@ describe('the viewer-shaped event view', () => {
     const boots = cardOf(alex, f.people.priya.id).ideas.find((i: any) => i.title === 'Waterproof boots')
     expect(boots).toMatchObject({ isOwn: true, decision: 'yes', commentCount: 3, sunk: false, withdrawn: false })
     expect(boots.givers.map((g: any) => g.id)).toEqual([f.people.sam.id])
-    expect(Object.keys(boots.givers[0]).sort()).toEqual(['id', 'name', 'photoUrl'])
+    expect(Object.keys(boots.givers[0]).sort()).toEqual(['id', 'name', 'photoUrl', 'shortName'])
     expect(Object.keys(boots).sort()).toEqual(
       ['canDelete', 'canRename', 'commentCount', 'decision', 'firstComment', 'givers', 'id', 'isOwn', 'recipientId', 'suggestedBy', 'sunk', 'title', 'withdrawn'])
 
@@ -139,7 +139,7 @@ describe('the viewer-shaped event view', () => {
     const t = await tokens(f)
     const priya = await view(f, t.priya)
     expect(cardOf(priya, f.people.zoe.id).ideas[0].firstComment).toEqual({
-      author: { id: f.people.alex.id, name: expect.any(String), photoUrl: null },
+      author: { id: f.people.alex.id, name: expect.any(String), shortName: expect.any(String), photoUrl: null },
       body: 'Maybe the smaller one.',
       photos: 0,
     })

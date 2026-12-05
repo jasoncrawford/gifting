@@ -2,7 +2,7 @@ import { linkFor } from '../../auth/links.js'
 import { isUuid } from '../../http.js'
 import { Event } from '../../models/event.js'
 import { Idea } from '../../models/idea.js'
-import { Person } from '../../models/person.js'
+import { Person, type Labels } from '../../models/person.js'
 import { ReplyToken } from '../../models/reply-token.js'
 import { Subscription } from '../../models/subscription.js'
 import type { IdeaFacts } from '../../policy/visibility.js'
@@ -17,6 +17,8 @@ export type IdeaThread = {
   idea: Idea
   facts: IdeaFacts
   giftFor: Person
+  // What the event calls each person.
+  label: Labels
   subject: string
   replyTo: string
   headers: Record<string, string>
@@ -40,7 +42,7 @@ export async function ideaThread(
   const found = person && (await Idea.resolve(person, ideaId))
   if (!found || found.access !== 'group') throw new Withheld('idea not in group view')
   const { idea, facts } = found
-  const [event, giftFor] = await Promise.all([Event.getLive(idea.eventId), Person.get(idea.recipientId)])
+  const [event, giftFor, label] = await Promise.all([Event.getLive(idea.eventId), Person.get(idea.recipientId), Person.labelsOn(idea.eventId)])
   if (!event || !giftFor) throw new Withheld('event or recipient gone')
   // Only now that the mail will be made: a refused one leaves no token behind.
   const token = await ReplyToken.forPerson(recipient.id, idea.id)
@@ -53,6 +55,7 @@ export async function ideaThread(
     idea,
     facts,
     giftFor,
+    label,
     // Fixed when the idea was made, so a rename never splits the thread.
     subject: idea.emailSubject,
     replyTo: replyAddress(token),

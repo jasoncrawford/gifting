@@ -689,10 +689,12 @@ for (const { label, size } of VIEWPORTS) {
       // Zoe has never signed in, so anyone may correct her name.
       await panel.getByRole('button', { name: 'More actions for Zoe' }).click()
       await panel.getByRole('button', { name: 'Edit name' }).click()
-      await panel.getByLabel('Name for Zoe').fill('Zoe B.')
+      await panel.getByLabel('Name for Zoe').fill('Zoe Brown')
+      await panel.getByLabel('Goes by').fill('Zo')
       await panel.getByRole('button', { name: 'Save name' }).click()
-      await expect(card(page, 'Zoe B.')).toBeVisible()
-      await expect(panel.getByRole('button', { name: 'More actions for Zoe B.' })).toBeFocused()
+      // The list of people shows full names; everywhere else on the event, what they go by.
+      await expect(card(page, 'Zo')).toBeVisible()
+      await expect(panel.getByRole('button', { name: 'More actions for Zoe Brown' })).toBeFocused()
       await expectAccessible(page)
 
       const sam = await second(browser, f.people.sam, `/events/${f.eventId}`)
@@ -700,7 +702,7 @@ for (const { label, size } of VIEWPORTS) {
       await samPanel.getByText(/^People \(/).click()
       await expect(samPanel.getByText('Nora', { exact: true })).toBeVisible()
       // Others can correct a name but can't remove anyone or stop them taking part.
-      await samPanel.getByRole('button', { name: 'More actions for Zoe B.' }).click()
+      await samPanel.getByRole('button', { name: 'More actions for Zoe Brown' }).click()
       await expect(samPanel.getByRole('button', { name: 'Edit name' })).toBeVisible()
       await expect(samPanel.getByRole('button', { name: 'Remove from event' })).toHaveCount(0)
       await expect(samPanel.getByLabel('Raj participates')).toBeDisabled()
@@ -846,3 +848,20 @@ test('an event where nobody gets gifts says what to do next', async ({ page }) =
   await expect(page.getByText('Nobody on this event gets gifts yet.')).toHaveCount(0)
 })
 
+
+test('people go by their first names, with a last initial where two would look alike', async ({ page }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  await sql`update people set name = 'Priya Shah' where id = ${f.people.priya.id}`
+  await sql`update people set name = 'Alex Stone' where id = ${f.people.alex.id}`
+  await sql`update people set name = 'Alex Moore' where id = ${f.people.dana.id}`
+  await open(page, f.people.sam, `/events/${f.eventId}`)
+  await expect(card(page, 'Priya')).toBeVisible()
+  await expect(card(page, 'Alex S.')).toBeVisible()
+  await expect(card(page, 'Alex M.')).toBeVisible()
+  // Where an idea came from, and on its page.
+  await expect(rowIn(card(page, 'Priya'), 'Wool scarf')).toContainText('from Alex S.')
+  await page.goto(`/ideas/${f.ideas.scarfForPriya.id}`)
+  await expect(page.getByText('For Priya, suggested by Alex S.')).toBeVisible()
+  await expect(page.getByRole('article', { name: 'Alex S.' }).first()).toBeVisible()
+})
