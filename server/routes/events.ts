@@ -498,6 +498,8 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     }
 
     if (photoPath !== undefined) {
+      // Locked, so the person cannot choose their own photo between this check and the write.
+      person = (await Person.get(person.id, ctx.tx, true))!
       const refusal = photoRefusal(viewer.id, person)
       if (refusal) throw forbidden(refusal)
       if (photoPath !== person.photoPath) {

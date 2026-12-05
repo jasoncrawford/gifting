@@ -59,8 +59,9 @@ export class Person {
     )
   }
 
-  static async get(id: string, tx: Db = sql): Promise<Person | null> {
-    const [row] = await tx<Row[]>`select * from people where id = ${id}`
+  // forUpdate locks the row until the transaction ends, for a check that a write depends on.
+  static async get(id: string, tx: Db = sql, forUpdate = false): Promise<Person | null> {
+    const [row] = await tx<Row[]>`select * from people where id = ${id} ${forUpdate ? tx`for update` : tx``}`
     return row ? Person.fromRow(row) : null
   }
 
@@ -262,7 +263,7 @@ export class Person {
     await tx`update event_members set removed_at = ${at}, updated_at = ${at}
              where person_id = ${this.id} and removed_at is null`
     await this.endLinks(at, tx)
-    await tx`update people set name = 'Former member', email = null, photo_path = null, auth_user_id = null,
+    await tx`update people set name = 'Former member', email = null, photo_path = null, photo_chosen_at = null, auth_user_id = null,
                password_hash = null, all_email_off = true, photo_prompted_at = null,
                event_photo_prompted_at = null, deleted_at = ${at}, updated_at = ${at}
              where id = ${this.id}`

@@ -1040,12 +1040,15 @@ describe('changing a person on an event', () => {
 
     it('emails a signed-in person once when someone else adds their photo', async () => {
       const { alex, ben, eventId } = await christmas()
+      const carla = await actor('Carla')
+      await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Carla', email: carla.email, participates: true })
       const mails = () => sql`select payload from email_outbox where person_id = ${ben.id} and kind = 'photo_added'`
       await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(alex, eventId, ben.id) })
       expect(await mails()).toEqual([{ payload: { uploaderId: alex.id } }])
       await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: null })
-      await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(alex, eventId, ben.id) })
-      expect(await mails()).toHaveLength(1)
+      // A different uploader the second time still does not send a second email.
+      await call(carla, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(carla, eventId, ben.id) })
+      expect(await mails()).toEqual([{ payload: { uploaderId: alex.id } }])
     })
 
     it('sends no photo email to someone who has never signed in', async () => {

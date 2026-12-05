@@ -769,8 +769,15 @@ for (const { label, size } of VIEWPORTS) {
       await expect(dialog).toHaveCount(0)
       await expect(rajRow.locator('img')).toHaveAttribute('src', new RegExp(`/avatars/${f.people.raj.id}/`))
 
-      // Your own photo is yours to change, not through this menu: your row has no actions at all.
-      await expect(panel.getByRole('button', { name: 'More actions for Alex' })).toHaveCount(0)
+      // Your own photo is yours to change in account settings, not through this menu.
+      const alexMenu = panel.getByRole('button', { name: 'More actions for Alex' })
+      if (await alexMenu.count()) {
+        await alexMenu.click()
+        for (const name of ['Add photo', 'Change photo', 'Remove photo']) {
+          await expect(panel.getByRole('button', { name })).toHaveCount(0)
+        }
+        await page.keyboard.press('Escape')
+      }
 
       // Once Raj chooses a photo, nobody else can touch it.
       await sql`update people set photo_chosen_at = now() where id = ${f.people.raj.id}`

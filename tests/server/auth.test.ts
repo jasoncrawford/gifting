@@ -481,6 +481,22 @@ describe('requireViewer', () => {
     expect((await sql`select photo_chosen_at from people where lower(email) = ${email}`)[0].photo_chosen_at).toBeNull()
   })
 
+  it('creates a person with the Google photo already chosen, so others cannot replace it', async () => {
+    const email = addr('goog')
+    await service.auth.admin.createUser({ email, email_confirm: true })
+    const token = await otpSession(email)
+    const real = service.auth.getUser.bind(service.auth)
+    vi.spyOn(service.auth, 'getUser').mockImplementation(async (jwt?: string) => {
+      const r = await real(jwt)
+      const identities = [{ provider: 'google', identity_data: { full_name: 'Gail', avatar_url: 'https://lh3.test/g.png' } }]
+      return { ...r, data: { user: { ...r.data.user!, identities } } } as any
+    })
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(200)
+    const row = (await sql`select photo_path, photo_chosen_at from people where lower(email) = ${email}`)[0]
+    expect(row.photo_path).toBe('https://lh3.test/g.png')
+    expect(row.photo_chosen_at).not.toBeNull()
+  })
+
   it('takes the photo only from a Google identity', () => {
     const user = (identities: unknown) =>
       ({ email: 'a@example.test', user_metadata: { name: 'Meta', avatar_url: 'https://x.test/meta.png' }, identities }) as never
