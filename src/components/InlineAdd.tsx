@@ -73,6 +73,9 @@ export function InlineAdd({ label, id, ref, onAdd }: Props) {
           type="text"
           placeholder={label}
           autoComplete="off"
+          // Without this, Chrome on Android gives the keyboard a Next (tab) key in place of Enter,
+          // since the box is not in a form and other fields follow it, so there is no way to add.
+          enterKeyHint="done"
           value={text}
           aria-describedby={failed ? errorId : undefined}
           onChange={(e) => setText(e.target.value)}

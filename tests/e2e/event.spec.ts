@@ -186,6 +186,8 @@ for (const { label, size } of VIEWPORTS) {
       const url = page.url()
       const ruth = card(page, 'Ruth')
       const box = addBox(ruth, 'Add an idea for Ruth')
+      // Phone keyboards show an action key that submits, not Next (which Android picks otherwise).
+      await expect(box).toHaveAttribute('enterkeyhint', 'done')
 
       await box.fill('Slippers')
       await box.press('Enter')
