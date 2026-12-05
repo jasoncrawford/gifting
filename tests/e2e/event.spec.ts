@@ -9,6 +9,12 @@ const VIEWPORTS = [
   { label: 'desktop', size: { width: 1280, height: 900 } },
   { label: '360px', size: { width: 360, height: 740 } },
 ]
+// A 1x1 transparent PNG.
+const PNG_FILE = {
+  name: 'theo.png',
+  mimeType: 'image/png',
+  buffer: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==', 'base64'),
+}
 const WRAPPED = 'Everything else about your gifts is under wraps.'
 const EMPTY_WISH = "Add things you'd love. Only the group sees them, and you won't see what they do with them."
 const EVERYONE_LINE = "People only see the ideas they added for themselves, marked in yellow. Everything else here stays hidden from the person it's for."
@@ -566,15 +572,31 @@ for (const { label, size } of VIEWPORTS) {
       await dialog.getByLabel('Name').fill('Nora')
       await dialog.getByLabel('Gets gifts', { exact: true }).check()
       await dialog.getByLabel('Participates', { exact: true }).uncheck()
-      await dialog.getByRole('button', { name: 'Add person' }).click()
-      await expectAccessible(page)
+      // One way to add someone, and it saves them: there's no list to send afterwards.
+      await expect(dialog.getByRole('button', { name: 'Add person' })).toHaveCount(0)
       await dialog.getByRole('button', { name: 'Add to event' }).click()
-      await expect(dialog).toHaveCount(0)
+      // The dialog stays to say it's done, and the page behind already has her.
+      const added = dialog.getByRole('list', { name: 'Added' })
+      await expect(added).toContainText('Nora is on the event and gets gifts.')
       await expect(card(page, 'Nora')).toBeVisible()
+      await expect(dialog.getByLabel('Name')).toHaveValue('')
+      await expect(dialog.getByLabel('Name')).toBeFocused()
+      await expectAccessible(page)
+
+      // Someone else, with Enter, and they're invited by email.
+      await dialog.getByLabel('Name').fill('Omar')
+      await dialog.getByLabel('Email').fill('omar@example.test')
+      await dialog.getByLabel('Email').press('Enter')
+      await expect(added).toContainText("Omar is on the event. We've emailed them an invitation.")
+      await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0)
+      await dialog.getByRole('button', { name: 'Done' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(page.getByRole('button', { name: 'Invite someone' })).toBeFocused()
 
       const panel = page.getByRole('region', { name: 'People' })
       await panel.getByText(/^People \(/).click()
       await expect(panel.getByText('Nora', { exact: true })).toBeVisible()
+      await expect(panel.getByText('Omar', { exact: true })).toBeVisible()
       await expect(panel.getByText('Alex (you)')).toBeVisible()
       await expectNoHorizontalScroll(page)
 
@@ -604,7 +626,7 @@ for (const { label, size } of VIEWPORTS) {
 
       // Zoe has never signed in, so anyone may correct her name.
       await panel.getByRole('button', { name: 'More actions for Zoe' }).click()
-      await panel.getByRole('button', { name: 'Correct name' }).click()
+      await panel.getByRole('button', { name: 'Edit name' }).click()
       await panel.getByLabel('Name for Zoe').fill('Zoe B.')
       await panel.getByRole('button', { name: 'Save name' }).click()
       await expect(card(page, 'Zoe B.')).toBeVisible()
@@ -617,13 +639,66 @@ for (const { label, size } of VIEWPORTS) {
       await expect(samPanel.getByText('Nora', { exact: true })).toBeVisible()
       // Others can correct a name but can't remove anyone or stop them taking part.
       await samPanel.getByRole('button', { name: 'More actions for Zoe B.' }).click()
-      await expect(samPanel.getByRole('button', { name: 'Correct name' })).toBeVisible()
+      await expect(samPanel.getByRole('button', { name: 'Edit name' })).toBeVisible()
       await expect(samPanel.getByRole('button', { name: 'Remove from event' })).toHaveCount(0)
       await expect(samPanel.getByLabel('Raj participates')).toBeDisabled()
       await sam.context.close()
     })
 
-    test('an invalid half-entered person is not dropped when inviting', async ({ page }) => {
+    test('anyone taking part adds, changes and removes the photo of a child who never signs in', async ({ page }) => {
+      const f = await seed('birthday')
+      // Theo is four here: he only gets gifts, has no address and never signs in.
+      await sql`update event_members set participates = false where event_id = ${f.eventId} and person_id = ${f.people.theo.id}`
+      await sql`update people set email = null where id = ${f.people.theo.id}`
+      await quiet(f.people.ben)
+      await open(page, f.people.ben, `/events/${f.eventId}`)
+      const panel = page.getByRole('region', { name: 'People' })
+      await panel.getByText(/^People \(/).click()
+      const theoRow = panel.getByRole('listitem').filter({ hasText: 'Theo' })
+      await expect(theoRow.locator('img')).toHaveCount(0)
+
+      await panel.getByRole('button', { name: 'More actions for Theo' }).click()
+      await expect(panel.getByRole('button', { name: 'Remove photo' })).toHaveCount(0)
+      await panel.getByRole('button', { name: 'Add photo' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Add a photo of Theo' })
+      await expect(dialog.getByRole('button', { name: 'Save photo' })).toBeDisabled()
+      await dialog.locator('input[type="file"]').setInputFiles(PNG_FILE)
+      await expectAccessible(page)
+      await dialog.getByRole('button', { name: 'Save photo' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(theoRow.locator('img')).toHaveAttribute('src', new RegExp(`/avatars/${f.people.theo.id}/`))
+      await expect(panel.getByRole('button', { name: 'More actions for Theo' })).toBeFocused()
+      const [{ photo_path: first }] = await sql`select photo_path from people where id = ${f.people.theo.id}`
+
+      // The birthday's present on the home page is Theo's photo now.
+      await page.goto('/')
+      await expect(page.locator('.present-photo')).toHaveAttribute('src', new RegExp(`/avatars/${first}$`))
+
+      // Changing it, then taking it away.
+      await page.goto(`/events/${f.eventId}`)
+      await panel.getByText(/^People \(/).click()
+      await panel.getByRole('button', { name: 'More actions for Theo' }).click()
+      await panel.getByRole('button', { name: 'Change photo' }).click()
+      await page.getByRole('dialog', { name: 'Change a photo of Theo' }).locator('input[type="file"]').setInputFiles(PNG_FILE)
+      await page.getByRole('dialog').getByRole('button', { name: 'Save photo' }).click()
+      await expect(theoRow.locator('img')).not.toHaveAttribute('src', new RegExp(`/avatars/${first}$`))
+      await panel.getByRole('button', { name: 'More actions for Theo' }).click()
+      await panel.getByRole('button', { name: 'Remove photo' }).click()
+      await expect(theoRow.locator('img')).toHaveCount(0)
+    })
+
+    test('someone already on the event is not offered again when inviting', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.alex)
+      await open(page, f.people.alex, `/events/${f.eventId}`)
+      await page.getByRole('button', { name: 'Invite someone' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Invite someone' })
+      await dialog.getByLabel('Name').fill('Raj')
+      await expect(dialog.getByRole('listbox', { name: 'People you know' })).toHaveCount(0)
+      await expect(dialog.getByText("There's already a Raj here. Is this the same person?")).toBeVisible()
+    })
+
+    test('an invalid person is not dropped when inviting', async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.alex)
       await open(page, f.people.alex, `/events/${f.eventId}`)

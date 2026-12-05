@@ -1,4 +1,4 @@
-import { useId, useImperativeHandle, useState, type Ref } from 'react'
+import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from 'react'
 import type { Contact } from '../lib/events'
 import { matchByName } from '../lib/nameMatch'
 import { Button } from './Button'
@@ -28,15 +28,35 @@ export type PeopleListHandle = {
   commit: () => PersonEntry[] | null
 }
 
-type Props = {
+export type PersonFormHandle = {
+  // The person as entered, or null when they can't be added yet, after showing what's wrong beside
+  // the field. The form keeps what was typed either way.
+  read: () => PersonEntry | null
+  // Whether anything has been typed or picked.
+  started: () => boolean
+  // Empties the form and puts the keyboard back in Name.
+  clear: () => void
+}
+
+type ListProps = {
   ref?: Ref<PeopleListHandle>
-  // The signed-in person, listed first with their own toggles. Omit it when adding to an existing event.
+  // The signed-in person, listed first with their own toggles.
   you?: { name: string; getsGifts: boolean; onGetsGiftsChange: (value: boolean) => void }
   entries: PersonEntry[]
   onChange: (entries: PersonEntry[]) => void
   contacts: Contact[]
-  // Names already on the event, beyond this list, for the repeated-name question.
-  memberNames?: string[]
+}
+
+type FormProps = {
+  ref?: Ref<PersonFormHandle>
+  // People who can be picked by name. The caller leaves out anyone already on the list or the event.
+  contacts: Contact[]
+  // Names already on the list or the event, for the repeated-name question.
+  taken: string[]
+  // Enter in a field, when it isn't picking a suggestion.
+  onSubmit: () => void
+  // Shown after the toggles, such as the button that adds the person.
+  children?: ReactNode
 }
 
 const SHARED_ADDRESS = 'Use an address only this person reads. Anyone sharing it could see their gift discussions.'
@@ -61,98 +81,27 @@ function Toggle({ label, name, checked, disabled, onChange }: {
   )
 }
 
-// One list of people for an event: name, email, and whether each gets gifts and takes part.
-export function PeopleList({ ref, you, entries, onChange, contacts, memberNames = [] }: Props) {
-  const ids = useId()
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [picked, setPicked] = useState<Contact | null>(null)
-  const [getsGifts, setGetsGifts] = useState(false)
-  const [participates, setParticipates] = useState(true)
-  const [open, setOpen] = useState(false)
-  const [active, setActive] = useState(0)
-  const [errors, setErrors] = useState<{ name?: string; email?: string; toggles?: string }>({})
+// The list of people a new event starts with: name, email, and whether each gets gifts and takes
+// part. Nothing here is saved until the event is.
+export function PeopleList({ ref, you, entries, onChange, contacts }: ListProps) {
+  const form = useRef<PersonFormHandle>(null)
+  const taken = [...(you ? [you.name] : []), ...entries.map((e) => e.name)]
 
-  const taken = [...(you ? [you.name] : []), ...entries.map((e) => e.name), ...memberNames]
-  const query = name.trim().toLowerCase()
-  const options = picked || !query
-    ? []
-    : matchByName(contacts.filter((c) => !entries.some((e) => e.personId === c.personId)), query)
-  const showOptions = open && options.length > 0
-  const repeated = !picked && name.trim() !== '' && taken.some((n) => same(n, name))
-  const needsEmail = picked ? !picked.emailKnown : true
-
-  function pick(contact: Contact) {
-    setPicked(contact)
-    setName(contact.name)
-    setParticipates(contact.emailKnown)
-    setOpen(false)
-    setErrors({})
-  }
-
-  function reset() {
-    setName('')
-    setEmail('')
-    setPicked(null)
-    setGetsGifts(false)
-    setParticipates(true)
-    setErrors({})
-  }
-
-  // The list with the person in the form added to it, or null when they can't be added yet.
   function add(): PersonEntry[] | null {
-    const next: typeof errors = {}
-    if (!name.trim()) next.name = 'Enter a name.'
-    if (!getsGifts && !participates) next.toggles = 'Turn on gets gifts or participates.'
-    if (needsEmail && email.trim() && !EMAIL_FORMAT.test(email.trim())) next.email = 'Enter a valid email address.'
-    else if (participates && needsEmail && !email.trim()) next.email = EMAIL_NEEDED
-    setErrors(next)
-    if (Object.keys(next).length > 0) {
-      document.getElementById(`${ids}-${next.name ? 'name' : 'email'}`)?.focus()
-      return null
-    }
-    const added = [
-      ...entries,
-      {
-        key: crypto.randomUUID(),
-        name: name.trim(),
-        email: needsEmail ? email.trim() : '',
-        personId: picked?.personId,
-        emailKnown: picked ? picked.emailKnown : email.trim() !== '',
-        getsGifts,
-        participates,
-      },
-    ]
+    const entry = form.current?.read()
+    if (!entry) return null
+    const added = [...entries, entry]
     onChange(added)
-    reset()
+    form.current?.clear()
     return added
   }
 
   useImperativeHandle(ref, () => ({
-    commit: () => (name.trim() || email.trim() || picked ? add() : entries),
+    commit: () => (form.current?.started() ? add() : entries),
   }))
 
   const update = (key: string, patch: Partial<PersonEntry>) =>
     onChange(entries.map((e) => (e.key === key ? { ...e, ...patch } : e)))
-
-  function onNameKey(e: React.KeyboardEvent) {
-    if (showOptions && e.key === 'ArrowDown') {
-      e.preventDefault()
-      setActive((active + 1) % options.length)
-    } else if (showOptions && e.key === 'ArrowUp') {
-      e.preventDefault()
-      setActive((active + options.length - 1) % options.length)
-    } else if (e.key === 'Escape') {
-      setOpen(false)
-    } else if (e.key === 'Enter') {
-      e.preventDefault()
-      if (showOptions) pick(options[active] ?? options[0])
-      else add()
-    }
-  }
-
-  const emailDescribedBy = [errors.email && `${ids}-email-error`, `${ids}-shared`].filter(Boolean).join(' ')
-  const nameDescribedBy = [errors.name && `${ids}-name-error`, repeated && `${ids}-repeat`].filter(Boolean).join(' ')
 
   return (
     <div className="people">
@@ -196,105 +145,203 @@ export function PeopleList({ ref, you, entries, onChange, contacts, memberNames 
 
       <fieldset className="people-add">
         <legend>Add someone</legend>
-        <div className="people-field">
-          <label htmlFor={`${ids}-name`}>Name</label>
-          <input
-            id={`${ids}-name`}
-            role="combobox"
-            aria-expanded={showOptions}
-            aria-controls={`${ids}-options`}
-            aria-autocomplete="list"
-            aria-activedescendant={showOptions ? `${ids}-option-${active}` : undefined}
-            aria-invalid={errors.name ? true : undefined}
-            aria-describedby={nameDescribedBy || undefined}
-            autoComplete="off"
-            value={name}
-            onChange={(e) => {
-              setName(e.target.value)
-              setPicked(null)
-              setOpen(true)
-              setActive(0)
-            }}
-            onFocus={() => setOpen(true)}
-            onBlur={() => setOpen(false)}
-            onKeyDown={onNameKey}
-          />
-          {showOptions && (
-            <ul id={`${ids}-options`} role="listbox" aria-label="People you know" className="people-options">
-              {options.map((c, i) => (
-                <li
-                  key={c.personId}
-                  id={`${ids}-option-${i}`}
-                  role="option"
-                  aria-selected={i === active}
-                  className={i === active ? 'people-option people-option-active' : 'people-option'}
-                  // Before the input loses focus, so the click isn't swallowed.
-                  onMouseDown={(e) => {
-                    e.preventDefault()
-                    pick(c)
-                  }}
-                >
-                  {c.name}
-                </li>
-              ))}
-            </ul>
-          )}
-          {errors.name && (
-            <p id={`${ids}-name-error`} className="field-error" role="alert">
-              {errors.name}
-            </p>
-          )}
-          {repeated && (
-            <p id={`${ids}-repeat`} className="people-note">
-              There's already a {name.trim()} here. Is this the same person?
-            </p>
-          )}
-        </div>
-
-        {needsEmail && (
-          <div className="people-field">
-            <label htmlFor={`${ids}-email`}>Email</label>
-            <input
-              id={`${ids}-email`}
-              type="email"
-              autoComplete="off"
-              value={email}
-              aria-invalid={errors.email ? true : undefined}
-              aria-describedby={emailDescribedBy}
-              onChange={(e) => setEmail(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault()
-                  add()
-                }
-              }}
-            />
-            {errors.email && (
-              <p id={`${ids}-email-error`} className="field-error" role="alert">
-                {errors.email}
-              </p>
-            )}
-            <p id={`${ids}-shared`} className="people-note">
-              {SHARED_ADDRESS}
-            </p>
-            {!picked && <p className="people-hint">Optional if they only get gifts.</p>}
-          </div>
-        )}
-
-        <div className="people-toggles">
-          <Toggle label="Gets gifts" checked={getsGifts} onChange={setGetsGifts} />
-          <Toggle label="Participates" checked={participates} onChange={setParticipates} />
-        </div>
-        {getsGifts && !participates && name.trim() && <p className="people-note">{gate(name.trim())}</p>}
-        {errors.toggles && (
-          <p className="field-error" role="alert">
-            {errors.toggles}
-          </p>
-        )}
-        <Button variant="secondary" onClick={() => add()}>
-          Add person
-        </Button>
+        <PersonForm
+          ref={form}
+          contacts={contacts.filter((c) => !entries.some((e) => e.personId === c.personId))}
+          taken={taken}
+          onSubmit={add}
+        >
+          <Button variant="secondary" onClick={() => add()}>
+            Add person
+          </Button>
+        </PersonForm>
       </fieldset>
     </div>
+  )
+}
+
+// The fields for one person: a name (or someone they know), an email when it's needed, and whether
+// they get gifts and take part.
+export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormProps) {
+  const ids = useId()
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [picked, setPicked] = useState<Contact | null>(null)
+  const [getsGifts, setGetsGifts] = useState(false)
+  const [participates, setParticipates] = useState(true)
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const [errors, setErrors] = useState<{ name?: string; email?: string; toggles?: string }>({})
+
+  const query = name.trim().toLowerCase()
+  const options = picked || !query ? [] : matchByName(contacts, query)
+  const showOptions = open && options.length > 0
+  const repeated = !picked && name.trim() !== '' && taken.some((n) => same(n, name))
+  const needsEmail = picked ? !picked.emailKnown : true
+
+  function pick(contact: Contact) {
+    setPicked(contact)
+    setName(contact.name)
+    setParticipates(contact.emailKnown)
+    setOpen(false)
+    setErrors({})
+  }
+
+  function read(): PersonEntry | null {
+    const next: typeof errors = {}
+    if (!name.trim()) next.name = 'Enter a name.'
+    if (!getsGifts && !participates) next.toggles = 'Turn on gets gifts or participates.'
+    if (needsEmail && email.trim() && !EMAIL_FORMAT.test(email.trim())) next.email = 'Enter a valid email address.'
+    else if (participates && needsEmail && !email.trim()) next.email = EMAIL_NEEDED
+    setErrors(next)
+    if (Object.keys(next).length > 0) {
+      document.getElementById(`${ids}-${next.name ? 'name' : 'email'}`)?.focus()
+      return null
+    }
+    return {
+      key: crypto.randomUUID(),
+      name: name.trim(),
+      email: needsEmail ? email.trim() : '',
+      personId: picked?.personId,
+      emailKnown: picked ? picked.emailKnown : email.trim() !== '',
+      getsGifts,
+      participates,
+    }
+  }
+
+  useImperativeHandle(ref, () => ({
+    read,
+    started: () => !!(name.trim() || email.trim() || picked),
+    clear: () => {
+      setName('')
+      setEmail('')
+      setPicked(null)
+      setGetsGifts(false)
+      setParticipates(true)
+      setErrors({})
+      document.getElementById(`${ids}-name`)?.focus()
+      // Focusing opens the suggestions, and there's nothing typed to suggest from yet.
+      setOpen(false)
+    },
+  }))
+
+  function onNameKey(e: React.KeyboardEvent) {
+    if (showOptions && e.key === 'ArrowDown') {
+      e.preventDefault()
+      setActive((active + 1) % options.length)
+    } else if (showOptions && e.key === 'ArrowUp') {
+      e.preventDefault()
+      setActive((active + options.length - 1) % options.length)
+    } else if (e.key === 'Escape') {
+      setOpen(false)
+    } else if (e.key === 'Enter') {
+      e.preventDefault()
+      if (showOptions) pick(options[active] ?? options[0])
+      else onSubmit()
+    }
+  }
+
+  const emailDescribedBy = [errors.email && `${ids}-email-error`, `${ids}-shared`].filter(Boolean).join(' ')
+  const nameDescribedBy = [errors.name && `${ids}-name-error`, repeated && `${ids}-repeat`].filter(Boolean).join(' ')
+
+  return (
+    <>
+      <div className="people-field">
+        <label htmlFor={`${ids}-name`}>Name</label>
+        <input
+          id={`${ids}-name`}
+          role="combobox"
+          aria-expanded={showOptions}
+          aria-controls={`${ids}-options`}
+          aria-autocomplete="list"
+          aria-activedescendant={showOptions ? `${ids}-option-${active}` : undefined}
+          aria-invalid={errors.name ? true : undefined}
+          aria-describedby={nameDescribedBy || undefined}
+          autoComplete="off"
+          value={name}
+          onChange={(e) => {
+            setName(e.target.value)
+            setPicked(null)
+            setOpen(true)
+            setActive(0)
+          }}
+          onFocus={() => setOpen(true)}
+          onBlur={() => setOpen(false)}
+          onKeyDown={onNameKey}
+        />
+        {showOptions && (
+          <ul id={`${ids}-options`} role="listbox" aria-label="People you know" className="people-options">
+            {options.map((c, i) => (
+              <li
+                key={c.personId}
+                id={`${ids}-option-${i}`}
+                role="option"
+                aria-selected={i === active}
+                className={i === active ? 'people-option people-option-active' : 'people-option'}
+                // Before the input loses focus, so the click isn't swallowed.
+                onMouseDown={(e) => {
+                  e.preventDefault()
+                  pick(c)
+                }}
+              >
+                {c.name}
+              </li>
+            ))}
+          </ul>
+        )}
+        {errors.name && (
+          <p id={`${ids}-name-error`} className="field-error" role="alert">
+            {errors.name}
+          </p>
+        )}
+        {repeated && (
+          <p id={`${ids}-repeat`} className="people-note">
+            There's already a {name.trim()} here. Is this the same person?
+          </p>
+        )}
+      </div>
+
+      {needsEmail && (
+        <div className="people-field">
+          <label htmlFor={`${ids}-email`}>Email</label>
+          <input
+            id={`${ids}-email`}
+            type="email"
+            autoComplete="off"
+            value={email}
+            aria-invalid={errors.email ? true : undefined}
+            aria-describedby={emailDescribedBy}
+            onChange={(e) => setEmail(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault()
+                onSubmit()
+              }
+            }}
+          />
+          {errors.email && (
+            <p id={`${ids}-email-error`} className="field-error" role="alert">
+              {errors.email}
+            </p>
+          )}
+          <p id={`${ids}-shared`} className="people-note">
+            {SHARED_ADDRESS}
+          </p>
+          {!picked && <p className="people-hint">Optional if they only get gifts.</p>}
+        </div>
+      )}
+
+      <div className="people-toggles">
+        <Toggle label="Gets gifts" checked={getsGifts} onChange={setGetsGifts} />
+        <Toggle label="Participates" checked={participates} onChange={setParticipates} />
+      </div>
+      {getsGifts && !participates && name.trim() && <p className="people-note">{gate(name.trim())}</p>}
+      {errors.toggles && (
+        <p className="field-error" role="alert">
+          {errors.toggles}
+        </p>
+      )}
+      {children}
+    </>
   )
 }

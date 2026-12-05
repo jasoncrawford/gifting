@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { avatarUpload, parseAvatarPath } from '../avatars.js'
 import { requireViewer } from '../auth/session.js'
 import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../../shared/calendar/dates.js'
 import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions.js'
@@ -232,6 +233,8 @@ function memberView(event: Event, member: Member, person: Person) {
     getsGifts: member.getsGifts,
     participates: member.participates,
     isCreator: person.id === event.creatorId,
+    // Until someone signs in, anyone taking part can correct their name and set their photo. After
+    // that, only they change either, in their account settings.
     canCorrectName: !person.hasSignedIn,
     // Only a bounce is shown to others. A person who complained is not announced as bouncing, and
     // mail to them simply stops.
@@ -456,6 +459,8 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
   const name = 'name' in body ? (typeof body.name === 'string' ? body.name.trim() : '') : undefined
   if (name !== undefined && (!name || name.length > 100)) throw badRequest('Enter a name.')
   const email = 'email' in body ? parseEmail(body.email) : undefined
+  // A non-id target is refused as hidden below; the path check needs a real id.
+  const photoPath = 'photoPath' in body && isUuid(targetId) ? await parseAvatarPath(targetId, body.photoPath) : undefined
   const confirmed = email !== undefined || participates === true ? await emailConfirmed(viewer) : false
 
   const result = await mutate(async (ctx) => {
@@ -478,6 +483,13 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     if (name !== undefined && name !== person.name) {
       if (person.hasSignedIn) throw forbidden('Only they can change their name, in their account settings.')
       await person.update({ name }, at, ctx.tx)
+      person = (await Person.get(person.id, ctx.tx))!
+      changed = true
+    }
+
+    if (photoPath !== undefined && photoPath !== person.photoPath) {
+      if (person.hasSignedIn) throw forbidden('Only they can change their photo, in their account settings.')
+      await person.update({ photoPath }, at, ctx.tx)
       person = (await Person.get(person.id, ctx.tx))!
       changed = true
     }
@@ -545,6 +557,20 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
     return memberView((await Event.get(event.id, ctx.tx))!, (await Member.get(event.id, person.id, ctx.tx))!, person)
   }, { now: at })
   return c.json(result ? { member: result } : { left: true })
+})
+
+// A signed address to upload a photo of someone on the event who has never signed in. Saving it is
+// a PATCH of the member with the returned path.
+eventRoutes.post('/:id/members/:personId/photo', async (c) => {
+  const viewer = await requireViewer(c)
+  const { event } = await gate(viewer.id, c.req.param('id'))
+  const targetId = c.req.param('personId')
+  const member = isUuid(targetId) ? await Member.get(event.id, targetId) : null
+  const person = member && member.removedAt === null ? await Person.get(targetId) : null
+  if (!person) throw hiddenError()
+  if (person.hasSignedIn) throw forbidden('Only they can change their photo, in their account settings.')
+  const body = await readJson(c)
+  return c.json(await avatarUpload(viewer.id, person.id, body.contentType))
 })
 
 eventRoutes.delete('/:id/members/:personId', async (c) => {

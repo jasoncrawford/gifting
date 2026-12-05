@@ -1,0 +1,28 @@
+/* Kept in the page while empty, so the first person added is announced; it takes no space until then. */
+.invite-added:empty {
+  display: contents;
+}
+.invite-added ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 12px 14px;
+  list-style: none;
+  background: var(--mint);
+  border-radius: 14px;
+}
+.invite-added li {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.invite-added-check {
+  flex: none;
+  font-weight: 700;
+  color: var(--pine);
+}
+.invite-another {
+  color: var(--ink-muted);
+  font-size: 15px;
+}
