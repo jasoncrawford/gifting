@@ -3,6 +3,7 @@ import { Resend } from 'resend'
 import { scrubLeavesToken, scrubTokenLinks } from '../auth/token-links.js'
 import { env } from '../env.js'
 import { HttpError } from '../http.js'
+import { toSrgb } from '../images.js'
 import { mutate, type MutationCtx } from '../mutate.js'
 import { Comment, cleanBody, IMAGES_MAX, IMAGE_BUCKET, UNIQUE_VIOLATION, type VerifiedImage } from '../models/comment.js'
 import { Event } from '../models/event.js'
@@ -247,7 +248,7 @@ async function savePhotos(
     }
     if (inline && bytes.length < LOGO_MAX_BYTES) continue
     const path = `${ideaId}/${personId}/${randomUUID()}.${EXTENSION[type]}`
-    const result = await within(service.storage.from(IMAGE_BUCKET).upload(path, bytes, { contentType: type }), left())
+    const result = await within(service.storage.from(IMAGE_BUCKET).upload(path, (await toSrgb(bytes, type)) ?? bytes, { contentType: type }), left())
     if (!result) {
       saved.skipped.push(label)
       // In case it arrives after all. If it lands later than this, it is an unused object and no more.

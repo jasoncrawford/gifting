@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { AuthApiError, AuthRetryableFetchError, AuthSessionMissingError, AuthUnknownError } from '@supabase/supabase-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
@@ -931,6 +932,19 @@ describe('account details', () => {
     // Arbitrary paths and URLs are refused.
     expect((await call('PATCH', '/account', { photoPath: '../../x' }, bearer(access))).status).toBe(400)
     expect((await call('PATCH', '/account', { photoPath: 'https://evil.test/a.png' }, bearer(access))).status).toBe(400)
+  })
+
+  it('redoes a photo with its own color profile in plain sRGB once its path is saved', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    const p3 = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#c83c3c' } }).withIccProfile('p3').jpeg().toBuffer()
+    expect((await sharp(p3).metadata()).icc).toBeDefined()
+    const up = await call('POST', '/account/photo', { contentType: 'image/jpeg' }, bearer(access))
+    expect((await service.storage.from('avatars').uploadToSignedUrl(up.json.path, up.json.token, new Blob([new Uint8Array(p3)], { type: 'image/jpeg' }))).error).toBeNull()
+    expect((await call('PATCH', '/account', { photoPath: up.json.path }, bearer(access))).status).toBe(200)
+    const { data } = await service.storage.from('avatars').download(up.json.path)
+    const meta = await sharp(Buffer.from(await data!.arrayBuffer())).metadata()
+    expect([meta.format, meta.icc]).toEqual(['jpeg', undefined])
   })
 })
 
