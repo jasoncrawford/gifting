@@ -776,6 +776,24 @@ describe('contacts and suggestions', () => {
 })
 
 describe('changing a person on an event', () => {
+  it('lets anyone set what someone who has not signed in goes by, and only them once they have', async () => {
+    const { alex, ben, eventId, zoeId } = await christmas()
+    const shortNameOf = async (id: string) => (await sql`select short_name from people where id = ${id}`)[0].short_name
+    const set = await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { name: 'Zoe Adams', shortName: ' Zo ' })
+    expect(set.status).toBe(200)
+    expect(await shortNameOf(zoeId)).toBe('Zo')
+    const detail = await call(alex, 'GET', `/events/${eventId}`)
+    expect(detail.json.members.find((m: { person: { id: string } }) => m.person.id === zoeId).person).toMatchObject({ name: 'Zoe Adams', shortName: 'Zo' })
+    // Blank, or the first word of the name, is the same as saying nothing.
+    expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { shortName: 'Zoe' })).status).toBe(200)
+    expect(await shortNameOf(zoeId)).toBeNull()
+    expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { shortName: 'x'.repeat(51) })).status).toBe(400)
+    expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { shortName: 7 })).status).toBe(400)
+    // Ben has signed in: what he goes by is his to say.
+    expect((await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { shortName: 'Benny' })).status).toBe(403)
+    expect(await shortNameOf(ben.id)).toBeNull()
+  })
+
   it('lets any participant change gets gifts, either way', async () => {
     const { alex, ben, eventId } = await christmas()
     const off = await call(ben, 'PATCH', `/events/${eventId}/members/${alex.id}`, { getsGifts: true })
@@ -943,7 +961,7 @@ describe('changing a person on an event', () => {
     await call(alex, 'DELETE', `/events/${eventId}/members/${zoeId}`)
     const detail = await call(ben, 'GET', `/events/${eventId}`)
     // What she had when she left comes with her, so Add back can restore it.
-    expect(detail.json.removedMembers).toEqual([{ person: { id: zoeId, name: 'Zoe', photoUrl: null }, getsGifts: true, participates: false }])
+    expect(detail.json.removedMembers).toEqual([{ person: { id: zoeId, name: 'Zoe', shortName: 'Zoe', photoUrl: null }, getsGifts: true, participates: false }])
     expect(detail.json.members.map((m: any) => m.person.id)).not.toContain(zoeId)
     // Zoe has no email and is no longer a contact, but the event's own list can offer her back.
     const back = await call(ben, 'POST', `/events/${eventId}/members`, { personId: zoeId, getsGifts: true, participates: false })

@@ -5,6 +5,7 @@ import { NEXT } from '../lib/ideaActions'
 import { useRefocus } from '../lib/refocus'
 import { IdeaRow } from './IdeaRow'
 import { InlineAdd } from './InlineAdd'
+import { useNames } from '../lib/names'
 import { PersonBand } from './PersonBand'
 import { SortableList } from './SortableList'
 import './RecipientCard.css'
@@ -20,6 +21,7 @@ type Props = {
 // Everything the group has for one person, under a band of their wrapping paper.
 export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
   const { person, ideas } = recipient
+  const name = useNames()(person)
   const input = useRef<HTMLInputElement>(null)
   const inputId = `add-for-${person.id}`
   const titleId = `card-${person.id}`
@@ -32,17 +34,17 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
       <div className="list-card-body">
         {/* An empty list that can be added to is just the box for adding: it says enough on its own. */}
         {ideas.length === 0 ? (
-          readOnly && <p className="list-card-empty">No ideas for {person.name}.</p>
+          readOnly && <p className="list-card-empty">No ideas for {name}.</p>
         ) : (
           <SortableList<GroupIdea>
             items={ideas}
-            label={`Ideas for ${person.name}`}
+            label={`Ideas for ${name}`}
             readOnly={readOnly}
             onMove={(id, to, order) => actions.move({ recipientId: person.id }, id, to, order)}
             renderRow={(idea, handle) => (
               <IdeaRow
                 idea={idea}
-                recipientName={person.name}
+                recipientName={name}
                 suggester={nameOf(idea.suggestedBy)}
                 handle={handle}
                 readOnly={readOnly}
@@ -58,7 +60,7 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
             )}
           />
         )}
-        {!readOnly && <InlineAdd ref={input} id={inputId} label={`Add an idea for ${person.name}`} onAdd={(title) => actions.add(person.id, title)} />}
+        {!readOnly && <InlineAdd ref={input} id={inputId} label={`Add an idea for ${name}`} onAdd={(title) => actions.add(person.id, title)} />}
       </div>
     </article>
   )

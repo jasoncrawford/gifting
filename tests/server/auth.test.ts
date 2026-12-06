@@ -892,12 +892,25 @@ describe('account details', () => {
     const res = await call('GET', '/account', undefined, bearer(access))
     expect(res.status).toBe(200)
     expect(Object.keys(res.json).sort()).toEqual(
-      ['email', 'emailPreferences', 'emailStatus', 'eventPhotoPromptedAt', 'googleConnected', 'hasPassword', 'id', 'name', 'photoPromptedAt', 'photoUrl'],
+      ['email', 'emailPreferences', 'emailStatus', 'eventPhotoPromptedAt', 'googleConnected', 'hasPassword', 'id', 'name', 'photoPromptedAt', 'photoUrl', 'shortName'],
     )
     expect(res.json).toMatchObject({
       id: f.people.priya.id, name: 'Priya', hasPassword: false, googleConnected: false, photoUrl: null,
       photoPromptedAt: null, eventPhotoPromptedAt: null, emailPreferences: { allEmailOff: false },
     })
+  })
+
+  it('keeps what a person goes by, or nothing when it is just the first word of their name', async () => {
+    const p = await newPerson()
+    const access = await sessionFor(p.id)
+    expect((await call('PATCH', '/account', { name: 'Robert Smith', shortName: ' Bob ' }, bearer(access))).status).toBe(200)
+    expect((await personRow(p.id)).short_name).toBe('Bob')
+    expect((await call('GET', '/account', undefined, bearer(access))).json).toMatchObject({ name: 'Robert Smith', shortName: 'Bob' })
+    expect((await call('PATCH', '/account', { shortName: '' }, bearer(access))).status).toBe(200)
+    expect((await personRow(p.id)).short_name).toBeNull()
+    expect((await call('GET', '/account', undefined, bearer(access))).json.shortName).toBe('Robert')
+    expect((await call('PATCH', '/account', { shortName: 'Robert' }, bearer(access))).status).toBe(200)
+    expect((await personRow(p.id)).short_name).toBeNull()
   })
 
   it('updates name and email preferences, stamping prompted times with server time', async () => {

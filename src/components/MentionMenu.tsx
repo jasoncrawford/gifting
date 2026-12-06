@@ -1,4 +1,5 @@
 import type { Taggable } from '../lib/idea'
+import { useNames } from '../lib/names'
 import './MentionMenu.css'
 
 type Props = {
@@ -14,6 +15,7 @@ export const optionId = (listId: string, personId: string) => `${listId}-${perso
 
 // The people an @ can name, floating over the text box. Someone who can't be tagged is greyed out, with why.
 export function MentionMenu({ id, people, activeId, reason, onPick }: Props) {
+  const label = useNames()
   return (
     <ul className="mention-menu" id={id} role="listbox" aria-label="People to tag" tabIndex={0}>
       {people.map((p) => (
@@ -28,7 +30,7 @@ export function MentionMenu({ id, people, activeId, reason, onPick }: Props) {
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => !p.blocked && onPick(p)}
         >
-          <span className="mention-name">{p.name}</span>
+          <span className="mention-name">{label(p)}</span>
           {p.blocked && <span className="mention-reason">{reason()}</span>}
         </li>
       ))}

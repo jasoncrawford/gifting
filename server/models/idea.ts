@@ -240,11 +240,12 @@ export class Idea {
 
   // Adds an idea at the end of the recipient's group list, and of their own list if it is theirs.
   static async create(
-    input: { occurrenceId: string; recipient: Person; suggestedBy: string; title: string },
+    // `recipientLabel` is what the event calls the recipient, for the email subject.
+    input: { occurrenceId: string; recipient: Person; recipientLabel: string; suggestedBy: string; title: string },
     at: Date,
     tx: Db,
   ): Promise<Idea> {
-    const { occurrenceId, recipient, suggestedBy, title } = input
+    const { occurrenceId, recipient, recipientLabel, suggestedBy, title } = input
     const isOwn = recipient.id === suggestedBy
     await Idea.lock(tx, occurrenceId, recipient.id)
     const [{ last }] = await tx`
@@ -260,7 +261,7 @@ export class Idea {
     const [row] = await tx<Row[]>`
       insert into ideas (occurrence_id, recipient_id, suggested_by, title, email_subject,
                          group_position, recipient_position, created_at, updated_at)
-      values (${occurrenceId}, ${recipient.id}, ${suggestedBy}, ${title}, ${Idea.subjectFor(recipient.name, title)},
+      values (${occurrenceId}, ${recipient.id}, ${suggestedBy}, ${title}, ${Idea.subjectFor(recipientLabel, title)},
               ${last + 1}, ${recipientPosition}, ${at}, ${at})
       returning *, (select event_id from occurrences where id = ${occurrenceId}) as event_id`
     return Idea.fromRow(row)

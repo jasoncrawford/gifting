@@ -4,6 +4,8 @@ import { useNavigate } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
 import type { EventDetail, Member, PersonRef } from '../lib/events'
 import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../lib/photos'
+import { goesByOf, useNames } from '../lib/names'
+import { shortNameOf } from '../../shared/names'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { FilePicker } from './FilePicker'
@@ -42,7 +44,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
   const queryClient = useQueryClient()
   const root = useRef<HTMLElement>(null)
   const [error, setError] = useState<string | null>(null)
-  const [renaming, setRenaming] = useState<{ id: string; name: string } | null>(null)
+  const [renaming, setRenaming] = useState<{ id: string; name: string; goesBy: string } | null>(null)
   const [leaving, setLeaving] = useState(false)
   const [photoFor, setPhotoFor] = useState<PersonRef | null>(null)
   // Where focus goes once the list has changed: the control that took the place of the one used.
@@ -114,7 +116,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
               const items: MenuItem[] = []
               // Name and photo are open to everyone taking part until the person signs in.
               if (m.canCorrectName) {
-                items.push({ label: 'Edit name', onSelect: () => setRenaming({ id: m.person.id, name }) })
+                items.push({ label: 'Edit name', onSelect: () => setRenaming({ id: m.person.id, name, goesBy: goesByOf(m.person) }) })
                 items.push({ label: m.person.photoUrl ? 'Change photo' : 'Add photo', onSelect: () => setPhotoFor(m.person) })
                 if (m.person.photoUrl) items.push({ label: 'Remove photo', onSelect: () => void patch(m.person.id, { photoPath: null }) })
               }
@@ -127,7 +129,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
                       className="pp-rename"
                       onSubmit={async (e) => {
                         e.preventDefault()
-                        if (renaming.name.trim() && (await patch(m.person.id, { name: renaming.name.trim() }))) {
+                        if (renaming.name.trim() && (await patch(m.person.id, { name: renaming.name.trim(), shortName: renaming.goesBy }))) {
                           setRenaming(null)
                           setFocusKey(`menu-${m.person.id}`)
                         }
@@ -140,15 +142,27 @@ export function PeoplePanel({ event, viewerId }: Props) {
                       }}
                     >
                       <label>
-                        <span className="visually-hidden">Name for {name}</span>
-                        <input value={renaming.name} onChange={(e) => setRenaming({ id: renaming.id, name: e.target.value })} autoFocus />
+                        <span className="pp-rename-label">
+                          Name<span className="visually-hidden"> for {name}</span>
+                        </span>
+                        <input value={renaming.name} onChange={(e) => setRenaming({ ...renaming, name: e.target.value })} autoFocus />
                       </label>
-                      <Button type="submit" variant="secondary">
-                        Save name
-                      </Button>
-                      <Button variant="quiet" onClick={() => setRenaming(null)}>
-                        Cancel
-                      </Button>
+                      <label className="pp-rename-short">
+                        <span className="pp-rename-label">Goes by</span>
+                        <input
+                          value={renaming.goesBy}
+                          placeholder={shortNameOf(renaming.name, null)}
+                          onChange={(e) => setRenaming({ ...renaming, goesBy: e.target.value })}
+                        />
+                      </label>
+                      <div className="pp-rename-actions">
+                        <Button type="submit" variant="secondary">
+                          Save name
+                        </Button>
+                        <Button variant="quiet" onClick={() => setRenaming(null)}>
+                          Cancel
+                        </Button>
+                      </div>
                     </form>
                   ) : (
                     <>
@@ -228,6 +242,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
 // Adds or changes the photo of someone who hasn't signed in, such as a child who only gets gifts.
 // It is stored as theirs, so once they sign in it is theirs to change.
 function PhotoDialog({ eventId, person, onSaved, onClose }: { eventId: string; person: PersonRef; onSaved: () => Promise<unknown>; onClose: () => void }) {
+  const name = useNames()(person)
   const title = useId()
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
@@ -266,8 +281,8 @@ function PhotoDialog({ eventId, person, onSaved, onClose }: { eventId: string; p
 
   return (
     <Modal labelledBy={title} onClose={onClose}>
-      <h2 id={title}>{person.photoUrl ? 'Change' : 'Add'} a photo of {person.name}</h2>
-      <p>Until {person.name} signs in, anyone taking part can set this photo. After that, only they can change it.</p>
+      <h2 id={title}>{person.photoUrl ? 'Change' : 'Add'} a photo of {name}</h2>
+      <p>Until {name} signs in, anyone taking part can set this photo. After that, only they can change it.</p>
       <div className="pp-photo">
         <Avatar person={{ ...person, photoUrl: preview ?? person.photoUrl }} size={64} />
         <FilePicker label="Choose a photo" accept={PHOTO_TYPES.join(',')} file={file} onChange={choose} />

@@ -28,7 +28,8 @@ export const contactsQuery = {
   queryFn: () => api<{ contacts: Contact[] }>('/api/contacts'),
 }
 
-export type PersonRef = { id: string; name: string; photoUrl: string | null }
+// `name` is the full name; `shortName` what they go by, the first word of it unless they said otherwise.
+export type PersonRef = { id: string; name: string; shortName: string; photoUrl: string | null }
 
 export type Member = {
   person: PersonRef

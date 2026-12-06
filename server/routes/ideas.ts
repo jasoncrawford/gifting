@@ -66,7 +66,8 @@ ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
     if (!recipient) throw notRecipient()
     const title = parseTitle(body.title)
 
-    const idea = await Idea.create({ occurrenceId, recipient, suggestedBy: viewer.id, title }, at, ctx.tx)
+    const recipientLabel = (await Person.labelsOn(event.id, ctx.tx))(recipient)
+    const idea = await Idea.create({ occurrenceId, recipient, recipientLabel, suggestedBy: viewer.id, title }, at, ctx.tx)
     await Subscription.autoSubscribe(ctx, idea.id, viewer.id)
     await ctx.log({ eventId: event.id, ideaId: idea.id, actorId: viewer.id, kind: 'idea_added', details: { title } })
     const facts = await Member.ideaFacts(event.id, idea, ctx.tx)

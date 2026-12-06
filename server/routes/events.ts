@@ -10,7 +10,7 @@ import { Event } from '../models/event.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
 import { Outbox } from '../models/outbox.js'
-import { Person, personRef } from '../models/person.js'
+import { parseShortName, Person, personRef } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { service } from '../supabase.js'
 
@@ -458,6 +458,7 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
   const digestOn = flag(body, 'digestOn')
   const name = 'name' in body ? (typeof body.name === 'string' ? body.name.trim() : '') : undefined
   if (name !== undefined && (!name || name.length > 100)) throw badRequest('Enter a name.')
+  const shortName = 'shortName' in body ? body.shortName : undefined
   const email = 'email' in body ? parseEmail(body.email) : undefined
   // A non-id target is refused as hidden below; the path check needs a real id.
   const photoPath = 'photoPath' in body && isUuid(targetId) ? await parseAvatarPath(targetId, body.photoPath) : undefined
@@ -485,6 +486,16 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
       await person.update({ name }, at, ctx.tx)
       person = (await Person.get(person.id, ctx.tx))!
       changed = true
+    }
+
+    if (shortName !== undefined) {
+      const goesBy = parseShortName(shortName, person.name)
+      if (goesBy !== person.goesBy) {
+        if (person.hasSignedIn) throw forbidden('Only they can change what they go by, in their account settings.')
+        await person.update({ goesBy }, at, ctx.tx)
+        person = (await Person.get(person.id, ctx.tx))!
+        changed = true
+      }
     }
 
     if (photoPath !== undefined && photoPath !== person.photoPath) {

@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent, type KeyboardEvent, type RefObject, type SyntheticEvent } from 'react'
 import { api, ApiError } from '../lib/api'
 import { isNotFound, taggableQuery, type Taggable } from '../lib/idea'
+import { useNames } from '../lib/names'
 import { photoProblem, uploadPhoto, PHOTO_TYPES } from '../lib/photos'
 import { Button } from './Button'
 import { FormError } from './FormError'
@@ -65,6 +66,7 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const label = useNames()
   const taggable = useQuery({ ...taggableQuery(ideaId), enabled: !gone })
 
   const mention = MENTION.exec(text.slice(0, caret))
@@ -73,9 +75,10 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
     if (!mention || dismissed) return []
     const starts = (name: string) => name.toLowerCase().split(/\s+/).some((w) => w.startsWith(query))
     // Whoever can't be tagged goes last, so the first choice is always one that can be made.
-    const found = (taggable.data?.people ?? []).filter((p) => starts(p.name))
+    // Either name will find someone: "Bob" or "Robert Smith".
+    const found = (taggable.data?.people ?? []).filter((p) => starts(p.name) || starts(label(p)))
     return [...found.filter((p) => !p.blocked), ...found.filter((p) => p.blocked)]
-  }, [mention, dismissed, query, taggable.data])
+  }, [mention, dismissed, query, taggable.data, label])
   const open = options.length > 0 && !gone
   const active = open ? (options.find((p) => p.id === activeId) ?? options.find((p) => !p.blocked) ?? options[0]) : undefined
 
@@ -112,9 +115,10 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   function pick(person: Taggable) {
     if (!mention) return
     const start = caret - mention[2].length - 1
-    const inserted = `@${person.name} `
+    const name = label(person)
+    const inserted = `@${name} `
     setText(text.slice(0, start) + inserted + text.slice(caret))
-    setTags((t) => (t.some((x) => x.id === person.id) ? t : [...t, { id: person.id, name: person.name }]))
+    setTags((t) => (t.some((x) => x.id === person.id) ? t : [...t, { id: person.id, name }]))
     caretTo.current = start + inserted.length
     setCaret(start + inserted.length)
     setActiveId(undefined)

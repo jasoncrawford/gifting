@@ -17,6 +17,7 @@ import { useDragging } from '../lib/dragging'
 import { useFocusFromHash } from '../lib/hashFocus'
 import { eventQuery, eventViewQuery, type EventDetail, type EventView } from '../lib/events'
 import { useIdeaActions } from '../lib/ideaActions'
+import { EventNames, useNames } from '../lib/names'
 import { paperFor } from '../lib/paper'
 import { useSession } from '../lib/session'
 import './Event.css'
@@ -54,7 +55,11 @@ export function Event() {
   const known = [detail.data.occurrenceId, ...detail.data.pastOccurrences.map((o) => o.id)]
   const occurrenceId = params.occurrenceId ?? detail.data.occurrenceId
   if (!occurrenceId || !known.includes(occurrenceId)) return <PlainPage><NotFound /></PlainPage>
-  return <EventBody event={detail.data} occurrenceId={occurrenceId} />
+  return (
+    <EventNames eventId={eventId}>
+      <EventBody event={detail.data} occurrenceId={occurrenceId} />
+    </EventNames>
+  )
 }
 
 function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: string }) {
@@ -74,13 +79,12 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   const shown = useHeldWhile<EventView | undefined>(isDragging, view.data)
   const actions = useIdeaActions(event.id, occurrenceId, setProblem)
 
-  const names = useMemo(() => {
-    const byId = new Map<string, string>()
-    for (const m of event.members) byId.set(m.person.id, m.person.name)
-    for (const r of event.removedMembers) byId.set(r.person.id, r.person.name)
-    return byId
-  }, [event])
-  const nameOf = (id: string) => (id === person?.id ? 'you' : (names.get(id) ?? 'someone'))
+  const label = useNames()
+  const everyone = useMemo(() => new Map([...event.members, ...event.removedMembers].map((m) => [m.person.id, m.person])), [event])
+  const nameOf = (id: string) => {
+    const found = everyone.get(id)
+    return id === person?.id ? 'you' : found ? label(found) : 'someone'
+  }
   // The digest's "Add an idea" link ends in #add-<person>: the keyboard goes to that card's box.
   useFocusFromHash(!!shown, (hash) => {
     const id = /^#add-([0-9a-f-]{36})$/.exec(hash)?.[1]

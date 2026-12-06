@@ -3,7 +3,9 @@ import { useState, type FormEvent } from 'react'
 import { api } from '../../lib/api'
 import { messageFor } from '../../lib/errors'
 import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../../lib/photos'
+import { goesByOf } from '../../lib/names'
 import type { Account } from '../../lib/session'
+import { shortNameOf } from '../../../shared/names'
 import { Avatar } from '../Avatar'
 import { Button } from '../Button'
 import { FilePicker } from '../FilePicker'
@@ -14,6 +16,7 @@ import { TextField } from '../TextField'
 export function ProfileSection({ person }: { person: Account }) {
   const queryClient = useQueryClient()
   const [name, setName] = useState(person.name)
+  const [goesBy, setGoesBy] = useState(goesByOf(person))
   const [nameError, setNameError] = useState<string | null>(null)
   const [nameSaved, setNameSaved] = useState(false)
   const [savingName, setSavingName] = useState(false)
@@ -31,7 +34,7 @@ export function ProfileSection({ person }: { person: Account }) {
     if (!name.trim()) return setNameError('Enter a name.')
     setSavingName(true)
     try {
-      await api('/api/account', { method: 'PATCH', json: { name } })
+      await api('/api/account', { method: 'PATCH', json: { name, shortName: goesBy } })
       await refresh()
       setNameSaved(true)
     } catch (err) {
@@ -73,6 +76,13 @@ export function ProfileSection({ person }: { person: Account }) {
       <h2 id="settings-profile">Your name and photo</h2>
       <form onSubmit={saveName} noValidate>
         <TextField label="Name" autoComplete="name" value={name} onChange={(e) => setName(e.target.value)} error={nameError} />
+        <TextField
+          label="Goes by"
+          autoComplete="nickname"
+          placeholder={shortNameOf(name, null)}
+          value={goesBy}
+          onChange={(e) => setGoesBy(e.target.value)}
+        />
         <div className="settings-actions">
           <Button type="submit" busy={savingName}>
             Save name

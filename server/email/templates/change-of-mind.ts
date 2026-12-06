@@ -8,7 +8,7 @@ import { button, heading, notice, page, paragraph } from './layout.js'
 registerTemplate('change_of_mind', async (payload, recipient, now) => {
   const { ideaId, restored } = payload as { ideaId?: unknown; restored?: unknown }
   const thread = await ideaThread(ideaId, recipient, now, { reachesGivers: true })
-  const who = thread.giftFor.name
+  const who = thread.label(thread.giftFor)
   const title = thread.idea.title
   const what = restored === true ? `${who} put ${title} back on their list` : `${who} changed their mind about ${title}`
   const more =
