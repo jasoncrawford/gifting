@@ -478,6 +478,24 @@ describe('requireViewer', () => {
     expect(res.json.name).toHaveLength(100)
     expect(res.json.photoUrl).toBeNull()
     expect(await sql`select 1 from people where lower(email) = ${email}`).toHaveLength(1)
+    // No photo came with the login, so nothing is chosen yet and others may add one.
+    expect((await sql`select photo_chosen_at from people where lower(email) = ${email}`)[0].photo_chosen_at).toBeNull()
+  })
+
+  it('creates a person with the Google photo already chosen, so others cannot replace it', async () => {
+    const email = addr('goog')
+    await service.auth.admin.createUser({ email, email_confirm: true })
+    const token = await otpSession(email)
+    const real = service.auth.getUser.bind(service.auth)
+    vi.spyOn(service.auth, 'getUser').mockImplementation(async (jwt?: string) => {
+      const r = await real(jwt)
+      const identities = [{ provider: 'google', identity_data: { full_name: 'Gail', avatar_url: 'https://lh3.test/g.png' } }]
+      return { ...r, data: { user: { ...r.data.user!, identities } } } as any
+    })
+    expect((await call('GET', '/account', undefined, bearer(token))).status).toBe(200)
+    const row = (await sql`select photo_path, photo_chosen_at from people where lower(email) = ${email}`)[0]
+    expect(row.photo_path).toBe('https://lh3.test/g.png')
+    expect(row.photo_chosen_at).not.toBeNull()
   })
 
   it('takes the photo only from a Google identity', () => {

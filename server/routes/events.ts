@@ -227,15 +227,25 @@ function limiter(viewer: Person, ctx: MutationCtx, confirmed: boolean) {
   return { charge, invite, reinvite }
 }
 
+// Why the viewer may not set this person's photo through the event, or null if they may. Your own
+// is changed in account settings; one the person has chosen is theirs.
+function photoRefusal(viewerId: string, person: Person): string | null {
+  if (person.id === viewerId) return 'Change your own photo in your account settings.'
+  if (person.photoChosenAt !== null) return "They've chosen their own photo."
+  return null
+}
+
 function memberView(event: Event, member: Member, person: Person) {
   return {
     person: personRef(person),
     getsGifts: member.getsGifts,
     participates: member.participates,
     isCreator: person.id === event.creatorId,
-    // Until someone signs in, anyone taking part can correct their name and set their photo. After
-    // that, only they change either, in their account settings.
+    // Until someone signs in, anyone taking part can correct their name. After that, only they
+    // change it, in their account settings.
     canCorrectName: !person.hasSignedIn,
+    // Anyone taking part can set a photo until the person has chosen their own (or chosen none).
+    canSetPhoto: person.photoChosenAt === null,
     // Only a bounce is shown to others. A person who complained is not announced as bouncing, and
     // mail to them simply stops.
     emailProblem: person.emailStatus === 'bounced',
@@ -498,11 +508,27 @@ eventRoutes.patch('/:id/members/:personId', async (c) => {
       }
     }
 
-    if (photoPath !== undefined && photoPath !== person.photoPath) {
-      if (person.hasSignedIn) throw forbidden('Only they can change their photo, in their account settings.')
-      await person.update({ photoPath }, at, ctx.tx)
-      person = (await Person.get(person.id, ctx.tx))!
-      changed = true
+    if (photoPath !== undefined) {
+      // Locked, so the person cannot choose their own photo between this check and the write.
+      person = (await Person.get(person.id, ctx.tx, true))!
+      const refusal = photoRefusal(viewer.id, person)
+      if (refusal) throw forbidden(refusal)
+      if (photoPath !== person.photoPath) {
+        await person.update({ photoPath }, at, ctx.tx)
+        person = (await Person.get(person.id, ctx.tx))!
+        changed = true
+        // Told once, ever: the key stays after the photo is removed and put back. Someone who has
+        // never signed in has no account to change it in, and finds it when they do.
+        if (photoPath !== null && person.hasSignedIn) {
+          await ctx.queueEmail({
+            personId: person.id,
+            kind: 'photo_added',
+            dedupeKey: `photo_added:${person.id}`,
+            payload: { uploaderId: viewer.id },
+            sendNow: true,
+          })
+        }
+      }
     }
 
     if (email !== undefined) {
@@ -579,7 +605,8 @@ eventRoutes.post('/:id/members/:personId/photo', async (c) => {
   const member = isUuid(targetId) ? await Member.get(event.id, targetId) : null
   const person = member && member.removedAt === null ? await Person.get(targetId) : null
   if (!person) throw hiddenError()
-  if (person.hasSignedIn) throw forbidden('Only they can change their photo, in their account settings.')
+  const refusal = photoRefusal(viewer.id, person)
+  if (refusal) throw forbidden(refusal)
   const body = await readJson(c)
   return c.json(await avatarUpload(viewer.id, person.id, body.contentType))
 })

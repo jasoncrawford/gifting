@@ -114,9 +114,10 @@ export function PeoplePanel({ event, viewerId }: Props) {
               const can = togglesFor(m, isSelf, event.viewerIsCreator)
               const name = m.person.name
               const items: MenuItem[] = []
-              // Name and photo are open to everyone taking part until the person signs in.
-              if (m.canCorrectName) {
-                items.push({ label: 'Edit name', onSelect: () => setRenaming({ id: m.person.id, name, goesBy: goesByOf(m.person) }) })
+              // Anyone taking part can correct a name until the person signs in, and set their photo until
+              // they choose one themselves. Your own photo isn't offered here: the server refuses it on this route.
+              if (m.canCorrectName) items.push({ label: 'Edit name', onSelect: () => setRenaming({ id: m.person.id, name, goesBy: goesByOf(m.person) }) })
+              if (m.canSetPhoto && !isSelf) {
                 items.push({ label: m.person.photoUrl ? 'Change photo' : 'Add photo', onSelect: () => setPhotoFor(m.person) })
                 if (m.person.photoUrl) items.push({ label: 'Remove photo', onSelect: () => void patch(m.person.id, { photoPath: null }) })
               }
@@ -282,7 +283,7 @@ function PhotoDialog({ eventId, person, onSaved, onClose }: { eventId: string; p
   return (
     <Modal labelledBy={title} onClose={onClose}>
       <h2 id={title}>{person.photoUrl ? 'Change' : 'Add'} a photo of {name}</h2>
-      <p>Until {name} signs in, anyone taking part can set this photo. After that, only they can change it.</p>
+      <p>Until {name} picks their own photo, anyone taking part can set this one.</p>
       <div className="pp-photo">
         <Avatar person={{ ...person, photoUrl: preview ?? person.photoUrl }} size={64} />
         <FilePicker label="Choose a photo" accept={PHOTO_TYPES.join(',')} file={file} onChange={choose} />

@@ -31,7 +31,7 @@ export function registerStillVisible(kind: EmailKind, fn: StillVisible): void {
 
 // Everything but sign-in links, invitations and bounce-back notes. These respect a person's
 // settings, which are read when the mail is about to go, not when it was queued.
-const RESPECTS_PREFERENCES: ReadonlySet<EmailKind> = new Set(['comment', 'change_of_mind', 'deleted_gift', 'digest', 'reminder'])
+const RESPECTS_PREFERENCES: ReadonlySet<EmailKind> = new Set(['comment', 'change_of_mind', 'deleted_gift', 'digest', 'reminder', 'photo_added'])
 
 // Work that belongs to a mail having gone out, run in the same transaction that marks it sent.
 export type AfterSent = (payload: Record<string, unknown>, personId: string, db: Db, now: Date) => Promise<void>

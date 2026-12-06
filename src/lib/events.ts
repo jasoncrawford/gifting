@@ -37,6 +37,7 @@ export type Member = {
   participates: boolean
   isCreator: boolean
   canCorrectName: boolean
+  canSetPhoto: boolean
   emailProblem: boolean
   canCorrectEmail: boolean
   emailKnown: boolean

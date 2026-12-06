@@ -3,7 +3,7 @@ import { headerSet, headerText } from '../headers.js'
 // Every kind of email. The leak test goes through this list, so a new kind has to be handled there.
 export const EMAIL_KINDS = [
   'sign_in', 'sign_up', 'sensitive_link', 'email_change', 'invitation', 'comment', 'change_of_mind',
-  'deleted_gift', 'bounce_back', 'digest', 'reminder',
+  'deleted_gift', 'bounce_back', 'digest', 'reminder', 'photo_added',
 ] as const
 export type EmailKind = (typeof EMAIL_KINDS)[number]
 

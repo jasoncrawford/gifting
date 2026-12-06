@@ -991,7 +991,7 @@ describe('changing a person on an event', () => {
     expect((await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { name: '' })).status).toBe(400)
   })
 
-  describe('photos of people who have never signed in', () => {
+  describe('photos of other people', () => {
     const png = () => new Blob([new Uint8Array([137, 80, 78, 71])], { type: 'image/png' })
     // A photo uploaded for `personId` through the member route, as `who`.
     async function uploadFor(who: Actor, eventId: string, personId: string) {
@@ -1056,21 +1056,55 @@ describe('changing a person on an event', () => {
       expect((await call(ben, 'POST', `/events/${eventId}/members/${y.id}/photo`, { contentType: 'image/png' })).status).toBe(404)
     })
 
-    it('leaves the photo to the person once they sign in', async () => {
-      const { alex, ben, eventId, zoeId } = await christmas()
-      const path = await uploadFor(ben, eventId, zoeId)
-      await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: path })
-      await sql`update people set email = ${addr('zoe')} where id = ${zoeId}`
-      const zoeToken = await tokenFor({ id: zoeId })
-      expect((await call(alex, 'GET', `/events/${eventId}`)).json.members.find((m: any) => m.person.id === zoeId).canCorrectName).toBe(false)
-      expect((await call(alex, 'POST', `/events/${eventId}/members/${zoeId}/photo`, { contentType: 'image/png' })).status).toBe(403)
-      expect((await call(alex, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: null })).status).toBe(403)
-      expect(await photoOf(zoeId)).toBe(path)
-      // The photo is stored under Zoe's id, so it is theirs to keep or remove in their account settings.
-      const zoe = { id: zoeId, name: 'Zoe', email: '', token: zoeToken }
-      expect((await call(zoe, 'PATCH', '/account', { photoPath: path })).status).toBe(200)
-      expect((await call(zoe, 'PATCH', '/account', { photoPath: null })).status).toBe(200)
-      expect(await photoOf(zoeId)).toBeNull()
+    it('emails a signed-in person once when someone else adds their photo', async () => {
+      const { alex, ben, eventId } = await christmas()
+      const carla = await actor('Carla')
+      await call(alex, 'POST', `/events/${eventId}/members`, { name: 'Carla', email: carla.email, participates: true })
+      const mails = () => sql`select payload from email_outbox where person_id = ${ben.id} and kind = 'photo_added'`
+      await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(alex, eventId, ben.id) })
+      expect(await mails()).toEqual([{ payload: { uploaderId: alex.id } }])
+      await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: null })
+      // A different uploader the second time still does not send a second email.
+      await call(carla, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: await uploadFor(carla, eventId, ben.id) })
+      expect(await mails()).toEqual([{ payload: { uploaderId: alex.id } }])
+    })
+
+    it('sends no photo email to someone who has never signed in', async () => {
+      const { ben, eventId, zoeId } = await christmas()
+      await call(ben, 'PATCH', `/events/${eventId}/members/${zoeId}`, { photoPath: await uploadFor(ben, eventId, zoeId) })
+      expect(await sql`select 1 from email_outbox where person_id = ${zoeId} and kind = 'photo_added'`).toHaveLength(0)
+    })
+
+    it('lets others add a photo for a signed-in person who has none', async () => {
+      const { alex, ben, eventId } = await christmas()
+      expect((await call(alex, 'GET', `/events/${eventId}`)).json.members.find((m: any) => m.person.id === ben.id).canSetPhoto).toBe(true)
+      const path = await uploadFor(alex, eventId, ben.id)
+      expect((await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: path })).status).toBe(200)
+      expect(await photoOf(ben.id)).toBe(path)
+    })
+
+    it('locks the photo once the person sets or removes their own', async () => {
+      const { alex, ben, eventId } = await christmas()
+      expect((await call(ben, 'PATCH', '/account', { photoPath: null })).status).toBe(200)
+      const res = await call(alex, 'POST', `/events/${eventId}/members/${ben.id}/photo`, { contentType: 'image/png' })
+      expect(res.status).toBe(403)
+      expect(res.json.error).toBe("They've chosen their own photo.")
+      expect((await call(alex, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: null })).status).toBe(403)
+      expect((await call(alex, 'GET', `/events/${eventId}`)).json.members.find((m: any) => m.person.id === ben.id).canSetPhoto).toBe(false)
+    })
+
+    it('does not lock on Skip', async () => {
+      const { alex, ben, eventId } = await christmas()
+      await call(ben, 'PATCH', '/account', { photoPromptedAt: true })
+      expect((await call(alex, 'POST', `/events/${eventId}/members/${ben.id}/photo`, { contentType: 'image/png' })).status).toBe(200)
+    })
+
+    it('refuses your own photo through the member route', async () => {
+      const { ben, eventId } = await christmas()
+      const res = await call(ben, 'POST', `/events/${eventId}/members/${ben.id}/photo`, { contentType: 'image/png' })
+      expect(res.status).toBe(403)
+      expect(res.json.error).toBe('Change your own photo in your account settings.')
+      expect((await call(ben, 'PATCH', `/events/${eventId}/members/${ben.id}`, { photoPath: null })).status).toBe(403)
     })
 
     it('shows a birthday recipient\'s new photo as the event image', async () => {

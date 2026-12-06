@@ -17,6 +17,7 @@ type Row = {
   all_email_off: boolean
   photo_prompted_at: Date | null
   event_photo_prompted_at: Date | null
+  photo_chosen_at: Date | null
   password_hash: string | null
   deleted_at: Date | null
   created_at: Date
@@ -36,6 +37,7 @@ export class Person {
     readonly allEmailOff: boolean,
     readonly photoPromptedAt: Date | null,
     readonly eventPhotoPromptedAt: Date | null,
+    readonly photoChosenAt: Date | null,
     readonly passwordHash: string | null,
     readonly deletedAt: Date | null,
     readonly createdAt: Date,
@@ -54,6 +56,7 @@ export class Person {
       r.all_email_off,
       r.photo_prompted_at,
       r.event_photo_prompted_at,
+      r.photo_chosen_at,
       r.password_hash,
       r.deleted_at,
       r.created_at,
@@ -61,8 +64,9 @@ export class Person {
     )
   }
 
-  static async get(id: string, tx: Db = sql): Promise<Person | null> {
-    const [row] = await tx<Row[]>`select * from people where id = ${id}`
+  // forUpdate locks the row until the transaction ends, for a check that a write depends on.
+  static async get(id: string, tx: Db = sql, forUpdate = false): Promise<Person | null> {
+    const [row] = await tx<Row[]>`select * from people where id = ${id} ${forUpdate ? tx`for update` : tx``}`
     return row ? Person.fromRow(row) : null
   }
 
@@ -187,6 +191,7 @@ export class Person {
       allEmailOff?: boolean
       photoPromptedAt?: Date
       eventPhotoPromptedAt?: Date
+      photoChosenAt?: Date
       passwordHash?: string
     },
     at: Date,
@@ -199,6 +204,7 @@ export class Person {
       all_email_off: fields.allEmailOff,
       photo_prompted_at: fields.photoPromptedAt,
       event_photo_prompted_at: fields.eventPhotoPromptedAt,
+      photo_chosen_at: fields.photoChosenAt,
       password_hash: fields.passwordHash,
     }
     const set: Record<string, unknown> = { updated_at: at }
@@ -276,7 +282,7 @@ export class Person {
     await tx`update event_members set removed_at = ${at}, updated_at = ${at}
              where person_id = ${this.id} and removed_at is null`
     await this.endLinks(at, tx)
-    await tx`update people set name = 'Former member', short_name = null, email = null, photo_path = null, auth_user_id = null,
+    await tx`update people set name = 'Former member', short_name = null, email = null, photo_path = null, photo_chosen_at = null, auth_user_id = null,
                password_hash = null, all_email_off = true, photo_prompted_at = null,
                event_photo_prompted_at = null, deleted_at = ${at}, updated_at = ${at}
              where id = ${this.id}`

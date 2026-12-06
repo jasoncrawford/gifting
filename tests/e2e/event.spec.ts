@@ -751,6 +751,46 @@ for (const { label, size } of VIEWPORTS) {
       await expect(theoRow.locator('img')).toHaveCount(0)
     })
 
+    test('anyone taking part adds a photo for a signed-in member who has none, until they choose their own', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.alex)
+      // Raj has signed in but never picked a photo.
+      await sql`update people set auth_user_id = ${randomUUID()}, photo_path = null, photo_chosen_at = null where id = ${f.people.raj.id}`
+      await open(page, f.people.alex, `/events/${f.eventId}`)
+      const panel = page.getByRole('region', { name: 'People' })
+      await panel.getByText(/^People \(/).click()
+      const rajRow = panel.getByRole('listitem').filter({ hasText: 'Raj' })
+
+      await panel.getByRole('button', { name: 'More actions for Raj' }).click()
+      await expect(panel.getByRole('button', { name: 'Edit name' })).toHaveCount(0)
+      await panel.getByRole('button', { name: 'Add photo' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Add a photo of Raj' })
+      await expect(dialog.getByText('Until Raj picks their own photo, anyone taking part can set this one.')).toBeVisible()
+      await dialog.locator('input[type="file"]').setInputFiles(PNG_FILE)
+      await dialog.getByRole('button', { name: 'Save photo' }).click()
+      await expect(dialog).toHaveCount(0)
+      await expect(rajRow.locator('img')).toHaveAttribute('src', new RegExp(`/avatars/${f.people.raj.id}/`))
+
+      // Your own photo is yours to change in account settings, not through this menu.
+      const alexMenu = panel.getByRole('button', { name: 'More actions for Alex' })
+      if (await alexMenu.count()) {
+        await alexMenu.click()
+        for (const name of ['Add photo', 'Change photo', 'Remove photo']) {
+          await expect(panel.getByRole('button', { name })).toHaveCount(0)
+        }
+        await page.keyboard.press('Escape')
+      }
+
+      // Once Raj chooses a photo, nobody else can touch it.
+      await sql`update people set photo_chosen_at = now() where id = ${f.people.raj.id}`
+      await page.goto(`/events/${f.eventId}`)
+      await panel.getByText(/^People \(/).click()
+      await panel.getByRole('button', { name: 'More actions for Raj' }).click()
+      for (const name of ['Add photo', 'Change photo', 'Remove photo']) {
+        await expect(panel.getByRole('button', { name })).toHaveCount(0)
+      }
+    })
+
     test('someone already on the event is not offered again when inviting', async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.alex)
