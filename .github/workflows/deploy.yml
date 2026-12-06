@@ -1,0 +1,57 @@
+name: deploy
+
+# Production deploys run from here, not from Vercel's Git integration (vercel.json turns that off
+# for main), so the schema is always migrated before the code that needs it goes live.
+# Preview deploys for pull requests still come from Vercel's Git integration.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# One production deploy at a time, in merge order. A newer push waits; it never cancels a run
+# that may be halfway through migrating.
+concurrency:
+  group: production
+  cancel-in-progress: false
+
+env:
+  # Identifiers, not credentials: the secrets below are what grant access.
+  SUPABASE_PROJECT_REF: jnijxewklihdqkipxeid
+  VERCEL_ORG_ID: team_Po8VYnXvTN5MGKEp4Z7TP6G4
+  VERCEL_PROJECT_ID: prj_otvWkFjCyQaBdNhB1Jgeu5FQfL7b
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: production
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      SUPABASE_DB_PASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: supabase/setup-cli@v1
+        with:
+          version: 2.78.1
+      - run: supabase link --project-ref "$SUPABASE_PROJECT_REF"
+      # Lists what is about to be applied, so the log shows it even if the push fails.
+      - run: supabase db push --dry-run
+      - run: supabase db push
+
+  deploy:
+    needs: migrate
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: production
+    env:
+      VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --global vercel@latest
+      - run: vercel pull --yes --environment=production --token="$VERCEL_TOKEN"
+      - run: vercel build --prod --token="$VERCEL_TOKEN"
+      - run: vercel deploy --prebuilt --prod --token="$VERCEL_TOKEN"
