@@ -1,6 +1,9 @@
 {
   "framework": "vite",
   "regions": ["pdx1"],
+  "git": {
+    "deploymentEnabled": { "main": false }
+  },
   "functions": {
     "api/index.ts": { "maxDuration": 30 }
   },
