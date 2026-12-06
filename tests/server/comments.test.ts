@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import sharp from 'sharp'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
@@ -521,6 +522,18 @@ describe('uploads and photos', () => {
     expect(hidden.text).not.toContain(path)
     expect(hidden.text).not.toContain(res.json.id)
     expect(hidden.text).not.toContain('token=')
+  })
+
+  it('redoes an attached photo with its own color profile in plain sRGB', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.bootsForPriya
+    const p3 = new Uint8Array(await sharp({ create: { width: 8, height: 8, channels: 3, background: '#c83c3c' } }).withIccProfile('p3').png().toBuffer())
+    const path = await uploadFor(t.alex, idea, f.people.alex.id, p3)
+    expect((await post(t.alex, idea.id, { body: '', imagePaths: [path] })).status).toBe(201)
+    const { data } = await service.storage.from('comment-images').download(path)
+    const meta = await sharp(Buffer.from(await data!.arrayBuffer())).metadata()
+    expect([meta.format, meta.icc]).toEqual(['png', undefined])
   })
 
   it('refuses photos from the wrong prefix, missing objects, reused paths, and too many', async () => {
