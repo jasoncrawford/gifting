@@ -121,8 +121,12 @@ export async function digestFor(person: Person, event: Event, since: Date, now: 
   }
   if (pending.length === 0) return null
 
-  const people = new Map((await Person.getMany([...names])).map((p) => [p.id, p]))
-  const name = (id: string) => people.get(id)?.name ?? 'Someone'
+  const [found, label] = await Promise.all([Person.getMany([...names]), Person.labelsOn(event.id)])
+  const people = new Map(found.map((p) => [p.id, p]))
+  const name = (id: string) => {
+    const p = people.get(id)
+    return p ? label(p) : 'Someone'
+  }
   const known = (id: string) => people.has(id)
   for (const p of pending) {
     const { idea, occurrenceDate } = ideas.get(p.ideaId)!

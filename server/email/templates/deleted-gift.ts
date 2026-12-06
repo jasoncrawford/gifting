@@ -25,10 +25,15 @@ registerTemplate('deleted_gift', async (payload, recipient, now) => {
   }
   // The person the gift was for is never told it existed.
   if (recipientId === recipient.id) throw new Withheld('the gift was for this person')
-  const [event, member, giftFor] = await Promise.all([Event.getLive(eventId), Member.get(eventId, recipient.id), Person.get(recipientId)])
+  const [event, member, giftFor, label] = await Promise.all([
+    Event.getLive(eventId),
+    Member.get(eventId, recipient.id),
+    Person.get(recipientId),
+    Person.labelsOn(eventId),
+  ])
   if (!event || !member?.isParticipant) throw new Withheld('not on the event')
   if (!giftFor) throw new Withheld('recipient gone')
-  const name = giftFor.name
+  const name = label(giftFor)
   const { html, text } = page({
     title: 'A gift you\'re giving was deleted',
     preheader: title,

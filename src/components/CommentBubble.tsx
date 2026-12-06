@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import type { CommentView } from '../lib/idea'
 import { linkify } from '../lib/linkify'
+import { useNames } from '../lib/names'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { FormError } from './FormError'
@@ -57,6 +58,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
   const keepButton = useRef<HTMLButtonElement>(null)
   const returnTo = useRef<'edit' | 'delete' | null>(null)
   const nameId = useId()
+  const author = useNames()(comment.author)
 
   useEffect(() => {
     if (mode === 'edit') editor.current?.focus()
@@ -99,7 +101,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
       <Avatar person={comment.author} size={32} />
       <div className={note ? 'bubble bubble-note' : 'bubble'}>
         <div className="bubble-head">
-          <strong id={nameId}>{comment.author.name}</strong>
+          <strong id={nameId}>{author}</strong>
           <time dateTime={comment.createdAt}>{whenLabel(comment.createdAt)}</time>
           {comment.editedAt && <span className="bubble-edited">edited</span>}
         </div>
@@ -135,7 +137,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
             {comment.images.length > 0 && (
               <div className="bubble-photos">
                 {comment.images.map((image) => (
-                  <Photo key={image.id} image={image} alt={`Photo from ${comment.author.name}`} />
+                  <Photo key={image.id} image={image} alt={`Photo from ${author}`} />
                 ))}
               </div>
             )}

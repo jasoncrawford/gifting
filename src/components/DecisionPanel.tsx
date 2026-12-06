@@ -1,6 +1,7 @@
 import { useId, useState } from 'react'
 import type { Decision, GroupIdea, PersonRef } from '../lib/events'
 import { useDecision } from '../lib/idea'
+import { useNames } from '../lib/names'
 import { names } from './DecisionPill'
 import { FormError } from './FormError'
 import './DecisionPanel.css'
@@ -26,6 +27,7 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
   const giversLabel = useId()
   const [problem, setProblem] = useState<string | null>(null)
   const { decide } = useDecision(idea.id, eventId, setProblem)
+  const label = useNames()
   const chosen = new Set(idea.givers.map((g) => g.id))
   const givers = candidates.filter((c) => chosen.has(c.id))
 
@@ -35,7 +37,7 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
       {readOnly ? (
         <p className="decision-result">
           {idea.decision === 'yes' && idea.givers.length > 0
-            ? `Yes, from ${names(idea.givers.map((g) => g.name))}`
+            ? `Yes, from ${names(idea.givers.map(label))}`
             : CHOICES.find((c) => c.decision === idea.decision)!.label}
         </p>
       ) : (
@@ -67,7 +69,7 @@ export function DecisionPanel({ idea, eventId, candidates, readOnly }: Props) {
                     aria-pressed={chosen.has(c.id)}
                     onClick={() => decide('yes', chosen.has(c.id) ? givers.filter((g) => g.id !== c.id) : [...givers, c])}
                   >
-                    {c.name}
+                    {label(c)}
                   </button>
                 ))}
               </div>

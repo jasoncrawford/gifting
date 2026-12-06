@@ -68,6 +68,15 @@ test.describe('settings', () => {
     await expect(page.getByText('Name saved.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Signed in as Walter' })).toBeVisible()
     expect((await sql`select name from people where id = ${people.walt.id}`)[0].name).toBe('Walter')
+    // What they go by: blank, with the first word of the name as its placeholder, until they say otherwise.
+    const goesBy = page.getByRole('textbox', { name: 'Goes by' })
+    await expect(goesBy).toHaveValue('')
+    await page.getByRole('textbox', { name: 'Name', exact: true }).fill('Walter White')
+    await expect(goesBy).toHaveAttribute('placeholder', 'Walter')
+    await goesBy.fill('Walt')
+    await page.getByRole('button', { name: 'Save name' }).click()
+    await expect(page.getByText('Name saved.')).toBeVisible()
+    expect((await sql`select name, short_name from people where id = ${people.walt.id}`)[0]).toEqual({ name: 'Walter White', short_name: 'Walt' })
 
     await page.getByRole('textbox', { name: 'Name', exact: true }).fill('  ')
     await page.getByRole('button', { name: 'Save name' }).click()
@@ -98,7 +107,7 @@ test.describe('settings', () => {
     const [b, n] = [await page.locator('.file-picker-button').first().boundingBox(), await name.boundingBox()]
     expect(n!.y).toBeGreaterThanOrEqual(b!.y + b!.height)
     // Keyboard focus reaches the hidden input and rings the visible button.
-    await page.getByRole('textbox', { name: 'Name', exact: true }).focus()
+    await page.getByRole('textbox', { name: 'Goes by' }).focus()
     await page.keyboard.press('Tab')
     await page.keyboard.press('Tab')
     await expect(page.getByLabel('Choose a photo')).toBeFocused()

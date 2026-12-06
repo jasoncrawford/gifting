@@ -8,8 +8,8 @@ const VIEWPORTS = [
   { label: 'desktop', size: { width: 1280, height: 900 } },
   { label: '360px', size: { width: 360, height: 740 } },
 ]
-const OWN_EXPLAINER = "Priya can see this idea and Priya's notes, but not the comments or the decision."
-const OTHER_EXPLAINER = "Priya can't see this idea or anything on this page."
+const OWN_EXPLAINER = "Priya can't see the comments or the decision."
+const OTHER_EXPLAINER = "Priya can't see this idea."
 const BLOCKED = "Can't see these comments"
 const RECIPIENT_DELETE =
   "Delete this for everyone? Use this for mistakes. If you just don't want it anymore, choose 'I changed my mind' so the group knows."
@@ -76,25 +76,25 @@ for (const { label, size } of VIEWPORTS) {
       await open(page, f.people.sam, f.ideas.bootsForPriya.id)
 
       await expect(page.getByRole('heading', { level: 1, name: 'Waterproof boots' })).toBeVisible()
-      await expect(page.getByText("For Priya, Priya's own idea")).toBeVisible()
+      await expect(page.getByText("Priya's own idea", { exact: true })).toBeVisible()
       await expect(page.getByRole('link', { name: 'Back to Christmas' })).toHaveAttribute('href', `/events/${f.eventId}`)
       // One explainer on the page, never several.
       await expect(page.getByText(OWN_EXPLAINER)).toBeVisible()
       await expect(page.locator('.idea-private')).toHaveCount(1)
 
       // Her notes first, then everyone's comments.
-      await expect(region(page, "Priya's notes").getByText('Size 8, any dark colour is fine.')).toBeVisible()
+      await expect(region(page, 'Notes').getByText('Size 8, any dark colour is fine.')).toBeVisible()
       await expect(region(page, 'Comments').getByText('Checking the sales.')).toBeVisible()
       await expect(region(page, 'Comments').getByText('I will get these.')).toBeVisible()
       await expect(region(page, 'Comments').getByText('Size 8, any dark colour is fine.')).toHaveCount(0)
-      expect(await top(page, "Priya's notes")).toBeLessThan(await top(page, 'Comments'))
+      expect(await top(page, 'Notes')).toBeLessThan(await top(page, 'Comments'))
       // Others can't add to her notes; they comment in their own thread.
       await expect(box(page, 'Add a note')).toHaveCount(0)
       await expect(box(page, 'Add a comment')).toBeVisible()
 
       // The decision is part of the idea's details, above the conversation, at every size.
       const decision = region(page, 'Decision')
-      const [d, c] = await Promise.all([decision.boundingBox(), region(page, "Priya's notes").boundingBox()])
+      const [d, c] = await Promise.all([decision.boundingBox(), region(page, 'Notes').boundingBox()])
       expect(d!.y + d!.height).toBeLessThanOrEqual(c!.y + 1)
       await expect(decision.getByRole('button', { name: 'Yes', exact: true })).toHaveAttribute('aria-pressed', 'true')
       // Said once: the chosen choice and giver, not again in words.
@@ -179,7 +179,7 @@ test("Sam on another person's idea sees the other explainer, and Alex can delete
   await expect(page.getByText(OTHER_EXPLAINER)).toBeVisible()
   await expect(page.locator('.idea-private')).toHaveCount(1)
   await expect(page.getByText("For Priya, suggested by Alex")).toBeVisible()
-  await expect(page.getByText(/Priya's notes/)).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Notes', exact: true })).toHaveCount(0)
   await expect(region(page, 'Comments').getByText('The grey one from that shop on Main Street.')).toBeVisible()
   // Sam can rename it, but only its suggester can delete it, and only its recipient can change their mind.
   expect(await menuItems(page, 'Wool scarf')).toEqual(['Rename'])

@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { GroupIdea } from '../lib/events'
 import { useSession } from '../lib/session'
+import { useNames } from '../lib/names'
 import { DecisionPill } from './DecisionPill'
 import { IdeaMenu } from './IdeaMenu'
 import { RowTitle, useRenaming } from './RowTitle'
@@ -43,7 +44,8 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
   const canRename = !readOnly && idea.canRename
   const { person } = useSession()
   const first = idea.firstComment
-  const firstBy = first && (first.author.id === person?.id ? 'You' : first.author.name.split(' ')[0])
+  const label = useNames()
+  const firstBy = first && (first.author.id === person?.id ? 'You' : label(first.author))
   // Where the idea came from, or that its person took it back. Your own suggestions need no word.
   // Their own ideas are marked in yellow, as the page's explainer says.
   const about = idea.withdrawn
@@ -82,7 +84,7 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
         </div>
       )}
       <div className="list-row-decision">
-        <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map((g) => g.name)} onCycle={readOnly ? undefined : onCycle} />
+        <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map(label)} onCycle={readOnly ? undefined : onCycle} />
       </div>
       <div className="list-row-menu">
         {!readOnly && !renaming && (

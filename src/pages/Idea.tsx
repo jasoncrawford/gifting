@@ -16,6 +16,7 @@ import { api, ApiError } from '../lib/api'
 import { eventQuery } from '../lib/events'
 import { useFocusFromHash } from '../lib/hashFocus'
 import { ideaKey, ideaQuery, isNotFound, refreshIdea, threadQuery, withChange, type CommentView, type IdeaPage } from '../lib/idea'
+import { EventNames, useNames } from '../lib/names'
 import { paperForId, ribbonFor } from '../lib/paper'
 import { useSession } from '../lib/session'
 import './Idea.css'
@@ -41,11 +42,16 @@ export function Idea() {
     }
     return <PlainPage><p role="status">Loading the idea</p></PlainPage>
   }
-  return <IdeaBody key={id} page={page} missing={isNotFound(query.error)} />
+  return (
+    <EventNames eventId={page.context.eventId}>
+      <IdeaBody key={id} page={page} missing={isNotFound(query.error)} />
+    </EventNames>
+  )
 }
 
 function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const { person } = useSession()
+  const label = useNames()
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const { context } = page
@@ -94,7 +100,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   if (absent && !gone) return <PlainPage><NotFound /></PlainPage>
 
   const eventPath = earlier ? `/events/${context.eventId}/o/${context.occurrenceId}` : `/events/${context.eventId}`
-  const recipient = context.recipient.name
+  const recipient = label(context.recipient)
   const idea = page.idea
   const sunk = idea.withdrawn || (page.access === 'group' && page.idea.decision === 'no')
   const group = page.access === 'group' ? page.idea : null
@@ -116,13 +122,13 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const subtitle = mine
     ? 'Your idea'
     : group?.isOwn
-      ? `For ${recipient}, ${recipient}'s own idea`
-      : `For ${recipient}, suggested by ${context.suggestedBy.id === person?.id ? 'you' : context.suggestedBy.name}`
+      ? `${recipient}'s own idea`
+      : `For ${recipient}, suggested by ${context.suggestedBy.id === person?.id ? 'you' : label(context.suggestedBy)}`
   const explainer = mine
     ? null
     : group?.isOwn
-      ? `${recipient} can see this idea and ${recipient}'s notes, but not the comments or the decision.`
-      : `${recipient} can't see this idea or anything on this page.`
+      ? `${recipient} can't see the comments or the decision.`
+      : `${recipient} can't see this idea.`
   const showNotes = mine || !!group?.isOwn
   const canDelete = mine || !!group?.canDelete
   const canRename = !readOnly && !gone && (mine || !!group?.canRename)
@@ -131,9 +137,10 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
     ...(mine ? [{ label: idea.withdrawn ? 'Put it back' : 'I changed my mind', onSelect: () => void setWithdrawn(!idea.withdrawn) }] : []),
   ]
 
-  const bubbles = (list: CommentView[], noun: 'comment' | 'note', empty: string): ReactNode =>
+  // An empty thread says so only where there's no box to write in; the box's prompt says it already.
+  const bubbles = (list: CommentView[], noun: 'comment' | 'note', empty: string | null): ReactNode =>
     list.length === 0 ? (
-      thread.isError ? null : thread.data ? <p className="idea-empty">{empty}</p> : null
+      thread.isError || !empty ? null : thread.data ? <p className="idea-empty">{empty}</p> : null
     ) : (
       <div className="idea-thread">
         {list.map((c) => (
@@ -212,9 +219,9 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
 
         {showNotes && (
           <section className="idea-section" aria-labelledby={notesId}>
-            <h2 id={notesId}>{mine ? 'Your notes' : `${recipient}'s notes`}</h2>
+            <h2 id={notesId}>{mine ? 'Your notes' : 'Notes'}</h2>
             {threadProblem}
-            {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : `${recipient} hasn't added any notes.`)}
+            {bubbles(thread.data?.notes ?? [], 'note', mine ? 'Add notes for the group, like a size or a color.' : 'No notes yet.')}
             {mine && (!readOnly || gone) && (
               <Composer ideaId={ideaId} kind="note" fieldRef={noteField} gone={gone} onPosted={refresh} onGone={onGone} onDraft={onDraft} />
             )}
@@ -224,7 +231,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
           <section className="idea-section" aria-labelledby={commentsId}>
             <h2 id={commentsId}>Comments</h2>
             {threadProblem}
-            {bubbles(thread.data?.comments ?? [], 'comment', 'No comments yet. Start the conversation.')}
+            {bubbles(thread.data?.comments ?? [], 'comment', readOnly && !gone ? 'No comments yet.' : null)}
             {(!readOnly || gone) && (
               <Composer ideaId={ideaId} kind="comment" fieldRef={commentField} gone={gone} onPosted={refresh} onGone={onGone} onDraft={onDraft} />
             )}

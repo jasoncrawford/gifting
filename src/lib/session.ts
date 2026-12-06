@@ -7,6 +7,7 @@ import { supabase } from './supabase'
 export type Account = {
   id: string
   name: string
+  shortName: string
   email: string
   photoUrl: string | null
   emailPreferences: { allEmailOff: boolean }

@@ -35,7 +35,7 @@
 ### Task 1: The photo lock moves to `photo_chosen_at`
 
 **Files:**
-- Create: `supabase/migrations/0014_photo_chosen.sql`
+- Create: `supabase/migrations/0015_photo_chosen.sql`
 - Modify: `server/models/person.ts` (Row, constructor, `fromRow`, `update`)
 - Modify: `server/routes/account.ts:55` (PATCH sets `photoChosenAt`)
 - Modify: `server/auth/session.ts:136-139` (Google insert)
@@ -90,7 +90,7 @@ Add to `tests/server/person.test.ts` (or the auth test that covers `profileOf`, 
 Run: `npx vitest run tests/server/events.test.ts -t "photos of other people"`
 Expected: the new tests FAIL (403 instead of 200, `canSetPhoto` undefined).
 
-- [ ] **Step 3: Write the migration `0014_photo_chosen.sql`.**
+- [ ] **Step 3: Write the migration `0015_photo_chosen.sql`.**
 
 ```sql
 -- When the person last chose their own photo (or chose none). Until then, anyone on an event with

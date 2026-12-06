@@ -4,11 +4,13 @@ import { HttpError } from '../http.js'
 import { service } from '../supabase.js'
 import { hash, LoginToken } from './login-token.js'
 import { Member } from './member.js'
+import { labelsFor, shortNameOf, storedShortName } from '../../shared/names.js'
 
 type Row = {
   id: string
   auth_user_id: string | null
   name: string
+  short_name: string | null
   email: string | null
   photo_path: string | null
   email_status: 'ok' | 'bounced' | 'complained'
@@ -27,6 +29,8 @@ export class Person {
     readonly id: string,
     readonly authUserId: string | null,
     readonly name: string,
+    // What they go by, if not the first word of their name. `shortName` is what they are called either way.
+    readonly goesBy: string | null,
     readonly email: string | null,
     readonly photoPath: string | null,
     readonly emailStatus: Row['email_status'],
@@ -45,6 +49,7 @@ export class Person {
       r.id,
       r.auth_user_id,
       r.name,
+      r.short_name,
       r.email,
       r.photo_path,
       r.email_status,
@@ -86,6 +91,18 @@ export class Person {
   }
 
   // A deleted account: only a husk is kept, as the author of comments that stay.
+  get shortName(): string {
+    return shortNameOf(this.name, this.goesBy)
+  }
+
+  // What to call each person seen on the event, current or removed, told apart where two would look alike.
+  static async labelsOn(eventId: string, tx: Db = sql): Promise<Labels> {
+    const rows = await tx<Row[]>`
+      select p.* from people p join event_members m on m.person_id = p.id where m.event_id = ${eventId}`
+    const labels = labelsFor(rows.map((r) => Person.fromRow(r)).map(personRef))
+    return (p) => labels.get(p.id) ?? p.shortName
+  }
+
   get isDeleted(): boolean {
     return this.deletedAt !== null
   }
@@ -169,6 +186,7 @@ export class Person {
   async update(
     fields: {
       name?: string
+      goesBy?: string | null
       photoPath?: string | null
       allEmailOff?: boolean
       photoPromptedAt?: Date
@@ -181,6 +199,7 @@ export class Person {
   ): Promise<void> {
     const columns: Record<string, unknown> = {
       name: fields.name,
+      short_name: fields.goesBy,
       photo_path: fields.photoPath,
       all_email_off: fields.allEmailOff,
       photo_prompted_at: fields.photoPromptedAt,
@@ -263,7 +282,7 @@ export class Person {
     await tx`update event_members set removed_at = ${at}, updated_at = ${at}
              where person_id = ${this.id} and removed_at is null`
     await this.endLinks(at, tx)
-    await tx`update people set name = 'Former member', email = null, photo_path = null, photo_chosen_at = null, auth_user_id = null,
+    await tx`update people set name = 'Former member', short_name = null, email = null, photo_path = null, photo_chosen_at = null, auth_user_id = null,
                password_hash = null, all_email_off = true, photo_prompted_at = null,
                event_photo_prompted_at = null, deleted_at = ${at}, updated_at = ${at}
              where id = ${this.id}`
@@ -368,6 +387,17 @@ export class Person {
   }
 }
 
+// What a request says someone goes by, as kept: null for blank or the same as their first name.
+export function parseShortName(value: unknown, name: string): string | null {
+  if (value !== null && typeof value !== 'string') throw new HttpError(400, { error: 'Enter what they go by.' })
+  const kept = storedShortName(name, value ?? '')
+  if (kept && kept.length > 50) throw new HttpError(400, { error: 'Keep it to 50 characters or fewer.' })
+  return kept
+}
+
+// What to call a person on one event.
+export type Labels = (p: { id: string; shortName: string }) => string
+
 // What anyone on an event may see of a person. Never an email address.
-export type PersonRef = { id: string; name: string; photoUrl: string | null }
-export const personRef = (p: Person): PersonRef => ({ id: p.id, name: p.name, photoUrl: p.photoUrl })
+export type PersonRef = { id: string; name: string; shortName: string; photoUrl: string | null }
+export const personRef = (p: Person): PersonRef => ({ id: p.id, name: p.name, shortName: p.shortName, photoUrl: p.photoUrl })

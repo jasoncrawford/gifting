@@ -1,8 +1,7 @@
 import { useRef, type ReactNode } from 'react'
-import type { OwnIdea } from '../lib/events'
+import type { OwnIdea, PersonRef } from '../lib/events'
 import type { Actions } from '../lib/ideaActions'
 import { useRefocus } from '../lib/refocus'
-import type { AvatarPerson } from './Avatar'
 import { IdeaMenu } from './IdeaMenu'
 import { rowClass } from './IdeaRow'
 import { RowTitle, useRenaming } from './RowTitle'
@@ -14,7 +13,7 @@ import './WishList.css'
 
 type Props = {
   ideas: OwnIdea[]
-  person: AvatarPerson
+  person: PersonRef
   actions: Actions
   readOnly: boolean
 }
