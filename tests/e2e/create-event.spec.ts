@@ -212,6 +212,40 @@ test.describe('create event', () => {
     await expect(page.getByRole('list', { name: 'People on this event' }).getByRole('listitem')).toHaveCount(1)
   })
 
+  test('pasting a name and address as mail apps copy them fills both fields', async ({ page }) => {
+    const me = await newUser('Hal', true)
+    await signInAs(page, me)
+    await page.goto('/events/new')
+    await page.getByLabel('Occasion').selectOption('christmas')
+    const form = group(page, 'Add someone')
+    const name = form.getByLabel('Name')
+    const email = form.getByLabel('Email')
+    const paste = (field: typeof name, text: string) =>
+      field.evaluate((el, text) => {
+        const data = new DataTransfer()
+        data.setData('text/plain', text)
+        el.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }))
+      }, text)
+
+    const ivy = `ivy-${uniq()}@example.test`
+    await name.focus()
+    await paste(name, `"Ivy Moss" <${ivy}>`)
+    await expect(name).toHaveValue('Ivy Moss')
+    await expect(email).toHaveValue(ivy)
+
+    // Into Email, the name fills in only when none has been typed.
+    await name.fill('Jo')
+    const jo = `jo-${uniq()}@example.test`
+    await paste(email, `Joanna Lake <${jo}>`)
+    await expect(name).toHaveValue('Jo')
+    await expect(email).toHaveValue(jo)
+
+    // Anything else pastes as usual.
+    await name.fill('')
+    await paste(name, 'Kit Reyes')
+    await expect(email).toHaveValue(jo)
+  })
+
   test('toggles are labelled checkboxes with 44px targets', async ({ page }) => {
     const me = await newUser('Gail', true)
     await signInAs(page, me)

@@ -3,7 +3,7 @@ import { sql, type Db } from '../db.js'
 import { UUID_PATTERN, badRequest as bad, hiddenError as hidden, isUuid } from '../http.js'
 import type { MutationCtx } from '../mutate.js'
 import { canComment, canSeeComment, canTag, type IdeaFacts } from '../policy/visibility.js'
-import { signedUrls } from '../storage.js'
+import { signedUrls, storeAsSrgb } from '../storage.js'
 import { service } from '../supabase.js'
 import { Idea } from './idea.js'
 import { Member } from './member.js'
@@ -197,7 +197,7 @@ export class Comment {
   }
 
   // Checks each path was issued for this author on this idea and was uploaded. The stored object's
-  // own metadata decides the content type, never the client's claim. Call it before opening the
+  // own metadata decides the content type, never the client's claim; each photo is redone in sRGB. Call it before opening the
   // transaction: it talks to storage, and a connection mustn't wait on that. A storage outage throws.
   static async verifyImages(ideaId: string, authorId: string, paths: string[]): Promise<VerifiedImage[]> {
     if (paths.length === 0) return []
@@ -213,6 +213,7 @@ export class Comment {
           throw new Error(`storage info failed: ${error.message}`)
         }
         if (!data?.contentType || !(data.contentType in IMAGE_EXTENSIONS)) throw reupload()
+        await storeAsSrgb(IMAGE_BUCKET, path, data.contentType)
         return { path, contentType: data.contentType }
       }),
     )
