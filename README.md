@@ -57,3 +57,41 @@ npm run test:e2e
 ```bash
 npm run typecheck
 ```
+
+## Deploy
+
+Merging to `main` runs the [deploy workflow](.github/workflows/deploy.yml). It applies any new files in `supabase/migrations` to the production database with `supabase db push`, and only once that succeeds builds and deploys the app to Vercel production. So live code never runs ahead of the schema. Vercel's own Git integration still builds a preview for each pull request, but `vercel.json` turns it off for `main`.
+
+A failed migration stops the deploy, and the previous version stays live. Fix the migration in a new pull request, or apply it by hand (below) and re-run the workflow from the Actions tab.
+
+Migrations run against production before the new code is live, so the code that's live while one runs is the old code: write migrations the old code can live with (add columns and tables; drop or rename only in a later change, once no deployed code uses them).
+
+### Secrets
+
+Set these as repository secrets (Settings → Secrets and variables → Actions):
+
+| Secret | What it is |
+| --- | --- |
+| `SUPABASE_ACCESS_TOKEN` | A Supabase personal access token ([account tokens](https://supabase.com/dashboard/account/tokens)) |
+| `SUPABASE_DB_PASSWORD` | The production database password (Project settings → Database) |
+| `VERCEL_TOKEN` | A Vercel token with access to the `under-wraps` project ([account tokens](https://vercel.com/account/tokens)) |
+
+The Supabase project ref and the Vercel org and project IDs are in the workflow file: they're identifiers, not credentials.
+
+### Apply a migration by hand
+
+From a checkout that contains the migration file (`supabase migration up` and `db push` say "up to date" if the file isn't there):
+
+```bash
+supabase link --project-ref jnijxewklihdqkipxeid
+```
+
+```bash
+supabase db push --dry-run
+```
+
+```bash
+supabase db push
+```
+
+`supabase migration list --linked` shows which migrations production has. For the local database, run `supabase migration up`.
