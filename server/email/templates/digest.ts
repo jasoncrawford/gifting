@@ -9,7 +9,7 @@ import { digestFor, type DigestEntry, type DigestIdea } from '../digest.js'
 import { headerSet, newMessageId, replyAddress, systemFrom } from '../headers.js'
 import { oneClickUrl, unsubscribeUrl } from '../unsubscribe.js'
 import { MalformedPayload, Withheld, registerTemplate } from './index.js'
-import { button, card, esc, footer, heading, linkLine, notice, page, subheading, type Part } from './layout.js'
+import { button, esc, footer, heading, listSection, page, type ListItem, type Part } from './layout.js'
 
 const when = (value: unknown): Date => {
   const date = typeof value === 'string' ? new Date(value) : null
@@ -17,29 +17,41 @@ const when = (value: unknown): Date => {
   return date
 }
 
-// One line of what happened, in both forms. The wording for notes and changes of mind is the same
-// as in the immediate emails.
-function line(entry: DigestEntry, title: string): Part {
-  const quoted = (said: string, text: string): Part => ({ html: `<strong>${esc(said)}</strong>: ${esc(`“${text}”`)}`, text: `${said}: “${text}”` })
-  const plain = (text: string): Part => ({ html: esc(text), text })
+// What happened to one idea, under its title: the idea's name is already there, so no line repeats it.
+// Events go on one muted line joined with dots; comments and notes are quoted, each on its own line.
+const listing = (names: string[]): string =>
+  names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
+
+function event(entry: Exclude<DigestEntry, { kind: 'comment' }>): string {
   switch (entry.kind) {
     case 'added':
-      return plain(entry.forSelf ? `${entry.by} added this idea for themselves.` : `${entry.by} suggested this idea.`)
-    case 'comment':
-      if (entry.text === '') return plain(`${entry.by} added a photo.`)
-      return quoted(entry.note ? `${entry.by} added a note` : `${entry.by} commented`, entry.text)
+      return entry.forSelf ? `${entry.by}'s own idea` : `${entry.by} suggested it`
     case 'decided':
-      if (entry.decision === 'considering') return plain(`${entry.by} put this back to considering.`)
-      return plain(entry.decision === 'yes'
-        ? `${entry.by} decided yes.${entry.givers.length > 0 ? ` Giving: ${entry.givers.join(', ')}.` : ''}`
-        : `${entry.by} decided no.`)
+      if (entry.decision === 'considering') return `${entry.by} put it back to considering`
+      if (entry.decision === 'no') return `${entry.by} decided no`
+      return `${entry.by} decided yes${entry.givers.length > 0 ? `, ${listing(entry.givers)} giving` : ''}`
     case 'renamed':
-      return plain(`${entry.by} renamed this idea.`)
+      return `${entry.by} renamed it`
     case 'changed_mind':
-      return plain(`${entry.who} changed their mind about ${title}.`)
+      return `${entry.who} changed their mind`
     case 'put_back':
-      return plain(`${entry.who} put ${title} back on their list.`)
+      return `${entry.who} put it back on their list`
   }
+}
+
+function lines(entries: DigestEntry[]): { status: Part | null; quotes: Part[] } {
+  const events: string[] = []
+  const quotes: Part[] = []
+  for (const e of entries) {
+    if (e.kind !== 'comment') events.push(event(e))
+    else if (e.text === '') events.push(`${e.by} added a photo`)
+    else {
+      const said = e.note ? `${e.by}'s note` : e.by
+      quotes.push({ html: `<strong>${esc(said)}:</strong> ${esc(`“${e.text}”`)}`, text: `${said}: “${e.text}”` })
+    }
+  }
+  const status = events.length > 0 ? events.join(' · ') : null
+  return { status: status === null ? null : { html: esc(status), text: status }, quotes }
 }
 
 // Payload: { eventId, since, until }. Only the window is stored; what it says is worked out here, as
@@ -62,17 +74,22 @@ registerTemplate('digest', async (payload, recipient, now) => {
   const body: Part[] = [heading(`What's new in ${event.title}`)]
   for (const section of content.sections) {
     const { recipient: who } = section
-    body.push(subheading(`For ${who.name}`))
-    body.push(notice(`${who.name} can't see what the group says or suggests here.`))
-    for (const idea of section.ideas) body.push(await ideaCard(idea, recipient, now))
-    if (canAdd) body.push(linkLine(`Add an idea for ${who.name}`, await linkFor(recipient, `/events/${event.id}#add-${who.id}`, now)))
+    body.push(
+      listSection({
+        title: `For ${who.name}`,
+        note: `secret from ${who.name}`,
+        action: canAdd
+          ? { label: 'Add idea', textLabel: `Add an idea for ${who.name}`, url: await linkFor(recipient, `/events/${event.id}#add-${who.id}`, now) }
+          : null,
+        items: await Promise.all(section.ideas.map((idea) => ideaItem(idea, recipient, now))),
+      }),
+    )
   }
   body.push(button(`Open ${event.title}`, await linkFor(recipient, `/events/${event.id}`, now)))
 
-  const names = content.sections.map((s) => s.recipient.name)
   const { html, text } = page({
     title: `What's new in ${event.title}`,
-    preheader: `Ideas and comments for ${names.join(', ')}.`,
+    preheader: content.sections.map((s) => `For ${s.recipient.name}: ${s.ideas.map((i) => i.title).join(', ')}`).join(' · '),
     body,
     footer: footer(`You're getting this because you're on the daily digest for ${event.title}.`, [
       { label: 'Stop this digest', url: unsubscribeUrl(person.id, { kind: 'digest', eventId: event.id }) },
@@ -95,7 +112,7 @@ registerTemplate('digest', async (payload, recipient, now) => {
   }
 })
 
-async function ideaCard(idea: DigestIdea, person: LinkTo, now: Date): Promise<Part> {
-  const reply = idea.replyable ? { label: 'Reply', url: await linkFor(person, `/ideas/${idea.id}#reply`, now) } : null
-  return card(idea.title, idea.entries.map((e) => line(e, idea.title)), reply)
+async function ideaItem(idea: DigestIdea, person: LinkTo, now: Date): Promise<ListItem> {
+  const action = idea.replyable ? { label: 'Reply', url: await linkFor(person, `/ideas/${idea.id}#reply`, now) } : null
+  return { title: idea.title, ...lines(idea.entries), action }
 }

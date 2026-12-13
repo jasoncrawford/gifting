@@ -145,25 +145,27 @@ describe('what a digest lists', () => {
     const text = m.text
     expect(text).toContain('Sea kayak')
     expect(text).not.toContain('Kayak\n')
-    expect(text).toContain('Sam suggested this idea')
-    expect(text).toContain('Alex added this idea for themselves')
-    expect(text).toContain('Sam commented')
+    expect(text).toContain('Sam suggested it')
+    expect(text).toContain("Alex's own idea")
+    expect(text).toContain('Sam: “Rear seat is cheaper”')
     expect(text).toContain('Rear seat is cheaper')
-    expect(text).toContain('Priya added a note')
+    expect(text).toContain("Priya's note: “Size 8 please”")
     expect(text).toContain('Size 8 please')
     expect(text).toContain('Sam decided yes')
-    expect(text).toContain('Giving: Sam, Priya')
-    expect(text).toContain('Alex changed their mind about Bike')
-    expect(text).toContain('Sam renamed this idea')
+    expect(text).toContain('Sam decided yes, Sam and Priya giving')
+    expect(text).toMatch(/Bike\n  Alex's own idea · Alex changed their mind/)
+    expect(text).toContain('Sam renamed it')
+    // Events share one line, with no idea's title repeated in it.
+    expect(text).toContain('Sam suggested it · Sam decided yes, Sam and Priya giving · Sam renamed it')
     // Grouped by who the ideas are for.
     expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('For Priya'))
     expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('Sea kayak'))
     expect(text.indexOf('Sea kayak')).toBeLessThan(text.indexOf('For Priya'))
-    // One secrecy line for each section, naming the person.
-    expect(text.match(/Alex can't see/g)).toHaveLength(1)
-    expect(text.match(/Priya can't see/g)).toHaveLength(1)
+    // One secrecy note for each section, naming the person.
+    expect(text.match(/secret from Alex/g)).toHaveLength(1)
+    expect(text.match(/secret from Priya/g)).toHaveLength(1)
     // The same facts in the html.
-    for (const s of ['Sea kayak', 'Alex changed their mind about Bike', 'Priya added a note']) expect(m.html).toContain(s)
+    for (const s of ['Sea kayak', 'Alex changed their mind', "Priya's note", 'secret from Alex', 'Add idea']) expect(m.html).toContain(s)
   })
 
   it('gives every idea a Reply link and every recipient an Add an idea link, both signing the person in', async () => {
@@ -219,11 +221,11 @@ describe('what a digest lists', () => {
     expect(m.text).toContain('DROPPED-NEVER-SENT')
     for (const gone of ['WALT-OWN-COMMENT', 'Nice bike', 'SENT-BY-EMAIL', 'QUEUED-NOT-SENT', 'DELETED-SINCE']) expect(m.text).not.toContain(gone)
     // The withdrawal was never delivered, so it is reported; the restore is on its way, so it is not.
-    expect(m.text).toContain('Alex changed their mind about Bike')
-    expect(m.text).not.toContain('put Bike back')
+    expect(m.text).toContain('Alex changed their mind')
+    expect(m.text).not.toContain('put it back')
     // A row that ran out of attempts will never send, so it doesn't count as received.
     await sql`update email_outbox set dropped_at = null, attempts = ${MAX_ATTEMPTS} where dedupe_key = ${restore.dedupe_key}`
-    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('Alex put Bike back on their list')
+    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('Alex put it back on their list')
   })
 
   it('has nothing for someone whose own activity is all there is, or when nothing visible happened', async () => {
@@ -269,9 +271,9 @@ describe('what a digest lists', () => {
     await comment(w, 'priya', boots, 'NOTE-FROM-PRIYA', at(3))
     await comment(w, 'alex', boots, 'GROUP-COMMENT-ON-HER-IDEA', at(4))
     const forWalt = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(forWalt.text).toContain('Priya added a note')
+    expect(forWalt.text).toContain("Priya's note: “NOTE-FROM-PRIYA”")
     expect(forWalt.text).toContain('NOTE-FROM-PRIYA')
-    expect(forWalt.text).toContain('Alex commented')
+    expect(forWalt.text).toContain('Alex: “GROUP-COMMENT-ON-HER-IDEA”')
     expect(forWalt.text).toContain('GROUP-COMMENT-ON-HER-IDEA')
     // Priya's digest has nothing: her note is her own and the comment is hidden from her.
     expect(await contentFor(w, 'priya', SINCE0, at(9))).toBeNull()
@@ -698,7 +700,7 @@ describe('what a digest says', () => {
     const m = await digestMail(w, 'walt', SINCE0, at(9))
     expect(m.text).toContain('Sam added a photo')
     expect(m.html).toContain('Sam added a photo')
-    expect(m.text + m.html).not.toMatch(/“”|""|commented: /)
+    expect(m.text + m.html).not.toMatch(/“”|""|Sam: /)
   })
 
   it('leaves out Add an idea once the occasion has passed and nothing has taken its place', async () => {
@@ -739,7 +741,7 @@ describe('what a digest says', () => {
     const target = (await Person.get(pia.id))!
     await withTx((tx) => priya.mergeInto(target, new Date(), tx))
     const m = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(m.text).toContain('Giving: Sam.')
+    expect(m.text).toContain('Sam decided yes, Sam giving')
     expect(m.text).not.toContain('Someone')
   })
 

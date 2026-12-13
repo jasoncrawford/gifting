@@ -29,10 +29,6 @@ export function link(label: string, url: string): string {
   return `<a href="${esc(url)}" style="${LINK_STYLE}">${esc(label)}</a>`
 }
 
-// A link with room around it, so a thumb can hit it: 44px high.
-const tap = (label: string, url: string): string =>
-  `<a href="${esc(url)}" style="display:inline-block;padding:12px 0;line-height:20px;color:${PINE};text-decoration:underline">${esc(label)}</a>`
-
 // A user's text as html: escaped, with line breaks kept and http(s) addresses linked.
 export function richText(text: string): string {
   return linkSegments(text)
@@ -58,29 +54,55 @@ export function heading(text: string): Part {
   }
 }
 
-export function subheading(text: string): Part {
-  return {
-    html: `<h2 style="margin:0;font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3;color:${INK}">${esc(text)}</h2>`,
-    text: `${text}\n${'-'.repeat([...text].length)}`,
-  }
-}
+// A row of two cells: what it is on the left, a short link on the right. Narrow screens keep the
+// link beside it, as it is one word or two.
+const split = (left: string, right: string): string =>
+  `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
+  `<td valign="top" style="${CELL}">${left}</td>` +
+  (right ? `<td valign="top" align="right" style="${CELL};width:1%;white-space:nowrap;padding-left:12px">${right}</td>` : '') +
+  `</tr></table>`
 
-// One item with lines under it and, optionally, a link: an idea and what happened to it. The lines
-// are given in both forms already escaped for html.
-export function card(title: string, lines: Part[], action: { label: string; url: string } | null): Part {
-  const rows = lines.map((l) => `<div style="margin-top:6px;font-size:15px;line-height:1.5">${l.html}</div>`).join('')
-  const cta = action ? `<div style="margin-top:4px;font-size:15px;font-weight:600">${tap(action.label, action.url)}</div>` : ''
+// A link that sits beside a title: small, with padding to make it easier to hit.
+const sideLink = (label: string, url: string): string =>
+  `<a href="${esc(url)}" style="display:inline-block;padding:1px 0 1px 8px;font-size:14px;font-weight:600;line-height:20px;color:${PINE};text-decoration:underline">${esc(label)}</a>`
+
+// One entry in a list: a bold title with a link beside it, then, at full width, one muted line of what happened, and quoted
+// lines under that. The status and quotes are given in both forms already escaped for html.
+export type ListItem = { title: string; status: Part | null; quotes: Part[]; action: { label: string; url: string } | null }
+
+function listItem({ title, status, quotes, action }: ListItem, first: boolean): Part {
+  const lines =
+    (status ? `<div style="font-size:14px;line-height:1.45;color:${MUTED}">${status.html}</div>` : '') +
+    quotes.map((q) => `<div style="margin-top:4px;font-size:15px;line-height:1.45">${q.html}</div>`).join('')
   return {
     html:
-      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td style="border:1px solid ${LINE};border-radius:12px;padding:12px 14px;${CELL}">` +
-      `<div style="font-weight:600">${esc(title)}</div>${rows}${cta}</td></tr></table>`,
-    text: [title, ...lines.map((l) => `  ${l.text}`), ...(action ? [`  ${action.label}: ${action.url}`] : [])].join('\n'),
+      `<div style="padding:${first ? '8px' : '12px'} 0 12px;${first ? '' : `border-top:1px solid ${LINE}`}">` +
+      split(`<div style="font-weight:600;line-height:1.35">${esc(title)}</div>`, action ? sideLink(action.label, action.url) : '') +
+      lines +
+      `</div>`,
+    text: [title, ...(status ? [`  ${status.text}`] : []), ...quotes.map((q) => `  ${q.text}`), ...(action ? [`  ${action.label}: ${action.url}`] : [])].join('\n'),
   }
 }
 
-// A plain link on a line of its own.
-export function linkLine(label: string, url: string): Part {
-  return { html: `<p style="margin:0;font-size:15px">${tap(label, url)}</p>`, text: `${label}: ${url}` }
+// A titled group of list items: a heading with a muted note beside it and an optional link, then the items.
+// `textAction` is how the link reads in the plain text, where it stands at the end without its heading.
+export function listSection(o: {
+  title: string
+  note: string
+  action: { label: string; textLabel: string; url: string } | null
+  items: ListItem[]
+}): Part {
+  const head =
+    `<span style="font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3">${esc(o.title)}</span>` +
+    `<span style="font-size:14px;color:${MUTED}">&nbsp;&nbsp;${esc(o.note)}</span>`
+  const items = o.items.map((it, i) => listItem(it, i === 0))
+  const title = `${o.title} (${o.note})`
+  return {
+    html:
+      `<div style="padding-bottom:4px;border-bottom:2px solid ${INK}">${split(head, o.action ? sideLink(o.action.label, o.action.url) : '')}</div>` +
+      items.map((i) => i.html).join(''),
+    text: [`${title}\n${'='.repeat([...title].length)}`, ...items.map((i) => i.text), ...(o.action ? [`${o.action.textLabel}: ${o.action.url}`] : [])].join('\n\n'),
+  }
 }
 
 // The one-line secrecy message on a soft pink ground.
