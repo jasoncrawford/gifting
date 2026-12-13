@@ -243,7 +243,66 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
 - **Removed from an event:** no check-ins there. A check-in in progress when it is removed commits
   nothing (check membership again inside the final transaction).
 
-### 7. Testing
+### 7. Privacy
+
+- **No provider-side sessions.** Each check-in is one self-contained set of Messages API calls.
+  All state lives in our database. Don't use provider features that keep conversations with the
+  provider (message threads, Managed Agents).
+- **Send only what's needed:** the event, recipients' short names, notes, ideas and comment text.
+  No email addresses, photos or comment images, and no internal ids beyond what's needed to refer
+  to ideas in tool calls.
+- **No names in web searches.** The instructions forbid putting people's names in search queries.
+  Search queries are recorded in the run record (section 8), so this can be checked.
+- **Removing the helper from an event** stops anything from that event being sent.
+- **Disclosure:** the intro note and banner say the helper is an AI service that reads the
+  event's ideas and notes. Update the privacy policy to say so too.
+- **Before launch:** confirm the provider's current data-retention and no-training terms for API
+  use.
+
+### 8. Auditability
+
+- **Every check-in is saved in full**, including ones where it decided to do nothing. Use the
+  check-in record from section 4, roughly `helper_runs`, with:
+  - the trigger, model, settings and prompt version;
+  - the exact context sent;
+  - the full sequence of model responses: reasoning summaries (request summarized thinking
+    output, since current models never return raw reasoning), search queries and results, fetched
+    pages (trimmed to a size limit), and tool calls;
+  - the final actions, cost, outcome and any error.
+- **Every helper idea and comment points to its run** (e.g. `helper_run_id` on `ideas` and
+  `comments`).
+- **Access is by script and SQL, not a UI:** e.g. `npm run helper:trace <idea|comment|run id>`
+  prints a readable trace. Plain SQL in Supabase also works.
+- **Retention:** runs are deleted after ~90 days by a scheduled job, because they contain the
+  event's personal data.
+
+### 9. Prompts, models and evals
+
+- **The prompt lives in files in the repo** with a version identifier, which each run records.
+- **Model:** start with a capable current model (Claude Opus 5.5 at time of writing) and measure
+  cost per check-in. Consider cheaper models or lower effort only with eval results showing quality
+  holds.
+- **An eval set, kept simple to start:** about 20–40 scenarios in the repo. Each is an event
+  snapshot (fixture), the trigger, and the expected behavior. Cover:
+  - **should do nothing:** plenty of ideas, already-specific ideas, small talk, its suggestion
+    just turned down;
+  - **should act:** a recipient with no ideas near the date, a vague idea, a direct request by
+    mention;
+  - **should follow the notes:** quality standards, "already has X."
+
+  Scenarios start out made up. Real check-ins that went wrong (found through section 8) are added
+  as new scenarios, with names changed.
+- **Scoring:**
+  - **in code:** acted or stayed quiet as expected, number of posts, every link fetched and
+    loading, no disallowed actions;
+  - **by a separate AI against a written rubric:** specific, fits the notes, quality, not
+    repetitive, sounds like a thoughtful relative;
+  - **plus Jason reading a sample.**
+- **When to run:** on demand via a script (it costs money and uses the live web), before changing
+  the prompt, model or settings. Compare against the last saved baseline. Not in CI.
+- **Not now:** analytics from real use fed back into the system. Revisit later.
+
+### 10. Testing
 
 - Unit tests for the new note-visibility rules, for the helper's limits (it can't decide,
   reorder, delete and so on), for anyone deleting helper posts, and for recipients being unable to
