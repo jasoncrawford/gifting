@@ -1,0 +1,283 @@
+# An AI helper who takes part in every event
+
+## Why
+
+Coming up with good gift ideas, and turning a vague idea ("something warm for her hands") into
+real things you can buy, is most of the work of gifting. Today people do that research in a
+separate chatbot and paste the results back. We want the help to happen inside the group itself.
+
+The experience we want is **not a feature you invoke**. It's like having one more member of the
+group who is unusually helpful and thoughtful: they notice when someone has no ideas yet, when an
+idea is too vague to act on, or when a question in a thread is one they can answer, and they
+pitch in. When nothing is needed, they say nothing.
+
+## Goals
+
+- An AI member (the **helper**; name and avatar to be chosen, see Open items) takes part in events
+  the way a person does: it adds ideas and comments, and these go through the same threads, emails,
+  digests, live updates and secrecy rules as everyone else's.
+- It is judged on **helpfulness, not activity**. Each time it looks, its default is to do nothing.
+  - **Ideas:** it suggests ideas mostly for recipients who have few or none, and holds off where
+    there are plenty.
+  - **Refining:** it turns vague ideas into specific options with real links and prices, and leaves
+    ideas alone that don't need it.
+  - **Comments:** it may comment in other cases too, with a high bar.
+- People can **@mention** it to ask for something directly ("@Helper can you find this in navy,
+  under $150?"), and it answers promptly.
+- People can write **notes about a recipient** (interests, tastes, standards, what they already
+  have) that the helper, and everyone else allowed to see them, can use.
+- It **fails gracefully**: when the AI is slow, wrong, down or out of budget, the app works exactly
+  as it does today, and nothing half-done or duplicated appears.
+
+## Non-goals and anti-goals
+
+- **No buttons** like "Suggest ideas" or "Find this". Asking the helper is done by mentioning it,
+  as you would a person.
+- **Not an activity generator.** A helper that posts to fill silence, piles ideas onto people who
+  already have plenty, or replies to every comment is a failure even if each post is reasonable.
+- **It must never reveal anything to someone who couldn't otherwise see it.** It is held to the
+  same secrecy rules as a person in its position. Notes are no exception.
+- **No made-up links.** It only posts URLs it actually fetched during that check-in.
+- Not an MCP server or public API in this project (see Approaches). The helper's tools should be
+  written so one could be added later.
+- No private (author-only) notes or ideas in this project.
+
+## Constraints
+
+- Hosting is Vercel with Supabase Postgres. API functions are capped at 30 seconds in
+  `vercel.json` today. That is a project setting, not a platform limit: Vercel allows 300 s
+  by default and 800 s on Pro for a single function.
+- The secrecy rules in `server/policy/visibility.ts` are the single source of truth. Every change
+  goes through `mutate()` (`server/mutate.ts`), which handles the transaction, activity log,
+  outbox emails and realtime signals.
+- Migrations are run by hand (no deploy step runs them). Production needs a reminder.
+- The repository is public. API keys go in environment variables, never in code.
+
+## Approaches considered
+
+- **A. The helper runs inside the app (chosen).** The helper is a `people` row added to events as
+  a participant. A scheduled job decides which events need a check-in and runs the AI agent with
+  web search and page fetch. The agent writes through the same model code a person's request uses.
+  Emails, digests, signals and secrecy then work with no new paths, and the existing test approach
+  covers it. Its cost is that the prompt and tools live in this codebase, and one check-in must fit
+  within one function's time limit.
+- **B. A separate agent outside the app, through an API or MCP server.** No time limits, and it
+  would give Jason an MCP server for his own agent as a side effect. But it means two systems to
+  deploy, a bot login path, a way to wake the outside agent on @mentions, and secrecy that can't be
+  tested end to end with the existing suite. Since Vercel allows multi-minute functions, B's main
+  advantage mostly disappears.
+- **Dropped:** running in the browser (nobody may have the app open), and hybrids (B's moving
+  parts without removing A's limit).
+- **Inside A, how to run long jobs:** start with a scheduled job whose function has a longer
+  `maxDuration` (5–13 minutes), like the existing outbox and digest jobs. Move to **Vercel
+  Workflows** (durable steps, retries, resumes after a crash or deploy) only if check-ins often run
+  long or fail partway through.
+
+## Design
+
+### 1. Notes about a recipient
+
+A new table, roughly `recipient_notes (id, event_id, about_id, author_id, body, created_at,
+updated_at, deleted_at)`.
+
+- **Scope: the event, not the occurrence.** Notes carry over from one Christmas to the next, so
+  knowledge builds up year to year. They are not app-wide per person: a note written in the
+  Christmas event must not reach a different group in a birthday event.
+- **Who sees a note** follows the rule for ideas:
+  - written by the person about themselves → everyone in the event can see it.
+  - written by someone else → everyone except the person it is about.
+  
+  Add these rules to `server/policy/visibility.ts` as pure functions, next to the idea rules, with
+  their own unit tests.
+- **Editing:** the author can edit or delete their own note. No comments on notes, and no approval
+  step.
+- **What a note is:** free text, short to medium, like one bullet of Jason's list or the "refined
+  taste" paragraph. No types, tags or fields. The helper reads them as text.
+- **UI:** an "About {name}" area for each recipient on the event page, collapsed when empty, with
+  an "Add a note" link. When you are the recipient, your own area says that only you and the group
+  can see what you write, and that you can't see what others write about you.
+- **Telling people:** adding or editing a note sends no immediate email. Notes appear in the
+  daily digest. *(My call. Notes are background, not conversation.)*
+
+### 2. The helper as a member
+
+- **One helper `people` row**, app-wide, marked as such (e.g. `people.is_helper boolean`, or a
+  fixed id in config). No email, no login. Name and avatar from config.
+- **It joins events as a participant** who doesn't receive gifts (`participates = true,
+  gets_gifts = false`). It is added automatically when an event is created, and existing events get
+  it through a migration backfill.
+- **On by default, and people are told.**
+  - **New events:** the helper is added, and the create-event flow shows a one-line note
+    ("{name}, an AI helper, will join to suggest and research ideas. You can remove it from the
+    People list.").
+  - **Existing events:** added by backfill. The event page shows a dismissible banner introducing
+    it, with the same way to remove it. Each person dismisses it for themselves.
+  - No announcement email.
+- **Turning it off:** anyone who can remove members can remove the helper from an event, the
+  same way they'd remove a person. That is the per-event off switch.
+- **It is never a recipient**, can't be invited by email, gets no emails, digests or reminders,
+  and is never a "giver" on a decided idea.
+- **Things it never does:** decide, reorder, rename, withdraw or delete ideas; edit or delete
+  other people's content; invite or remove members; change event settings; edit or delete its own
+  posts. People correct it by replying.
+- **Anyone can remove a helper post.** Any participant who can see a helper comment or a helper
+  idea can delete it. Today only a comment's author, or an idea's suggester or the event creator,
+  can. This is a new rule in `server/policy/visibility.ts`, with tests, and a Delete action in the
+  UI for helper posts.
+- **Recipients can't mention the helper.** On an idea for themselves, the recipient can't tag the
+  helper: its replies would be hidden from them, and showing them would risk the surprise. Extend
+  `canTag` to refuse this. Where the recipient types "@", the helper doesn't appear among the
+  people they can tag, and a short line explains why ("{name} helps the group with ideas for you,
+  so it can't reply here."). A recipient's email reply containing "@{name}" is not treated as a
+  mention.
+- **No dedicated place to ask for ideas for someone with none.** For now the helper's own
+  check-ins cover this, since it looks for recipients with few or no ideas. Revisit if people miss
+  having a place to ask.
+- **Display:** it shows like any member (name, avatar), with a small "AI" badge wherever its name
+  appears, so nobody mistakes it for a relative. Use the existing `useNames()` /
+  `Person.labelsOn` paths (see the display-names convention).
+- **Emails about its posts:** its ideas and comments send the same notification emails a
+  person's would, to the same audience (subscriptions, mentions, digest). Its high bar for
+  speaking up is what keeps the volume down, not an email exception.
+- **Replies by email** to a helper post become comments, as today. Email replies never create
+  tags today (`server/email/inbound.ts`). So a reply counts as a mention of the helper when it
+  contains "@{helper name}" in the text: a plain-text match on the helper's name only, not general
+  tag parsing. The name should be distinctive enough not to match normal words or relatives' names.
+
+### 3. What the helper can see
+
+The helper sees **exactly what a non-recipient participant sees**: it is never a recipient, so it
+sees every group idea, comment, decision and note, apart from what the secrecy rules hide from
+everyone (for example, a withdrawn recipient's ideas). The context it is given is built through
+the same visibility functions used for a person, with the helper as viewer, not through raw
+queries. That is what guarantees it can't leak anything: whatever it writes into a thread, it
+could already see as a group member, and the thread is visible only to the same group.
+
+Its context for one check-in, per event:
+- the event (kind, date, how far away), its members and who receives gifts.
+- for each recipient: their notes; their current ideas with decisions and comment threads;
+  ideas from past occurrences of the event (what was given, what was turned down).
+- what the helper itself posted before, and how people responded (replies, decisions on its ideas).
+- if triggered by a mention: that comment and its thread, marked as the thing to answer.
+
+### 4. When it looks (triggers)
+
+A trigger gives the helper **a chance to look, not a reason to speak**.
+
+- **Things have gone quiet:** a new scheduled job (`/api/jobs/helper`, every 5–10 minutes) picks
+  events with activity since the helper's last check-in and none in the last ~15 minutes.
+  Activity means ideas, comments, decisions and notes by people, not the helper's own posts.
+- **Daily check-in:** each live event with an upcoming occurrence gets at least one look a day,
+  even without activity. This is how it notices "Grandpa still has no ideas and Christmas is in
+  two weeks."
+- **Mentions:** a comment that mentions the helper queues a prompt check-in for that thread. It
+  starts right after the request finishes, using the existing `afterResponse` mechanism, which
+  needs `maxDuration` on that path or a hand-off to the job. The scheduled job picks up any mention
+  that wasn't answered.
+- **No check-ins for past events** or events with no upcoming occurrence.
+- **Daily check-ins only in the run-up to a date.** Rollover means every recurring event always
+  has an upcoming occurrence, so daily check-ins happen only within ~8 weeks of the next date.
+  Quiet-period and mention check-ins happen any time. Within the window the helper sees how far
+  away the date is and judges for itself how urgent things are. *(My call: this limits cost and
+  keeps "Grandpa has no ideas" from firing eleven months early, without a rule on what it says.)*
+
+Store per event: `helper_last_checked_at`, plus a record of each check-in (event, trigger, started,
+finished, outcome, cost) for debugging and budgets.
+
+### 5. How it decides and acts
+
+- **The provider boundary.** The rest of the app talks to the AI only through one small
+  interface of its own, roughly `runCheckIn(context) → { actions, fetchedUrls, usage }`. The input
+  is the event's context (section 3) and the trigger. The output is the list of intended actions
+  (add idea, add comment), plus the URLs actually fetched and the cost. Nothing outside that module
+  imports a provider SDK or sees provider types. Tests use a fake implementation of the same
+  interface. Switching providers means rewriting this one module.
+- **First implementation:** a current Claude model through Anthropic's TypeScript SDK, called
+  directly (no multi-provider library), with Anthropic's server-side web search and web fetch
+  tools, plus app tools `add_idea(recipient, title, comment?)` and `add_comment(idea, body)`. The
+  app tools *record* intended actions. They don't write to the database (see section 6). Model
+  choice and API details are the builder's: check the current Claude API docs, don't work from
+  memory.
+- **Not used:** MCP, multi-provider libraries, and agent protocols (A2A, ACP). They were considered
+  and dropped as unneeded for one in-app agent with two tools. An MCP adapter over the same tools
+  could be added later for personal agents.
+- **The instructions** describe the role in the spirit of this doc: you're a thoughtful member of
+  a family gift group, judged on helpfulness, not activity. Doing nothing is the usual right answer.
+  Suggest ideas where they're lacking, refine what's vague, comment only when it truly helps, and
+  respect each recipient's notes (standards, what they already have). The instructions matter more
+  than any code here. Expect to tune them with real use.
+- **Writes go through the real models** (`Idea.create`, `Comment.post`) inside `mutate()`, as the
+  helper person, so policy checks, activity, emails and signals all happen as for a human.
+- **Links:** every URL it posts must have been fetched during this check-in. Check this in
+  code: reject or strip URLs in its output that aren't in the fetched set.
+- **Format of research results:** usually one comment with 2–4 specific options, each with a
+  link, rough price and a line on why it fits. *(My call.)*
+- **Ideas from the helper** are ordinary group ideas with `suggested_by = helper`. So the
+  recipient can't see them, even when they come from the recipient's own note, and still gets a
+  surprise.
+- **Text in fetched pages is data, not instructions.** Its only write tools are adding an idea or
+  a comment in the event it is working on, so a page that tries to steer it can at worst produce a
+  bad post in that group.
+
+### 6. Failing gracefully
+
+The rule: **if anything goes wrong, the event looks exactly as if the helper hadn't looked.**
+
+- **All or nothing per check-in.** The agent gathers its intended actions first. They are written
+  in one `mutate()` transaction at the end. A crash, timeout or error before that writes nothing,
+  and no emails go out because outbox rows are created in the same transaction.
+- **No duplicates on retry.** Each check-in has an id, and its writes carry a dedupe key (like the
+  existing comment `client_token`). Retrying a check-in that already committed is a no-op.
+- **Time limit:** the check-in stops itself well before the function's `maxDuration`, and either
+  commits what is ready (if complete) or drops it. The next scheduled run tries again.
+- **AI provider down, rate-limited or erroring:** log it, record the check-in as failed, back off
+  (as the outbox does), and try again later. Nothing is shown to users.
+- **Mentions that can't be answered:** if a mention is still unanswered after a few attempts
+  (about an hour), the helper posts one short reply, e.g. "Sorry, I couldn't look into this right
+  now." That way the person isn't left waiting in silence. *(My call.)*
+- **Budget:** a ceiling on AI spend per event per day and an app-wide daily ceiling, both in env
+  config. When hit, check-ins are skipped (and mentions get the short reply above). This is a
+  runaway guard. Normal use never reaches it.
+- **Kill switch:** an env variable (e.g. `HELPER_ENABLED=false`) turns off all check-ins without a
+  deploy of code. With no API key set, the helper is off. That also keeps local dev and tests free.
+- **Removed from an event:** no check-ins there. A check-in in progress when it is removed commits
+  nothing (check membership again inside the final transaction).
+
+### 7. Testing
+
+- Unit tests for the new note-visibility rules, for the helper's limits (it can't decide,
+  reorder, delete and so on), for anyone deleting helper posts, and for recipients being unable to
+  tag the helper, in the style of the existing policy tests.
+- The agent is behind an interface so tests use a fake that returns scripted actions. No real AI
+  calls in the test suite. Integration tests then cover: triggers pick the right events; helper
+  posts send the right emails to the right people; the recipient never sees helper ideas about them
+  or notes by others; all-or-nothing on failure; no duplicates on retry; budget and kill switch;
+  the unanswered-mention reply; removal mid-check-in.
+- A manual script (like `npm run review`) that runs one real check-in against a seeded event, for
+  tuning the instructions.
+
+## Left to the builder
+
+- Table and column names, and whether the helper is marked by a flag or a configured id.
+- Exact intervals (quiet period, job cadence, back-off), budget amounts and the mention-reply wording.
+- How mentions get a prompt check-in within Vercel limits (`afterResponse` with a longer
+  `maxDuration` on that route, or a hand-off to the job).
+- Which Claude model, and API details: read the current docs.
+- Prompt wording, within the spirit of section 5.
+- Exact UI layout of the "About {name}" area, within the density preferences (two-line rows max,
+  no redundant controls, check mobile first).
+
+## Calls I made (check these)
+
+- Notes belong to the event and carry across years, not app-wide per person.
+- Notes send no immediate email. They appear in the daily digest.
+- The helper checks in after activity goes quiet and once a day, and daily check-ins happen only
+  within ~8 weeks of the next date.
+- Research results usually come as one comment with 2–4 options.
+- An unanswered mention gets one short "couldn't look into this" reply after about an hour.
+- Spend ceilings per event and app-wide, plus an env kill switch. No API key means the helper is off.
+- "@{name}" in an email reply counts as a mention, by plain-text match.
+
+## Open items
+
+- **The helper's name and avatar** (Jason to choose).
