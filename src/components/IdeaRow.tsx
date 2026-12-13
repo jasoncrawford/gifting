@@ -38,7 +38,7 @@ export const rowClass = (sunk: boolean, handle: ReactNode) =>
   ['list-row', sunk && 'list-row-sunk', handle === null && 'list-row-plain'].filter(Boolean).join(' ')
 
 // One idea for someone else: the title, and under it where it came from and the first comment, on the left; the group's decision and
-// the menu on the right.
+// the menu on the right. In a narrow list the decision moves to the start of the line under the title.
 export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onRename, onDeleted, onGone }: Props) {
   const { renaming, start, done, menuButton } = useRenaming()
   const canRename = !readOnly && idea.canRename
@@ -55,12 +55,15 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
       : suggester !== 'you'
         ? `from ${suggester}`
         : null
+  const pill = <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map(label)} onCycle={readOnly ? undefined : onCycle} />
   return (
     <div className={rowClass(idea.sunk, handle)} data-idea-id={idea.id}>
       {handle !== null && <div className="list-row-grip">{handle}</div>}
       <RowTitle idea={idea} renaming={renaming && canRename} onSave={onRename} onDone={done} onGone={onGone} />
       {(about || first) && (
         <div className="list-row-preview">
+          {/* On a phone the decision leads this line, so the title has the row; elsewhere it has a column of its own. */}
+          <span className="list-row-decision-inline">{pill}</span>
           {about && <span className={idea.isOwn ? 'list-row-about tag tag-own' : 'list-row-about'}>{about}</span>}
           {about && first && (
             <span className="list-row-sep" aria-hidden="true">
@@ -88,7 +91,7 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
         </div>
       )}
       <div className="list-row-decision">
-        <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map(label)} onCycle={readOnly ? undefined : onCycle} />
+        {pill}
       </div>
       <div className="list-row-menu">
         {!readOnly && !renaming && (

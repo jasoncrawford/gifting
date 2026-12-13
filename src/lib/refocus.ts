@@ -15,7 +15,8 @@ export function useRefocus(): (selector: string) => void {
       wanted.current = null
       return
     }
-    const el = document.querySelector<HTMLElement>(want.selector)
+    // The first match that is on screen: a control can be drawn in two places, one for each width.
+    const el = [...document.querySelectorAll<HTMLElement>(want.selector)].find((match) => match.checkVisibility())
     if (el && document.activeElement !== el) el.focus()
   })
   return (selector) => {
