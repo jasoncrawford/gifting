@@ -149,3 +149,19 @@ above disagree, the plan wins; each plan lists its deviations at the top.
   readers `urlsSeen` and `searchQueries`. The agent is built by `createClaudeAgent`. The app has no
   privacy policy, so updating one is an open item on the launch checklist.
 - **Plan 5:** scenarios hold a `HelperView` and gain `notes` and `allowShortReply`.
+
+## Issues
+
+Milestone: [AI helper](https://github.com/jasoncrawford/gifting/milestone/1).
+
+| Issue | Work | Depends on |
+|-------|------|------------|
+| #27 | About threads: migration 0016 | — |
+| #28 | Helper: migration 0017 (schema only) | — |
+| #29 | Helper: migration 0018 (run records) | — |
+| #30 | About threads (Plan 1) | #27 |
+| #31 | Helper as an event member (Plan 2, Tasks 1–10) | #30, #28 |
+| #32 | Check-ins with a fake agent (Plan 3) | #31, #29 |
+| #33 | Claude agent and prompts (Plan 4) | #32 |
+| #34 | Evals (Plan 5) | #33 |
+| #35 | Launch: migration 0019 and the launch checklist | #33, #34 |
