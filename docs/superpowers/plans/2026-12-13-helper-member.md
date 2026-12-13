@@ -485,6 +485,7 @@ git commit -m "Show the helper with an AI badge and its own avatar"
 - Modify: `src/pages/CreateEvent.tsx` (note under the People section, `:149`)
 - Create: `src/components/HelperIntro.tsx`, `src/components/HelperIntro.css`
 - Modify: `src/pages/Event.tsx` (render `HelperIntro` above the lists when not read-only)
+- Create: `src/components/settings/HelperSection.tsx`; Modify: `src/pages/Settings.tsx` (render it after `EmailSection`)
 - Modify: `server/routes/events.ts` (`GET /:id` adds `helper`; new `POST /:id/helper-intro/dismiss`); `src/lib/events.ts` (`EventDetail.helper`)
 - Test: `tests/server/helper-member.test.ts`, `tests/e2e/create-event.spec.ts`, `tests/e2e/event.spec.ts`
 
@@ -516,7 +517,7 @@ Expected: FAIL.
 - [ ] **Step 3: Implement the server side**, then the UI:
   - `CreateEvent`: one line under the people list with the Global Constraints text (only when `helperName` is not null).
   - `HelperIntro`: the card from the mockup (helper avatar, the banner text, `Got it`, and the remove link only when `helper.canRemove`). `Got it` calls dismiss and hides the card at once. The remove link calls the existing remove-member request, with no extra confirmation.
-  - `src/pages/Settings.tsx`: an "About {name}, the AI helper" section with the Global Constraints text, shown only when `helperName` is not null.
+  - `HelperSection` on the Settings page: an "About {name}, the AI helper" section with the Global Constraints text, shown only when `helperName` is not null.
   - No email is sent about any of this.
 
 - [ ] **Step 4: Write and run e2e checks:** creating an event shows the note; the event page shows the intro; `Got it` hides it and it stays hidden after reload; the creator's "Remove it from this event" removes the helper from the People panel; a non-creator sees no remove link; Settings shows the helper section only when there is a helper. Check at phone width.
