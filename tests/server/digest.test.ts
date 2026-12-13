@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { avatarColorIndex } from '../../shared/avatar.js'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { setClockForTest } from '../../server/clock.js'
@@ -121,6 +122,8 @@ function normalized(m: OutgoingMail | Awaited<ReturnType<typeof render>>): strin
   const { subject, html, text, from, replyTo, headers } = m
   return JSON.stringify({ subject, html, text, from, replyTo, headers })
     .replace(UUID, '<id>')
+    // An avatar's color comes from the person's id, so it is random per world as the id is.
+    .replace(/#(FF8FAE|D8CBF8|A9E8D2|B9E0FA)/g, '<avatar color>')
     .replace(/\/l\/[A-Za-z0-9_-]+/g, '/l/<token>')
     .replace(/unsubscribe\?t=[A-Za-z0-9_.-]+/g, 'unsubscribe?t=<token>')
     .replace(/reply\+[0-9a-f]{40}/g, 'reply+<token>')
@@ -145,25 +148,52 @@ describe('what a digest lists', () => {
     const text = m.text
     expect(text).toContain('Sea kayak')
     expect(text).not.toContain('Kayak\n')
-    expect(text).toContain('Sam suggested this idea')
-    expect(text).toContain('Alex added this idea for themselves')
-    expect(text).toContain('Sam commented')
+    expect(text).toContain('Sam suggested it')
+    expect(text).toContain('Alex added it for themselves')
+    expect(text).toContain('Sam: “Rear seat is cheaper”')
     expect(text).toContain('Rear seat is cheaper')
-    expect(text).toContain('Priya added a note')
+    expect(text).toContain("Priya's note: “Size 8 please”")
     expect(text).toContain('Size 8 please')
-    expect(text).toContain('Sam decided yes')
-    expect(text).toContain('Giving: Sam, Priya')
-    expect(text).toContain('Alex changed their mind about Bike')
-    expect(text).toContain('Sam renamed this idea')
+    expect(text).toContain('Sam suggested it and decided yes (Sam and Priya giving)')
+    expect(text).toMatch(/Bike\n  Alex added it for themselves and changed their mind\n/)
+    // The kayak is new in this digest, so it is only ever seen as the sea kayak: its rename says nothing.
+    expect(text).not.toContain('renamed')
     // Grouped by who the ideas are for.
-    expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('For Priya'))
-    expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('Sea kayak'))
-    expect(text.indexOf('Sea kayak')).toBeLessThan(text.indexOf('For Priya'))
-    // One secrecy line for each section, naming the person.
-    expect(text.match(/Alex can't see/g)).toHaveLength(1)
-    expect(text.match(/Priya can't see/g)).toHaveLength(1)
+    const [alex, priya] = [text.indexOf('Alex\n===='), text.indexOf('Priya\n=====')]
+    expect(alex).toBeGreaterThan(-1)
+    expect(alex).toBeLessThan(priya)
+    expect(alex).toBeLessThan(text.indexOf('Sea kayak'))
+    expect(text.indexOf('Sea kayak')).toBeLessThan(priya)
+    // No secrecy note on each section: a digest never goes to the person a section is for.
+    expect(m.text + m.html).not.toMatch(/secret from|can't see/)
     // The same facts in the html.
-    for (const s of ['Sea kayak', 'Alex changed their mind about Bike', 'Priya added a note']) expect(m.html).toContain(s)
+    for (const s of ['Sea kayak', 'and changed their mind', "Priya's note", 'Add idea']) expect(m.html).toContain(s)
+  })
+
+  it('reports a rename of an idea from an earlier digest, and gives each person one clause', async () => {
+    const w = await world()
+    capture()
+    const kayak = await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    // Walt's last digest went out on the 3rd, so the kayak is old news to him.
+    await act(w, 'priya', 'PATCH', `/ideas/${kayak}`, { title: 'Sea kayak' }, at(4))
+    await comment(w, 'priya', kayak, 'Two seats?', at(4, 17))
+    await act(w, 'sam', 'PUT', `/ideas/${kayak}/decision`, { decision: 'yes', giverIds: [w.p('sam')] }, at(5))
+    const { text } = await digestMail(w, 'walt', at(3), at(9))
+    expect(text).toContain('Sea kayak\n  Priya renamed it · Sam decided yes (Sam giving)\n  Priya: “Two seats?”')
+  })
+
+  it('heads each section with the person’s photo, or their initial on their web avatar color', async () => {
+    const w = await world()
+    capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    await addIdea(w, 'sam', 'priya', 'Boots', at(2))
+    await sql`update people set photo_path = 'https://photos.example.test/alex.jpg' where id = ${w.p('alex')}`
+    const { html } = await digestMail(w, 'walt', SINCE0, at(9))
+    expect(html).toContain('<img src="https://photos.example.test/alex.jpg" alt="A"')
+    const colors = ['#FF8FAE', '#D8CBF8', '#A9E8D2', '#B9E0FA']
+    const priya = colors[avatarColorIndex(w.p('priya'))]
+    expect(html).toMatch(new RegExp(`bgcolor="${priya}"[^>]*>P</td>`))
+    expect(html).not.toContain('For Priya')
   })
 
   it('gives every idea a Reply link and every recipient an Add an idea link, both signing the person in', async () => {
@@ -219,11 +249,11 @@ describe('what a digest lists', () => {
     expect(m.text).toContain('DROPPED-NEVER-SENT')
     for (const gone of ['WALT-OWN-COMMENT', 'Nice bike', 'SENT-BY-EMAIL', 'QUEUED-NOT-SENT', 'DELETED-SINCE']) expect(m.text).not.toContain(gone)
     // The withdrawal was never delivered, so it is reported; the restore is on its way, so it is not.
-    expect(m.text).toContain('Alex changed their mind about Bike')
-    expect(m.text).not.toContain('put Bike back')
+    expect(m.text).toContain('Alex added it for themselves and changed their mind')
+    expect(m.text).not.toContain('put it back')
     // A row that ran out of attempts will never send, so it doesn't count as received.
     await sql`update email_outbox set dropped_at = null, attempts = ${MAX_ATTEMPTS} where dedupe_key = ${restore.dedupe_key}`
-    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('Alex put Bike back on their list')
+    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('and put it back on their list')
   })
 
   it('has nothing for someone whose own activity is all there is, or when nothing visible happened', async () => {
@@ -269,9 +299,9 @@ describe('what a digest lists', () => {
     await comment(w, 'priya', boots, 'NOTE-FROM-PRIYA', at(3))
     await comment(w, 'alex', boots, 'GROUP-COMMENT-ON-HER-IDEA', at(4))
     const forWalt = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(forWalt.text).toContain('Priya added a note')
+    expect(forWalt.text).toContain("Priya's note: “NOTE-FROM-PRIYA”")
     expect(forWalt.text).toContain('NOTE-FROM-PRIYA')
-    expect(forWalt.text).toContain('Alex commented')
+    expect(forWalt.text).toContain('Alex: “GROUP-COMMENT-ON-HER-IDEA”')
     expect(forWalt.text).toContain('GROUP-COMMENT-ON-HER-IDEA')
     // Priya's digest has nothing: her note is her own and the comment is hidden from her.
     expect(await contentFor(w, 'priya', SINCE0, at(9))).toBeNull()
@@ -696,9 +726,9 @@ describe('what a digest says', () => {
     await sql`insert into activity_log (event_id, idea_id, actor_id, kind, details, created_at)
               values (${w.f.eventId}, ${kayak}, ${w.p('sam')}, 'comment_added', ${sql.json({ commentId: c.id })}, ${at(3)})`
     const m = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(m.text).toContain('Sam added a photo')
-    expect(m.html).toContain('Sam added a photo')
-    expect(m.text + m.html).not.toMatch(/“”|""|commented: /)
+    expect(m.text).toContain('Sam suggested it and added a photo')
+    expect(m.html).toContain('Sam suggested it and added a photo')
+    expect(m.text + m.html).not.toMatch(/“”|""|Sam: /)
   })
 
   it('leaves out Add an idea once the occasion has passed and nothing has taken its place', async () => {
@@ -739,7 +769,7 @@ describe('what a digest says', () => {
     const target = (await Person.get(pia.id))!
     await withTx((tx) => priya.mergeInto(target, new Date(), tx))
     const m = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(m.text).toContain('Giving: Sam.')
+    expect(m.text).toContain('Sam suggested it and decided yes (Sam giving)')
     expect(m.text).not.toContain('Someone')
   })
 

@@ -325,12 +325,12 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   expect(text).toContain('Hiking boots')
   expect(text).toContain('Wool hat')
   expect(text).toContain('Garden book')
-  expect(text).toContain('Priya added this idea for themselves.')
-  expect(text).toContain('Priya added a note')
+  expect(text).toContain('Priya added it for themselves')
+  expect(text).toContain("Priya's note")
   expect(text).toContain('Size 8, dark green if they make it.')
   // The decision with its giver, and the change of mind.
-  expect(text).toContain('Ruth decided yes. Giving: Ruth.')
-  expect(text).toContain('Priya changed their mind about Wool hat.')
+  expect(text).toContain('decided yes (Ruth giving)')
+  expect(text).toMatch(/Wool hat\n[^\n]*changed their mind/)
   // What Sam wrote or already had by email isn't repeated.
   expect(text).not.toContain('She wears green a lot.')
   expect(text).not.toContain('Can you check the size, Ruth?')
@@ -342,7 +342,7 @@ test('the Christmas journey, on a phone, from signup to the digest', async ({ br
   expect(priyaDigests).toHaveLength(1)
   const priyaText = `${priyaDigests[0].subject}\n${priyaDigests[0].text}\n${priyaDigests[0].html}\n${JSON.stringify(priyaDigests[0].headers)}`
   expect(priyaText).toContain('Garden book')
-  for (const hidden of ['Silk scarf', 'She wears green', 'check the size', 'chip in', 'Boots are a safe bet', 'decided yes', 'Giving:', 'Can you check']) {
+  for (const hidden of ['Silk scarf', 'She wears green', 'check the size', 'chip in', 'Boots are a safe bet', 'decided yes', 'Ruth giving)', 'Can you check']) {
     expect(priyaText).not.toContain(hidden)
   }
 

@@ -30,7 +30,8 @@ export type DigestIdea = {
   entries: DigestEntry[]
 }
 
-export type DigestSection = { recipient: { id: string; name: string }; ideas: DigestIdea[] }
+// The photo is a public address that changes only when the person changes it, so it is a fact like the name.
+export type DigestSection = { recipient: { id: string; name: string; photoUrl: string | null }; ideas: DigestIdea[] }
 export type DigestContent = { eventId: string; eventTitle: string; sections: DigestSection[] }
 
 // Deletions are not here: the spec's list leaves them out, and an idea that is gone has nothing to open.
@@ -139,7 +140,7 @@ export async function digestFor(person: Person, event: Event, since: Date, now: 
 
   const sections = new Map<string, DigestSection>()
   for (const { recipientId, idea } of items.values()) {
-    const section = sections.get(recipientId) ?? { recipient: { id: recipientId, name: name(recipientId) }, ideas: [] }
+    const section = sections.get(recipientId) ?? { recipient: { id: recipientId, name: name(recipientId), photoUrl: people.get(recipientId)?.photoUrl ?? null }, ideas: [] }
     section.ideas.push(idea)
     sections.set(recipientId, section)
   }
