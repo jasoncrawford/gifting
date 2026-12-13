@@ -157,72 +157,56 @@
   }
 }
 
-/* A narrow list gives the title the whole width. Under it, where the idea came from and the decision
-   share a line, and the first comment has the next line to itself; with only one of the two, it takes
-   the decision's line. A yes says only "Yes" there, and the idea's page says who is giving it. A row
-   with nothing under its title keeps the decision beside it, so it stays one line. */
+/* A narrow list keeps the decision on the title's line (a yes says only "Yes" there; the idea's page
+   says who is giving it), and lets the line under the title wrap, up to three lines, rather than cut
+   the first comment off after a few words. Where it came from leads it, in the same run of text. */
 @container idea-list (max-width: 460px) {
   .list-row {
     grid-template-areas:
-      'grip title title menu'
-      'grip about decision decision'
-      'grip comment comment comment'
-      'grip meta meta meta';
-  }
-  .list-row:not(:has(.list-row-about)) {
-    grid-template-areas:
-      'grip title title menu'
-      'grip comment decision decision'
-      'grip meta meta meta';
-  }
-  .list-row:not(:has(.list-row-preview)) {
-    grid-template-areas:
       'grip title decision menu'
+      'grip preview preview preview'
       'grip meta meta meta';
   }
   .list-row-preview {
-    display: contents;
-  }
-  .list-row-about,
-  .list-row-comment {
-    margin-top: 2px;
-    font-size: var(--text-sm);
-    line-height: 20px;
-  }
-  .list-row-about {
-    grid-area: about;
-    justify-self: start;
-    align-self: center;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
   }
   .list-row-sep {
-    display: none;
+    margin: 0 4px;
   }
-  .list-row-comment {
-    grid-area: comment;
-    color: var(--ink-muted);
+  .list-row-comment,
+  .list-row-preview-text {
+    display: inline;
+    white-space: normal;
+  }
+  /* The count rides on the comment's last word, never on a line of its own: a word joiner before it
+     forbids the break. */
+  .list-row-count {
+    display: inline;
+    white-space: nowrap;
+  }
+  .list-row-count::before {
+    content: '\2060';
+  }
+  .list-row-count svg {
+    margin: 0 3px 0 8px;
+    vertical-align: -1px;
   }
   .list-row-decision {
-    align-self: center;
     max-width: 120px;
-    margin: -12px 0;
   }
   .list-row-decision .pill-givers {
     display: none;
-  }
-  /* Where an undecided idea shows no decision (below), the comment has the room too. */
-  @media not ((hover: hover) and (pointer: fine)) {
-    .list-row:not(:has(.list-row-about)):has(.list-row-preview):has(.pill-considering) {
-      grid-template-areas:
-        'grip title title menu'
-        'grip comment comment comment'
-        'grip meta meta meta';
-    }
   }
 }
 
 /* A touch screen always shows the grip, so it is drawn faintly. An undecided idea says nothing about
    its decision there: considering is where every idea starts, and the words would only crowd the
-   first comment. A yes or a no still shows, and the idea's page sets any decision. */
+   title. A yes or a no still shows, and the idea's page sets any decision. */
 @media not ((hover: hover) and (pointer: fine)) {
   .list-row .grip {
     color: color-mix(in srgb, var(--ink-muted) 55%, transparent);
