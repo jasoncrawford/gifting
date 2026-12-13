@@ -1,4 +1,5 @@
 import { env } from '../../env.js'
+import { avatarColorIndex } from '../../../shared/avatar.js'
 import { linkSegments } from '../../../shared/linkify.js'
 
 // The shell every email shares: inline-styled tables, 600px at most, readable with images off.
@@ -56,10 +57,10 @@ export function heading(text: string): Part {
 
 // A row of two cells: what it is on the left, a short link on the right. Narrow screens keep the
 // link beside it, as it is one word or two.
-const split = (left: string, right: string): string =>
+const split = (left: string, right: string, valign: 'top' | 'middle' = 'top'): string =>
   `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
-  `<td valign="top" style="${CELL}">${left}</td>` +
-  (right ? `<td valign="top" align="right" style="${CELL};width:1%;white-space:nowrap;padding-left:12px">${right}</td>` : '') +
+  `<td valign="${valign}" style="${CELL}">${left}</td>` +
+  (right ? `<td valign="${valign}" align="right" style="${CELL};width:1%;white-space:nowrap;padding-left:12px">${right}</td>` : '') +
   `</tr></table>`
 
 // A link that sits beside a title: small, with padding to make it easier to hit.
@@ -84,20 +85,38 @@ function listItem({ title, status, quotes, action }: ListItem, first: boolean): 
   }
 }
 
-// A titled group of list items: a heading with an optional link beside it, then the items.
+// A person's avatar, as on the web: their photo, or else their initial on the color the web draws them in
+// (mail apps don't draw the web's svg face). The photo's alt text is the initial too, so with images off it
+// still reads. Hidden from screen readers, as their name is beside it.
+function avatar(person: { id: string; name: string; photoUrl: string | null }, size: number): string {
+  const color = PAPER[avatarColorIndex(person.id)]
+  const inner = person.photoUrl
+    ? `<img src="${esc(person.photoUrl)}" alt="${esc(initial(person.name))}" width="${size}" height="${size}" style="display:block;width:${size}px;height:${size}px;border:0;border-radius:${size / 2}px;object-fit:cover">`
+    : esc(initial(person.name))
+  return (
+    `<table role="presentation" aria-hidden="true" cellpadding="0" cellspacing="0" border="0"><tr>` +
+    `<td width="${size}" height="${size}" align="center" valign="middle" bgcolor="${color}" style="width:${size}px;height:${size}px;border-radius:${size / 2}px;background:${color};font-family:${BODY_FONT};font-size:${Math.round(size * 0.45)}px;font-weight:700;line-height:${size}px;color:${INK}">${inner}</td>` +
+    `</tr></table>`
+  )
+}
+
+// A group of list items under a person: their avatar and name, an optional link beside them, then the items.
 // `textLabel` is how the link reads in the plain text, where it stands at the end without its heading.
 export function listSection(o: {
-  title: string
+  person: { id: string; name: string; photoUrl: string | null }
   action: { label: string; textLabel: string; url: string } | null
   items: ListItem[]
 }): Part {
+  const title = o.person.name
   const head =
-    `<span style="font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3">${esc(o.title)}</span>`
+    `<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>` +
+    `<td valign="middle" style="padding-right:10px">${avatar(o.person, 30)}</td>` +
+    `<td valign="middle" style="${CELL};font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3">${esc(title)}</td>` +
+    `</tr></table>`
   const items = o.items.map((it, i) => listItem(it, i === 0))
-  const { title } = o
   return {
     html:
-      `<div style="padding-bottom:4px;border-bottom:2px solid ${INK}">${split(head, o.action ? sideLink(o.action.label, o.action.url) : '')}</div>` +
+      `<div style="padding-bottom:6px;border-bottom:2px solid ${INK}">${split(head, o.action ? sideLink(o.action.label, o.action.url) : '', 'middle')}</div>` +
       items.map((i) => i.html).join(''),
     text: [`${title}\n${'='.repeat([...title].length)}`, ...items.map((i) => i.text), ...(o.action ? [`${o.action.textLabel}: ${o.action.url}`] : [])].join('\n\n'),
   }

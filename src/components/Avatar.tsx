@@ -1,19 +1,11 @@
 import type { ReactElement } from 'react'
+import { avatarColorIndex, avatarHash } from '../../shared/avatar'
 import './Avatar.css'
 
 export type AvatarPerson = { id: string; name: string; photoUrl: string | null }
 
+// In the order shared/avatar.ts gives them.
 const COLORS = ['var(--pink)', 'var(--lilac)', 'var(--mint)', 'var(--sky)']
-
-// FNV-1a: the same id always gives the same number.
-function hash(text: string): number {
-  let h = 0x811c9dc5
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i)
-    h = Math.imul(h, 0x01000193)
-  }
-  return h >>> 0
-}
 
 // Something small on top of the head, so avatars of the same color still differ.
 const TOPPERS: ReactElement[] = [
@@ -24,7 +16,7 @@ const TOPPERS: ReactElement[] = [
 ]
 
 // The color a person's avatar is drawn in, for things that should pair with it.
-export const avatarColor = (id: string) => COLORS[hash(id) % COLORS.length]
+export const avatarColor = (id: string) => COLORS[avatarColorIndex(id)]
 
 type Props = {
   person: AvatarPerson
@@ -35,7 +27,7 @@ type Props = {
 
 // A photo if there is one, else a friendly drawn face whose color comes from the person's id.
 export function Avatar({ person, size = 40, alone = false }: Props) {
-  const h = hash(person.id)
+  const h = avatarHash(person.id)
   const a11y = alone ? { role: 'img', 'aria-label': person.name } : { 'aria-hidden': true }
   const style = { width: size, height: size }
   if (person.photoUrl) {

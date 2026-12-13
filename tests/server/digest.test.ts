@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { avatarColorIndex } from '../../shared/avatar.js'
 import { app } from '../../server/app.js'
 import { backgroundSettled } from '../../server/background.js'
 import { setClockForTest } from '../../server/clock.js'
@@ -121,6 +122,8 @@ function normalized(m: OutgoingMail | Awaited<ReturnType<typeof render>>): strin
   const { subject, html, text, from, replyTo, headers } = m
   return JSON.stringify({ subject, html, text, from, replyTo, headers })
     .replace(UUID, '<id>')
+    // An avatar's color comes from the person's id, so it is random per world as the id is.
+    .replace(/#(FF8FAE|D8CBF8|A9E8D2|B9E0FA)/g, '<avatar color>')
     .replace(/\/l\/[A-Za-z0-9_-]+/g, '/l/<token>')
     .replace(/unsubscribe\?t=[A-Za-z0-9_.-]+/g, 'unsubscribe?t=<token>')
     .replace(/reply\+[0-9a-f]{40}/g, 'reply+<token>')
@@ -156,9 +159,11 @@ describe('what a digest lists', () => {
     // The kayak is new in this digest, so it is only ever seen as the sea kayak: its rename says nothing.
     expect(text).not.toContain('renamed')
     // Grouped by who the ideas are for.
-    expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('For Priya'))
-    expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('Sea kayak'))
-    expect(text.indexOf('Sea kayak')).toBeLessThan(text.indexOf('For Priya'))
+    const [alex, priya] = [text.indexOf('Alex\n===='), text.indexOf('Priya\n=====')]
+    expect(alex).toBeGreaterThan(-1)
+    expect(alex).toBeLessThan(priya)
+    expect(alex).toBeLessThan(text.indexOf('Sea kayak'))
+    expect(text.indexOf('Sea kayak')).toBeLessThan(priya)
     // No secrecy note on each section: a digest never goes to the person a section is for.
     expect(m.text + m.html).not.toMatch(/secret from|can't see/)
     // The same facts in the html.
@@ -175,6 +180,20 @@ describe('what a digest lists', () => {
     await act(w, 'sam', 'PUT', `/ideas/${kayak}/decision`, { decision: 'yes', giverIds: [w.p('sam')] }, at(5))
     const { text } = await digestMail(w, 'walt', at(3), at(9))
     expect(text).toContain('Sea kayak\n  Priya renamed it · Sam decided yes (Sam giving)\n  Priya: “Two seats?”')
+  })
+
+  it('heads each section with the person’s photo, or their initial on their web avatar color', async () => {
+    const w = await world()
+    capture()
+    await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    await addIdea(w, 'sam', 'priya', 'Boots', at(2))
+    await sql`update people set photo_path = 'https://photos.example.test/alex.jpg' where id = ${w.p('alex')}`
+    const { html } = await digestMail(w, 'walt', SINCE0, at(9))
+    expect(html).toContain('<img src="https://photos.example.test/alex.jpg" alt="A"')
+    const colors = ['#FF8FAE', '#D8CBF8', '#A9E8D2', '#B9E0FA']
+    const priya = colors[avatarColorIndex(w.p('priya'))]
+    expect(html).toMatch(new RegExp(`bgcolor="${priya}"[^>]*>P</td>`))
+    expect(html).not.toContain('For Priya')
   })
 
   it('gives every idea a Reply link and every recipient an Add an idea link, both signing the person in', async () => {

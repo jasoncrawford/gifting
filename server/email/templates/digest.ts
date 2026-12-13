@@ -82,7 +82,7 @@ registerTemplate('digest', async (payload, recipient, now) => {
     const { recipient: who } = section
     body.push(
       listSection({
-        title: `For ${who.name}`,
+        person: who,
         action: canAdd
           ? { label: 'Add idea', textLabel: `Add an idea for ${who.name}`, url: await linkFor(recipient, `/events/${event.id}#add-${who.id}`, now) }
           : null,
@@ -94,7 +94,7 @@ registerTemplate('digest', async (payload, recipient, now) => {
 
   const { html, text } = page({
     title: `What's new in ${event.title}`,
-    preheader: content.sections.map((s) => `For ${s.recipient.name}: ${s.ideas.map((i) => i.title).join(', ')}`).join(' · '),
+    preheader: content.sections.map((s) => `${s.recipient.name}: ${s.ideas.map((i) => i.title).join(', ')}`).join(' · '),
     body,
     footer: footer(`You're getting this because you're on the daily digest for ${event.title}.`, [
       { label: 'Stop this digest', url: unsubscribeUrl(person.id, { kind: 'digest', eventId: event.id }) },
