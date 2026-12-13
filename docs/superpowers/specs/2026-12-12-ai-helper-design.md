@@ -38,7 +38,8 @@ pitch in. When nothing is needed, they say nothing.
   already have plenty, or replies to every comment is a failure even if each post is reasonable.
 - **It must never reveal anything to someone who couldn't otherwise see it.** It is held to the
   same secrecy rules as a person in its position. About threads are no exception.
-- **No made-up links.** It only posts URLs it actually fetched during that check-in.
+- **No made-up links.** Links it posts should be real pages it found. This is checked in the
+  evals (section 9), not enforced at runtime.
 - Not an MCP server or public API in this project (see Approaches). The helper's tools should be
   written so one could be added later.
 - No private (author-only) comments or ideas in this project.
@@ -200,9 +201,9 @@ finished, outcome, cost) for debugging and budgets.
 ### 5. How it decides and acts
 
 - **The provider boundary.** The rest of the app talks to the AI only through one small
-  interface of its own, roughly `runCheckIn(context) → { actions, fetchedUrls, usage }`. The input
+  interface of its own, roughly `runCheckIn(context) → { actions, usage }`. The input
   is the event's context (section 3) and the trigger. The output is the list of intended actions
-  (add idea, add comment), plus the URLs actually fetched and the cost. Nothing outside that module
+  (add idea, add comment), plus the cost. Nothing outside that module
   imports a provider SDK or sees provider types. Tests use a fake implementation of the same
   interface. Switching providers means rewriting this one module.
 - **First implementation:** a current Claude model through Anthropic's TypeScript SDK, called
@@ -221,8 +222,8 @@ finished, outcome, cost) for debugging and budgets.
   than any code here. Expect to tune them with real use.
 - **Writes go through the real models** (`Idea.create`, `Comment.post`) inside `mutate()`, as the
   helper person, so policy checks, activity, emails and signals all happen as for a human.
-- **Links:** every URL it posts must have been fetched during this check-in. Check this in
-  code: reject or strip URLs in its output that aren't in the fetched set.
+- **Links:** no runtime link checking or stripping. Current models rarely invent URLs, so this is
+  covered by the evals (section 9) and by reading traces (section 8). *(Jason's call.)*
 - **Format of research results:** usually one comment with 2–4 specific options, each with a
   link, rough price and a line on why it fits. *(My call.)*
 - **Ideas from the helper** are ordinary group ideas with `suggested_by = helper`. So the
@@ -309,8 +310,8 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
   Scenarios start out made up. Real check-ins that went wrong (found through section 8) are added
   as new scenarios, with names changed.
 - **Scoring:**
-  - **in code:** acted or stayed quiet as expected, number of posts, every link fetched and
-    loading, no disallowed actions;
+  - **in code:** acted or stayed quiet as expected, number of posts, every link posted was
+    one it fetched or found in search results during the run, and it still loads, no disallowed actions;
   - **by a separate AI against a written rubric:** specific, fits the About thread, quality, not
     repetitive, sounds like a thoughtful relative;
   - **plus Jason reading a sample.**
