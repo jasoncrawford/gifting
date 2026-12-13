@@ -159,11 +159,10 @@ describe('what a digest lists', () => {
     expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('For Priya'))
     expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('Sea kayak'))
     expect(text.indexOf('Sea kayak')).toBeLessThan(text.indexOf('For Priya'))
-    // One secrecy note for each section, naming the person.
-    expect(text.match(/secret from Alex/g)).toHaveLength(1)
-    expect(text.match(/secret from Priya/g)).toHaveLength(1)
+    // No secrecy note on each section: a digest never goes to the person a section is for.
+    expect(m.text + m.html).not.toMatch(/secret from|can't see/)
     // The same facts in the html.
-    for (const s of ['Sea kayak', 'and changed their mind', "Priya's note", 'secret from Alex', 'Add idea']) expect(m.html).toContain(s)
+    for (const s of ['Sea kayak', 'and changed their mind', "Priya's note", 'Add idea']) expect(m.html).toContain(s)
   })
 
   it('reports a rename of an idea from an earlier digest, and gives each person one clause', async () => {

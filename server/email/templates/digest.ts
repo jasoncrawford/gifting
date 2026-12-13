@@ -83,7 +83,6 @@ registerTemplate('digest', async (payload, recipient, now) => {
     body.push(
       listSection({
         title: `For ${who.name}`,
-        note: `secret from ${who.name}`,
         action: canAdd
           ? { label: 'Add idea', textLabel: `Add an idea for ${who.name}`, url: await linkFor(recipient, `/events/${event.id}#add-${who.id}`, now) }
           : null,

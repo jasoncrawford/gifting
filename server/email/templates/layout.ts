@@ -84,19 +84,17 @@ function listItem({ title, status, quotes, action }: ListItem, first: boolean): 
   }
 }
 
-// A titled group of list items: a heading with a muted note beside it and an optional link, then the items.
-// `textAction` is how the link reads in the plain text, where it stands at the end without its heading.
+// A titled group of list items: a heading with an optional link beside it, then the items.
+// `textLabel` is how the link reads in the plain text, where it stands at the end without its heading.
 export function listSection(o: {
   title: string
-  note: string
   action: { label: string; textLabel: string; url: string } | null
   items: ListItem[]
 }): Part {
   const head =
-    `<span style="font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3">${esc(o.title)}</span>` +
-    `<span style="font-size:14px;color:${MUTED}">&nbsp;&nbsp;${esc(o.note)}</span>`
+    `<span style="font-family:${HEAD_FONT};font-weight:700;font-size:18px;line-height:1.3">${esc(o.title)}</span>`
   const items = o.items.map((it, i) => listItem(it, i === 0))
-  const title = `${o.title} (${o.note})`
+  const { title } = o
   return {
     html:
       `<div style="padding-bottom:4px;border-bottom:2px solid ${INK}">${split(head, o.action ? sideLink(o.action.label, o.action.url) : '')}</div>` +
