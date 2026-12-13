@@ -27,7 +27,7 @@
 - The helper is never a recipient (`gets_gifts` is never true for it), never a giver, never gets email, never edits or deletes anything itself.
 - Display names go through `useNames()` / `Person.labelsOn`, never `.name`.
 - UI density: two-line rows at most, no redundant controls, check mobile first.
-- Migrations are run by hand. The PR that adds `0017_helper.sql` says in its description that it must be applied to production before the code deploys.
+- Migration first: `0017_helper.sql` (schema only) merges in its own PR before the rest of this plan. Supabase's GitHub integration applies migrations when they merge to main, alongside Vercel's deploy, so a migration the code needs merges in its own PR first (then check the integration's run). The helper's row and its backfill are a separate launch migration, `0019_helper_launch.sql` (Task 11), merged only when the helper launches. Until then every test creates the helper with the `addHelper` fixture, and the code must behave exactly as today when there is no helper row.
 
 ## Review Focus
 
@@ -50,7 +50,7 @@
 **Interfaces:**
 - Produces: `people.is_helper`; table `helper_intro_dismissals (event_id uuid references events on delete cascade, person_id uuid references people, dismissed_at timestamptz not null, primary key (event_id, person_id))`; `Person.isHelper: boolean`; `static async Person.helper(db: Db = sql): Promise<Person | null>`; `PersonRef = { id; name; shortName; photoUrl; isHelper: boolean }` on server and client.
 
-- [ ] **Step 1: Write the migration** `0017_helper.sql`: add `people.is_helper boolean not null default false`; unique index `people_one_helper on people (is_helper) where is_helper`; create `helper_intro_dismissals`; insert the helper row (`name = 'Helper'`, `is_helper = true`, no email, no auth user); backfill `event_members (event_id, person_id, gets_gifts, participates)` with `(e.id, helper.id, false, true)` for every event with `deleted_at is null`, `on conflict do nothing`. Tables unqualified (see `scripts/test-db.ts:5`). Enable RLS on the new table with no policies, matching `0002_rls.sql`.
+- [ ] **Step 1: Write the migration** `0017_helper.sql`: add `people.is_helper boolean not null default false`; unique index `people_one_helper on people (is_helper) where is_helper`; create `helper_intro_dismissals`; no rows are inserted (see Task 11). Add `addHelper(db = sql): Promise<Person>` to `tests/server/helpers/fixtures.ts`, inserting the helper row with the same values Task 11 uses; tests below call it first instead of relying on a migration. Tables unqualified (see `scripts/test-db.ts:5`). Enable RLS on the new table with no policies, matching `0002_rls.sql`.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -572,4 +572,24 @@ git add tests
 git commit -m "Secrecy sweep covers the helper"
 ```
 
-- [ ] **Step 6: PR description reminder.** The PR says: "Run `supabase/migrations/0017_helper.sql` on production before this deploys. It adds the helper to every live event; the banner introduces it."
+- [ ] **Step 6: PR description.** Say that `0017_helper.sql` merged earlier in its own PR, and that nothing changes for people until `0019_helper_launch.sql` (Task 11) merges.
+
+### Task 11: Launch migration (separate PR, merged when the helper launches)
+
+**Files:**
+- Create: `supabase/migrations/0019_helper_launch.sql`
+- Test: `tests/server/schema.test.ts`
+
+**Interfaces:** none new. Not merged with this plan: it lands last in the milestone, after the Claude agent and evals, per `docs/helper-launch.md`.
+
+- [ ] **Step 1: Write the failing test** in `tests/server/schema.test.ts`: `it('has exactly one helper, a participant in every live event')`, asserting `select count(*) from people where is_helper` is 1, the helper has `email is null` and `auth_user_id is null`, and every event with `deleted_at is null` has an `event_members` row for it with `participates = true, gets_gifts = false, removed_at is null`.
+- [ ] **Step 2: Run it to see it fail:** `npm run test:integration -- tests/server/schema.test.ts` (FAIL: count 0).
+- [ ] **Step 3: Write the migration:** insert the helper (`name` = the chosen name, `is_helper = true`, no email, no auth user) `on conflict do nothing`; backfill `event_members (event_id, person_id, gets_gifts, participates)` with `(e.id, helper.id, false, true)` for every event with `deleted_at is null`, `on conflict do nothing`. Make `addHelper` reuse an existing helper row so tests still pass with the migration applied.
+- [ ] **Step 4: Run all tests:** `npm run test:integration` and `npm run test:e2e` (one suite at a time). Expected: PASS.
+- [ ] **Step 5: Commit and open the launch PR:**
+
+```bash
+git add supabase/migrations/0019_helper_launch.sql tests/server/schema.test.ts tests/server/helpers/fixtures.ts
+git commit -m "Launch the helper: add it to every live event"
+```
+

@@ -13,8 +13,11 @@ plan's tasks assume the earlier plans are merged.
 | 4 | `2026-12-13-helper-claude-agent.md` | The real agent: Claude via `@anthropic-ai/sdk` with server-side web search and fetch, the prompt files, privacy rules, a manual real-run script. | 3 |
 | 5 | `2026-12-13-helper-evals.md` | Eval scenarios, the eval runner with code checks and an AI judge, baselines. | 4 |
 
-Migrations are run by hand (see `migrations-manual`): each PR that adds one says so in its
-description, and production gets it before the code that needs it.
+Supabase's GitHub integration applies migrations when they merge to main, alongside Vercel's deploy, so a migration the code needs merges in its own PR first (then check the integration's run). So each plan with a migration starts with
+a migration-only PR (0016, 0017, 0018). The helper's `people` row and its backfill into events
+are **not** in 0017: they go in `0019_helper_launch.sql`, merged last, because that migration is
+what makes the helper visible to people. Until then all helper code runs only in tests, which
+create the helper with a fixture.
 
 ## Shared interfaces
 

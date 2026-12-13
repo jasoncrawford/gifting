@@ -29,7 +29,7 @@
 - Runs are kept 90 days, then deleted by a scheduled job.
 - Context sent to an agent: short names only; no email addresses, photos, comment images, image URLs or UUIDs.
 - Kill switch: `HELPER_ENABLED` must be exactly `true`, and `ANTHROPIC_API_KEY` must be set, or no check-in runs. Tests use the fake agent through `setAgentForTest`.
-- Migrations are run by hand: the PR description says "Run `0018_helper_runs.sql` in production before merging", and lists the new env vars for Vercel.
+- Migration first: `0018_helper_runs.sql` merges in its own PR before the rest of this plan. Supabase's GitHub integration applies migrations when they merge to main, alongside Vercel's deploy, so a migration the code needs merges in its own PR first (then check the integration's run). The feature PR lists the new env vars for Vercel.
 - API keys only in env vars; the repo is public.
 
 ## Review Focus
@@ -546,6 +546,6 @@ git commit -m "Add helper:trace and delete helper runs after 90 days"
 
 ### Shipping checklist (goes in the PR description)
 
-- Run `supabase/migrations/0018_helper_runs.sql` in production **before** merging (migrations are manual).
+- `0018_helper_runs.sql` has already merged in its own PR, and the Supabase integration's run succeeded.
 - Set in Vercel: `HELPER_ENABLED` (leave unset or `false` until Plan 4 lands; with no agent nothing runs anyway), `HELPER_EVENT_DAILY_USD`, `HELPER_DAILY_USD`. `ANTHROPIC_API_KEY` comes with Plan 4.
 - Confirm the plan allows a 300 s function (`api/helper.ts`); `CRON_SECRET` is already set.

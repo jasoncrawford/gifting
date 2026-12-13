@@ -527,7 +527,8 @@ git commit -m "Add helper:try for one real check-in against a local event"
   - The app has no privacy policy page. Decide with Jason whether to add one that says the helper is an AI service that reads the event's ideas and comments; until then, the intro note and banner (Plan 2) are the disclosure.
   - Confirm current prices for `claude-opus-5-5` and web search and update `server/helper/pricing.ts`.
   - Set `ANTHROPIC_API_KEY`, `HELPER_EVENT_DAILY_USD` and `HELPER_DAILY_USD` in Vercel; leave `HELPER_ENABLED=false` until the evals (Plan 5) have a baseline Jason is happy with.
-  - Run migrations 0016–0018 in production before deploying.
+  - Choose the helper's name and avatar; put the name in `0019_helper_launch.sql`.
+  - Merge `0019_helper_launch.sql` (Plan 2, Task 11) in its own PR; check the Supabase integration's run. This is what makes the helper visible.
   - Run `npm run helper:eval` and read the sample.
   - Turn on with `HELPER_ENABLED=true`; watch the first day of `helper_runs` with `npm run helper:trace`.
 

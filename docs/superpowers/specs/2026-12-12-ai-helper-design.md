@@ -54,7 +54,7 @@ pitch in. When nothing is needed, they say nothing.
 - The secrecy rules in `server/policy/visibility.ts` are the single source of truth. Every change
   goes through `mutate()` (`server/mutate.ts`), which handles the transaction, activity log,
   outbox emails and realtime signals.
-- Migrations are run by hand (no deploy step runs them). Production needs a reminder.
+- Supabase's GitHub integration applies migrations when they merge to main, alongside Vercel's deploy, so a migration the code needs merges in its own PR first (then check the integration's run).
 - The repository is public. API keys go in environment variables, never in code.
 
 ## Approaches considered

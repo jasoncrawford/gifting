@@ -19,7 +19,7 @@
 
 ## Global Constraints
 
-- Migrations are run by hand. The PR description must say: "Run `supabase/migrations/0016_about_threads.sql` on production before merging."
+- Migration first: `0016_about_threads.sql` merges in its own PR before the rest of this plan. Supabase's GitHub integration applies migrations when they merge to main, alongside Vercel's deploy, so a migration the code needs merges in its own PR first (then check the integration's run).
 - Show people through `useNames()` / `Person.labelsOn`, never `.name` (display-names convention).
 - UI density: two-line rows max, no redundant controls, check mobile (375px) first.
 - Every policy decision goes through pure functions in `server/policy/visibility.ts`.
