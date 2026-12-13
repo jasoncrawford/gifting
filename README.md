@@ -60,23 +60,14 @@ npm run typecheck
 
 ## Deploy
 
-Merging to `main` runs the [deploy workflow](.github/workflows/deploy.yml). It applies any new files in `supabase/migrations` to the production database with `supabase db push`, and only once that succeeds builds and deploys the app to Vercel production. So live code never runs ahead of the schema. Vercel's own Git integration still builds a preview for each pull request, but `vercel.json` turns it off for `main`.
+Two integrations deploy every merge to `main`, with nothing in this repo holding a credential:
 
-A failed migration stops the deploy, and the previous version stays live. Fix the migration in a new pull request, or apply it by hand (below) and re-run the workflow from the Actions tab.
+- **Supabase's GitHub integration** applies any new files in `supabase/migrations` to the production database (Supabase project → Integrations → GitHub, with "Deploy to production" on and `main` as the production branch). It applies migrations only: `config.toml` has no `[remotes]` section, so its settings (auth URLs, SMTP and the rest) never reach production, and seeding stays off. Production's auth settings live in the Supabase dashboard. Don't add a `[remotes]` section without meaning to change production's configuration.
+- **Vercel's Git integration** builds and deploys the app to production, and builds a preview for each pull request.
 
-Migrations run against production before the new code is live, so the code that's live while one runs is the old code: write migrations the old code can live with (add columns and tables; drop or rename only in a later change, once no deployed code uses them).
+The two run side by side, so for a minute after a merge the new code can be live before its migration has run, or the reverse. Write migrations the old code can live with (add columns and tables; drop or rename only in a later change, once no deployed code uses them). When new code needs a new column or table, merge the migration in a pull request of its own first, and the code that uses it after.
 
-### Secrets
-
-Set these as repository secrets (Settings → Secrets and variables → Actions):
-
-| Secret | What it is |
-| --- | --- |
-| `SUPABASE_ACCESS_TOKEN` | A Supabase personal access token ([account tokens](https://supabase.com/dashboard/account/tokens)) |
-| `SUPABASE_DB_PASSWORD` | The production database password (Project settings → Database) |
-| `VERCEL_TOKEN` | A Vercel token with access to the `under-wraps` project ([account tokens](https://vercel.com/account/tokens)) |
-
-The Supabase project ref and the Vercel org and project IDs are in the workflow file: they're identifiers, not credentials.
+A migration that fails to apply leaves production's schema as it was, while the code may already be live. Check the Supabase integration's run after merging one (Supabase project → Integrations → GitHub), and fix it in a new pull request or apply it by hand (below).
 
 ### Apply a migration by hand
 
