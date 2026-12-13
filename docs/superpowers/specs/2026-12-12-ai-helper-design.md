@@ -106,9 +106,25 @@ Instead of a separate notes feature, each recipient gets one comment thread per 
   same ones, so the recipient's comments reach the group.)*
 - **Not an idea:** an About thread never appears among ideas, can't be decided, given, reordered,
   withdrawn or carried over, and doesn't count toward "how many ideas" anywhere.
-- **UI:** one row at the top of each recipient's ideas, e.g. "About Sarah · 3 comments", opening
-  the thread like an idea does. When you are the recipient, your thread says that the group sees
-  what you write here, and that you won't see what others write about you.
+- **UI on the event page: a gift tag on the person's band.** The About thread must look distinct
+  from ideas (it is not one) yet be impossible to miss. So it is not a row in the list: it hangs
+  as a white gift tag on the recipient's paper band, under their name pill, in the same tag shape
+  as the event banner (notched end, punched hole, slight tilt). The tag shows "About {name}", the
+  latest thing the recipient wrote (two lines at most) and the comment count, e.g. "6 comments ›".
+  With nothing yet it invites a start: "What's he into? Talk it over here, or ask @Helper for
+  ideas." The whole tag opens the About page. On the recipient's own wish list the tag reads
+  "About you" and shows only their own notes and count. *(Jason picked this over a row in the
+  list, a pill on the band, a quote card and tabs.)*
+- **UI of the About page:** built like a recipient's own idea page today. For the group: the
+  recipient's notes in yellow at the top ("From Sarah"), then the group's comments, which the
+  recipient can't see, a lock line saying so, the comment box, "Email me new comments", and a link
+  to last year's thread at the bottom. For the recipient: "About you", only their notes, a line
+  saying the group sees what they write and they won't see what others say, and the helper greyed
+  out in the @ list with the reason.
+- **Mockups:** `docs/superpowers/specs/assets/2026-12-12-about-thread-mockups.html` (the tag,
+  option D, and the alternatives) and `2026-12-12-about-page-mockups.html` (the About pages, the
+  helper intro card and AI badge; its event-page placements are superseded). Built from the app's
+  real CSS; "Helper" is a placeholder name.
 - **How to store it is the builder's call:** a special kind of idea row (cheapest, reuses comments
   as they are, but must be excluded from everything idea-specific) or a dedicated thread target for
   comments (cleaner). Either way, visibility goes through the same policy functions.
@@ -342,7 +358,7 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
 - Which Claude model, and API details: read the current docs.
 - Prompt wording, within the spirit of section 5.
 - How About threads are stored (special idea row or dedicated thread target).
-- Exact UI layout of the "About {name}" row, within the density preferences (two-line rows max,
+- Exact styling of the About tag and page, within the mockups and within the density preferences (two-line rows max,
   no redundant controls, check mobile first).
 
 ## Calls I made (check these)
