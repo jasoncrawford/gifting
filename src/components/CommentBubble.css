@@ -130,3 +130,28 @@
   text-underline-offset: 3px;
   cursor: pointer;
 }
+
+/* On a phone the author's edit and delete sit on the comment's first line, beside the name and time,
+   instead of taking a column of their own beside the text. */
+@media (max-width: 560px) {
+  .bubble-row {
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-areas: 'avatar bubble';
+    column-gap: 8px;
+  }
+  .bubble-tools {
+    grid-area: bubble;
+    justify-self: end;
+    position: relative;
+    margin: -12px -6px 0 0;
+  }
+  .bubble-row:has(.bubble-tools) .bubble-head {
+    padding-right: 92px;
+  }
+  .bubble-row:has(.bubble-tools) .bubble-note .bubble-head {
+    padding-right: 80px;
+  }
+  .bubble-row:has(.bubble-tools) .bubble-note ~ .bubble-tools {
+    margin: -4px 2px 0 0;
+  }
+}

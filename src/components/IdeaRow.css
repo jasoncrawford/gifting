@@ -17,12 +17,8 @@
   border-top: 0;
 }
 .list-row-plain {
-  grid-template-columns: minmax(0, 1fr) auto 32px;
-  grid-template-areas:
-    'title decision menu'
-    'preview decision menu'
-    'meta decision menu';
-  padding-left: 8px;
+  grid-template-columns: 0 minmax(0, 1fr) auto 32px;
+  padding-left: 4px;
 }
 /* The grip, the menu and the decision are each a full 44px to tap, centered on the title's line; what
    doesn't fit their narrow columns reaches into the space around them. */
@@ -80,12 +76,27 @@
   grid-area: preview;
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: 5px;
   min-width: 0;
   margin-top: 1px;
   color: var(--ink-muted);
   font-size: var(--text-sm);
   line-height: 20px;
+}
+/* The decision's place at the start of the line under the title, used only in a narrow list. */
+.list-row-decision-inline {
+  display: none;
+}
+.list-row-about,
+.list-row-sep {
+  flex: none;
+}
+.list-row-comment {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
 }
 .list-row-preview-text {
   flex: 0 1 auto;
@@ -150,33 +161,95 @@
   }
 }
 
-/* A narrow list keeps the decision on the title's line; a yes says only "Yes" there, and the idea's
-   page says who is giving it. */
+/* A narrow list gives the title the whole row. The decision leads the line under it (a yes says only
+   "Yes" there; the idea's page says who is giving it), then where the idea came from and the first
+   comment, all in one run of text that wraps, up to three lines, rather than cutting the comment off
+   after a few words. A row with nothing under its title keeps the decision beside it. */
 @container idea-list (max-width: 460px) {
   .list-row {
     grid-template-areas:
       'grip title decision menu'
-      'grip preview preview menu'
-      'grip meta meta menu';
+      'grip preview preview preview'
+      'grip meta meta meta';
   }
-  .list-row-plain {
-    grid-template-areas:
-      'title decision menu'
-      'preview preview menu'
-      'meta meta menu';
+  .list-row:has(.list-row-preview) .list-row-decision {
+    display: none;
+  }
+  .list-row-preview {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 3;
+    line-clamp: 3;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+  }
+  .list-row-decision-inline {
+    display: inline;
+    margin-right: 6px;
+  }
+  /* Here an undecided idea's pill doesn't wait to be pointed at: an empty gap would lead the line. */
+  .list-row .list-row-decision-inline .pill-button:has(.pill) {
+    opacity: 1;
+  }
+  /* The pill is taller than the line; the extra reaches past it rather than spreading the lines. */
+  .list-row-decision-inline .pill-button,
+  .list-row-decision-inline > .pill {
+    display: inline-flex;
+    vertical-align: middle;
+    margin: -12px 0;
+  }
+  .list-row-decision-inline > .pill {
+    margin: -3px 0;
+  }
+  .list-row-decision-inline .pill {
+    min-height: 22px;
+    padding: 1px 8px;
+  }
+  /* A quiet decision still needs an edge here, or it reads as the start of the words after it. */
+  .list-row-decision-inline .pill-considering,
+  .list-row-decision-inline .pill-no {
+    background: var(--calm);
+  }
+  .list-row-sep {
+    margin: 0 4px;
+  }
+  .list-row-comment,
+  .list-row-preview-text {
+    display: inline;
+    white-space: normal;
+  }
+  /* The count rides on the comment's last word, never on a line of its own: a word joiner before it
+     forbids the break. */
+  .list-row-count {
+    display: inline;
+    white-space: nowrap;
+  }
+  .list-row-count::before {
+    content: '\2060';
+  }
+  .list-row-count svg {
+    margin: 0 3px 0 8px;
+    vertical-align: -1px;
   }
   .list-row-decision {
     max-width: 120px;
   }
-  .list-row-decision .pill-givers {
+  .list-row-decision .pill-givers,
+  .list-row-decision-inline .pill-givers {
     display: none;
   }
 }
 
-/* A touch screen always shows the grip, so it is drawn faintly. */
+/* A touch screen always shows the grip, so it is drawn faintly. An undecided idea says nothing about
+   its decision there: considering is where every idea starts, and the words would only crowd the
+   title. A yes or a no still shows, and the idea's page sets any decision. */
 @media not ((hover: hover) and (pointer: fine)) {
   .list-row .grip {
     color: color-mix(in srgb, var(--ink-muted) 55%, transparent);
+  }
+  .list-row-decision:has(.pill-considering),
+  .list-row-decision-inline:has(.pill-considering) {
+    display: none;
   }
 }
 
