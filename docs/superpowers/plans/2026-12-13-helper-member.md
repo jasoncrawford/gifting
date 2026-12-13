@@ -14,7 +14,7 @@
 
 - `PersonRef` gains `isHelper`, as the overview says. The overview's `canDelete(viewerId, idea, eventCreatorId, suggesterIsHelper)` is kept, but its last parameter is required, so every caller (`server/models/idea.ts:179`, `:215`, `server/routes/ideas.ts:232`) passes it.
 - `canTag`'s `tagged` gains `isHelper`, as the overview says. Its callers (`Comment.taggable`, `Comment.checkedTags`) pass it.
-- Only the event's creator can remove members today (`server/routes/events.ts:614`), so "anyone who can remove members can remove the helper" means the creator. The banner shows "Remove it from this event" to the creator only. Others see a line saying the creator can remove it.
+- Only the event's creator can remove members today (`server/routes/events.ts:614`), so "anyone who can remove members can remove the helper" means the creator. The banner shows "Remove it from this event" only to someone who can remove members, decided by the same check as the remove-member route and sent as `EventDetail.helper.canRemove`. Everyone else sees no remove link and no line about it. *(Jason's call.)*
 - `Taggable` (client, `src/lib/idea.ts:31`) gains `reason: 'cant_see' | 'helper' | null` so the mention menu can give the helper its own reason. `MentionMenu`'s `reason` prop becomes per-person.
 
 ## Global Constraints
@@ -22,7 +22,8 @@
 - The helper's name lives in its `people` row (no env var). The migration inserts it as `'Helper'`, a placeholder until Jason picks the name. Changing it later is one `update people`.
 - AI badge text: `AI`. It appears wherever the helper's name appears: comment author, idea "from" line, people panel, mention menu, intro card.
 - Create-event note, verbatim: `{name}, an AI helper, will join to suggest and research ideas. You can remove it from the People list.`
-- Intro banner text, verbatim: `Meet {name}, an AI helper. It suggests and researches ideas for everyone here, and you can @mention it. It's an AI service that reads this event's ideas and comments.` Buttons: `Got it`; creator only: `Remove it from this event`; others: `{creator} can remove it from the People list.`
+- Intro banner text, verbatim: `Meet {name}, an AI helper. It suggests and researches ideas for everyone here, and you can @mention it. It's an AI service that reads this event's ideas and comments.` Buttons: `Got it`; and `Remove it from this event` only when `canRemove`.
+- Settings section, verbatim (only when there is a helper): **About {name}, the AI helper.** {name} is an AI that joins your events to suggest and research gift ideas. To do that, it sends the event's ideas and comments, with first names only, to an AI service (Anthropic). It never sees email addresses or photos, and nothing is sent from an event it has been removed from. Whoever can remove people from an event can remove {name}.
 - Mention-menu reason for the helper, verbatim: `{name} helps the group with ideas for you, so it can't reply here.`
 - The helper is never a recipient (`gets_gifts` is never true for it), never a giver, never gets email, never edits or deletes anything itself.
 - Display names go through `useNames()` / `Person.labelsOn`, never `.name`.
@@ -489,13 +490,14 @@ git commit -m "Show the helper with an AI badge and its own avatar"
 
 **Interfaces:**
 - Consumes: `helper_intro_dismissals` (Task 1).
-- Produces: `EventDetail.helper: { personId: string; introDismissed: boolean } | null` (null when the helper is not a current member). `POST /api/events/:id/helper-intro/dismiss` → `{ ok: true }`, idempotent, for any current participant. The create-event page reads the helper's name from a new field `GET /api/account` → `helperName: string | null` (null when no helper row).
+- Produces: `EventDetail.helper: { personId: string; introDismissed: boolean; canRemove: boolean } | null` (null when the helper is not a current member). `POST /api/events/:id/helper-intro/dismiss` → `{ ok: true }`, idempotent, for any current participant. The create-event page reads the helper's name from a new field `GET /api/account` → `helperName: string | null` (null when no helper row).
 
 - [ ] **Step 1: Write the failing server tests**
 
 ```ts
 it('reports the helper and whether this person dismissed its intro', async () => {
-  expect((await getEvent(alice, eventId)).helper).toEqual({ personId: helper.id, introDismissed: false })
+  expect((await getEvent(alice, eventId)).helper).toEqual({ personId: helper.id, introDismissed: false, canRemove: false })
+  expect((await getEvent(creator, eventId)).helper.canRemove).toBe(true)
   await dismiss(alice, eventId)
   expect((await getEvent(alice, eventId)).helper.introDismissed).toBe(true)
   expect((await getEvent(bob, eventId)).helper.introDismissed).toBe(false)
@@ -513,10 +515,11 @@ Expected: FAIL.
 
 - [ ] **Step 3: Implement the server side**, then the UI:
   - `CreateEvent`: one line under the people list with the Global Constraints text (only when `helperName` is not null).
-  - `HelperIntro`: the card from the mockup (helper avatar, the banner text, `Got it`, and the creator's remove link or the others' line). `Got it` calls dismiss and hides the card at once. The remove link calls the existing remove-member request, with no extra confirmation.
+  - `HelperIntro`: the card from the mockup (helper avatar, the banner text, `Got it`, and the remove link only when `helper.canRemove`). `Got it` calls dismiss and hides the card at once. The remove link calls the existing remove-member request, with no extra confirmation.
+  - `src/pages/Settings.tsx`: an "About {name}, the AI helper" section with the Global Constraints text, shown only when `helperName` is not null.
   - No email is sent about any of this.
 
-- [ ] **Step 4: Write and run e2e checks:** creating an event shows the note; the event page shows the intro; `Got it` hides it and it stays hidden after reload; the creator's "Remove it from this event" removes the helper from the People panel. Check at phone width.
+- [ ] **Step 4: Write and run e2e checks:** creating an event shows the note; the event page shows the intro; `Got it` hides it and it stays hidden after reload; the creator's "Remove it from this event" removes the helper from the People panel; a non-creator sees no remove link; Settings shows the helper section only when there is a helper. Check at phone width.
 
 Run: `npm run test:e2e -- tests/e2e/create-event.spec.ts tests/e2e/event.spec.ts`
 Expected: PASS.

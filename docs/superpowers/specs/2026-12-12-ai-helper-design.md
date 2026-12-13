@@ -100,10 +100,10 @@ Instead of a separate notes feature, each recipient gets one comment thread per 
   still look at last year's thread from the past occurrence.
 - **Not across events.** A Christmas thread never reaches a birthday event: the groups can differ,
   and carrying it across would leak.
-- **Notifications:** a comment in an About thread notifies the same people a comment on that
-  recipient's own idea would, which makes it the way to tell the group something about a recipient.
-  *(My call: the builder should check today's subscription rules for self-added ideas and use the
-  same ones, so the recipient's comments reach the group.)*
+- **Notifications: the same rules as a recipient's own idea.** The recipient's notes reach the
+  group in the daily digest, not as immediate emails. Commenting in a thread (or being tagged)
+  subscribes you to its later comments by email, until you unsubscribe. The recipient never gets
+  email about the group's comments. *(Jason's call.)*
 - **Not an idea:** an About thread never appears among ideas, can't be decided, given, reordered,
   withdrawn or carried over, and doesn't count toward "how many ideas" anywhere.
 - **UI on the event page: a gift tag on the person's band.** The About thread must look distinct
@@ -287,7 +287,8 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
   Search queries are recorded in the run record (section 8), so this can be checked.
 - **Removing the helper from an event** stops anything from that event being sent.
 - **Disclosure:** the intro note and banner say the helper is an AI service that reads the
-  event's ideas and comments. Update the privacy policy to say so too.
+  event's ideas and comments. A short "About {name}, the AI helper" section on the Settings page
+  says what is sent and to whom. No formal privacy policy for now. *(Jason's call.)*
 - **Before launch:** confirm the provider's current data-retention and no-training terms for API
   use.
 

@@ -136,8 +136,9 @@ above disagree, the plan wins; each plan lists its deviations at the top.
   one not created yet. Title and email subject are stored as "About {label}". The server has no
   idea carry-over, so there is nothing to exclude. `IdeaContext.previousAbout` links last year's
   thread. `Person.mergeInto` is fixed for the new unique index.
-- **Plan 2:** `canDelete` takes a required `suggesterIsHelper`. Only an event's creator can remove
-  members today, so only they see the banner's remove link. `Taggable` gains
+- **Plan 2:** `canDelete` takes a required `suggesterIsHelper`. Only someone who can remove members
+  (the creator today) sees the banner's remove link (`EventDetail.helper.canRemove`); others see
+  nothing about removing it. Settings gets an "About {name}, the AI helper" section. `Taggable` gains
   `reason: 'cant_see' | 'helper' | null`. `GET /api/account` gains `helperName`. The helper is
   kept out of contacts and can't be renamed or given a photo by others.
 - **Plan 3:** `buildContext` returns `{ view: HelperView; refs: Refs }`. The agent sees only
@@ -146,8 +147,8 @@ above disagree, the plan wins; each plan lists its deviations at the top.
   creation moves into `Idea.add(ctx, …)` so the route and the helper share it. The mention fast
   path hands off to the 300 s function by an authorized `afterResponse` fetch.
 - **Plan 4:** uses Plan 3's `view`, refs and `TraceEntry`; `server/helper/trace.ts` adds the
-  readers `urlsSeen` and `searchQueries`. The agent is built by `createClaudeAgent`. The app has no
-  privacy policy, so updating one is an open item on the launch checklist.
+  readers `urlsSeen` and `searchQueries`. The agent is built by `createClaudeAgent`. No formal privacy
+  policy for now (Jason's call); the Settings section is the disclosure.
 - **Plan 5:** scenarios hold a `HelperView` and gain `notes` and `allowShortReply`.
 
 ## Issues

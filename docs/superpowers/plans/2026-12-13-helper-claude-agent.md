@@ -17,7 +17,7 @@
 - **Trace types come from Plan 3.** `TraceEntry = { kind: 'thinking' | 'search' | 'fetch' | 'tool_call' | 'text' | 'error' | 'refusal'; at: string; data: unknown }`. This plan only fixes the `data` shapes it writes (Task 3) and adds the readers `urlsSeen(trace)` and `searchQueries(trace)` in `server/helper/trace.ts`, which Plan 5 uses.
 - **Deadline error is Plan 3's `DeadlineError`.** This plan adds only `TurnLimitExceeded`.
 - **About thread ref:** uses Plan 3's `HelperView.recipients[].aboutRef` (added to Plan 3 after review) so the helper can reply in an About thread.
-- The spec asks to update the privacy policy, but the app has none (`grep -ri privacy src` finds nothing). Task 7 puts that on the launch checklist as an open item for Jason instead of inventing a policy page.
+- Disclosure: no privacy policy (Jason's call); Plan 2 adds an "About {name}, the AI helper" section to Settings. Task 7 checks it is accurate.
 
 ## Global Constraints
 
@@ -524,7 +524,7 @@ git commit -m "Add helper:try for one real check-in against a local event"
 
 - [ ] **Step 1: Write the checklist** with these items, each unchecked:
   - Confirm Anthropic's current data-retention and no-training terms for API use, and record the date and the link (spec §7).
-  - The app has no privacy policy page. Decide with Jason whether to add one that says the helper is an AI service that reads the event's ideas and comments; until then, the intro note and banner (Plan 2) are the disclosure.
+  - Check the Settings section "About {name}, the AI helper" (Plan 2) still matches what is sent.
   - Confirm current prices for `claude-opus-5-5` and web search and update `server/helper/pricing.ts`.
   - Set `ANTHROPIC_API_KEY`, `HELPER_EVENT_DAILY_USD` and `HELPER_DAILY_USD` in Vercel; leave `HELPER_ENABLED=false` until the evals (Plan 5) have a baseline Jason is happy with.
   - Choose the helper's name and avatar; put the name in `0019_helper_launch.sql`.
