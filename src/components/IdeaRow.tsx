@@ -61,24 +61,28 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
       <RowTitle idea={idea} renaming={renaming && canRename} onSave={onRename} onDone={done} onGone={onGone} />
       {(about || first) && (
         <div className="list-row-preview">
-          <p className="list-row-preview-text">
-            {about && <span className={idea.isOwn ? 'list-row-about tag tag-own' : 'list-row-about'}>{about}</span>}
-            {about && first && <span aria-hidden="true"> · </span>}
-            {first && (
-              <>
+          {about && <span className={idea.isOwn ? 'list-row-about tag tag-own' : 'list-row-about'}>{about}</span>}
+          {about && first && (
+            <span className="list-row-sep" aria-hidden="true">
+              ·
+            </span>
+          )}
+          {first && (
+            <span className="list-row-comment">
+              <span className="list-row-preview-text">
                 <b>{firstBy}:</b> {previewText(first)}
-              </>
-            )}
-          </p>
-          {idea.commentCount > 1 && (
-            <span className="list-row-count">
-              <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v6a1.5 1.5 0 0 1-1.5 1.5H6l-3.5 3V3.5z" />
-              </svg>
-              <span>
-                {idea.commentCount}
-                <span className="visually-hidden">{comments(idea.commentCount)}</span>
               </span>
+              {idea.commentCount > 1 && (
+                <span className="list-row-count">
+                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                    <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v6a1.5 1.5 0 0 1-1.5 1.5H6l-3.5 3V3.5z" />
+                  </svg>
+                  <span>
+                    {idea.commentCount}
+                    <span className="visually-hidden">{comments(idea.commentCount)}</span>
+                  </span>
+                </span>
+              )}
             </span>
           )}
         </div>
