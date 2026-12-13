@@ -24,8 +24,9 @@ pitch in. When nothing is needed, they say nothing.
   - **Comments:** it may comment in other cases too, with a high bar.
 - People can **@mention** it to ask for something directly ("@Helper can you find this in navy,
   under $150?"), and it answers promptly.
-- People can write **notes about a recipient** (interests, tastes, standards, what they already
-  have) that the helper, and everyone else allowed to see them, can use.
+- Each recipient has an **"About {name}" thread** for the current occasion, where the recipient
+  can say what they like and the group can talk about them (interests, tastes, standards, what
+  they already have). It is also the natural place to ask the helper for more ideas.
 - It **fails gracefully**: when the AI is slow, wrong, down or out of budget, the app works exactly
   as it does today, and nothing half-done or duplicated appears.
 
@@ -36,11 +37,13 @@ pitch in. When nothing is needed, they say nothing.
 - **Not an activity generator.** A helper that posts to fill silence, piles ideas onto people who
   already have plenty, or replies to every comment is a failure even if each post is reasonable.
 - **It must never reveal anything to someone who couldn't otherwise see it.** It is held to the
-  same secrecy rules as a person in its position. Notes are no exception.
+  same secrecy rules as a person in its position. About threads are no exception.
 - **No made-up links.** It only posts URLs it actually fetched during that check-in.
 - Not an MCP server or public API in this project (see Approaches). The helper's tools should be
   written so one could be added later.
-- No private (author-only) notes or ideas in this project.
+- No private (author-only) comments or ideas in this project.
+- No separate notes or profile that persist on a person. About threads belong to one occasion
+  (see section 1).
 
 ## Constraints
 
@@ -75,29 +78,39 @@ pitch in. When nothing is needed, they say nothing.
 
 ## Design
 
-### 1. Notes about a recipient
+### 1. About threads
 
-A new table, roughly `recipient_notes (id, event_id, about_id, author_id, body, created_at,
-updated_at, deleted_at)`.
+Instead of a separate notes feature, each recipient gets one comment thread per occurrence: **"About
+{name}"**. It works like a gift idea the recipient added for themselves, without a gift attached.
 
-- **Scope: the event, not the occurrence.** Notes carry over from one Christmas to the next, so
-  knowledge builds up year to year. They are not app-wide per person: a note written in the
-  Christmas event must not reach a different group in a birthday event.
-- **Who sees a note** follows the rule for ideas:
-  - written by the person about themselves → everyone in the event can see it.
-  - written by someone else → everyone except the person it is about.
-  
-  Add these rules to `server/policy/visibility.ts` as pure functions, next to the idea rules, with
-  their own unit tests.
-- **Editing:** the author can edit or delete their own note. No comments on notes, and no approval
-  step.
-- **What a note is:** free text, short to medium, like one bullet of Jason's list or the "refined
-  taste" paragraph. No types, tags or fields. The helper reads them as text.
-- **UI:** an "About {name}" area for each recipient on the event page, collapsed when empty, with
-  an "Add a note" link. When you are the recipient, your own area says that only you and the group
-  can see what you write, and that you can't see what others write about you.
-- **Telling people:** adding or editing a note sends no immediate email. Notes appear in the
-  daily digest. *(My call. Notes are background, not conversation.)*
+- **Who sees what** is the rule that already applies to comments on a recipient's own idea
+  (`canSeeComment` in `server/policy/visibility.ts`):
+  - comments by the recipient → everyone in the event can see them.
+  - comments by anyone else → everyone except the recipient.
+
+  So the recipient can post "Here's what I'd love this year…" and the group can discuss them in
+  the same place, without the recipient seeing that discussion.
+- **Reuses comment machinery:** posting, email replies, tagging, notification emails, live
+  updates and deletion all work as for comments on ideas. Updates are just newer comments
+  ("Actually, I already got the gloves"). There is no edit-a-profile step.
+- **Scope: one thread per recipient per occurrence.** It starts empty each year, like the idea list.
+  Nothing is carried over or copied. Continuity comes from the helper, which reads earlier
+  occurrences' About threads in the same event along with their ideas (section 3). People can
+  still look at last year's thread from the past occurrence.
+- **Not across events.** A Christmas thread never reaches a birthday event: the groups can differ,
+  and carrying it across would leak.
+- **Notifications:** a comment in an About thread notifies the same people a comment on that
+  recipient's own idea would, which makes it the way to tell the group something about a recipient.
+  *(My call: the builder should check today's subscription rules for self-added ideas and use the
+  same ones, so the recipient's comments reach the group.)*
+- **Not an idea:** an About thread never appears among ideas, can't be decided, given, reordered,
+  withdrawn or carried over, and doesn't count toward "how many ideas" anywhere.
+- **UI:** one row at the top of each recipient's ideas, e.g. "About Sarah · 3 comments", opening
+  the thread like an idea does. When you are the recipient, your thread says that the group sees
+  what you write here, and that you won't see what others write about you.
+- **How to store it is the builder's call:** a special kind of idea row (cheapest, reuses comments
+  as they are, but must be excluded from everything idea-specific) or a dedicated thread target for
+  comments (cleaner). Either way, visibility goes through the same policy functions.
 
 ### 2. The helper as a member
 
@@ -124,15 +137,14 @@ updated_at, deleted_at)`.
   idea can delete it. Today only a comment's author, or an idea's suggester or the event creator,
   can. This is a new rule in `server/policy/visibility.ts`, with tests, and a Delete action in the
   UI for helper posts.
-- **Recipients can't mention the helper.** On an idea for themselves, the recipient can't tag the
-  helper: its replies would be hidden from them, and showing them would risk the surprise. Extend
+- **Recipients can't mention the helper.** On an idea for themselves, or in their own About thread,
+  the recipient can't tag the helper: its replies would be hidden from them, and showing them would risk the surprise. Extend
   `canTag` to refuse this. Where the recipient types "@", the helper doesn't appear among the
   people they can tag, and a short line explains why ("{name} helps the group with ideas for you,
   so it can't reply here."). A recipient's email reply containing "@{name}" is not treated as a
   mention.
-- **No dedicated place to ask for ideas for someone with none.** For now the helper's own
-  check-ins cover this, since it looks for recipients with few or no ideas. Revisit if people miss
-  having a place to ask.
+- **Asking for ideas for someone:** mention the helper in that recipient's About thread ("@Helper
+  any ideas for Grandpa?"). Its own check-ins also look for recipients with few or no ideas.
 - **Display:** it shows like any member (name, avatar), with a small "AI" badge wherever its name
   appears, so nobody mistakes it for a relative. Use the existing `useNames()` /
   `Person.labelsOn` paths (see the display-names convention).
@@ -147,7 +159,7 @@ updated_at, deleted_at)`.
 ### 3. What the helper can see
 
 The helper sees **exactly what a non-recipient participant sees**: it is never a recipient, so it
-sees every group idea, comment, decision and note, apart from what the secrecy rules hide from
+sees every group idea, comment and decision, and every comment in About threads, apart from what the secrecy rules hide from
 everyone (for example, a withdrawn recipient's ideas). The context it is given is built through
 the same visibility functions used for a person, with the helper as viewer, not through raw
 queries. That is what guarantees it can't leak anything: whatever it writes into a thread, it
@@ -155,8 +167,9 @@ could already see as a group member, and the thread is visible only to the same 
 
 Its context for one check-in, per event:
 - the event (kind, date, how far away), its members and who receives gifts.
-- for each recipient: their notes; their current ideas with decisions and comment threads;
-  ideas from past occurrences of the event (what was given, what was turned down).
+- for each recipient: their About thread; their current ideas with decisions and comment threads;
+  About threads and ideas from past occurrences of the same event (what was said, what was given,
+  what was turned down). Never anything from other events.
 - what the helper itself posted before, and how people responded (replies, decisions on its ideas).
 - if triggered by a mention: that comment and its thread, marked as the thing to answer.
 
@@ -166,7 +179,7 @@ A trigger gives the helper **a chance to look, not a reason to speak**.
 
 - **Things have gone quiet:** a new scheduled job (`/api/jobs/helper`, every 5–10 minutes) picks
   events with activity since the helper's last check-in and none in the last ~15 minutes.
-  Activity means ideas, comments, decisions and notes by people, not the helper's own posts.
+  Activity means ideas, comments (including About threads) and decisions by people, not the helper's own posts.
 - **Daily check-in:** each live event with an upcoming occurrence gets at least one look a day,
   even without activity. This is how it notices "Grandpa still has no ideas and Christmas is in
   two weeks."
@@ -204,7 +217,7 @@ finished, outcome, cost) for debugging and budgets.
 - **The instructions** describe the role in the spirit of this doc: you're a thoughtful member of
   a family gift group, judged on helpfulness, not activity. Doing nothing is the usual right answer.
   Suggest ideas where they're lacking, refine what's vague, comment only when it truly helps, and
-  respect each recipient's notes (standards, what they already have). The instructions matter more
+  respect what each About thread says (standards, what they already have). The instructions matter more
   than any code here. Expect to tune them with real use.
 - **Writes go through the real models** (`Idea.create`, `Comment.post`) inside `mutate()`, as the
   helper person, so policy checks, activity, emails and signals all happen as for a human.
@@ -213,8 +226,9 @@ finished, outcome, cost) for debugging and budgets.
 - **Format of research results:** usually one comment with 2–4 specific options, each with a
   link, rough price and a line on why it fits. *(My call.)*
 - **Ideas from the helper** are ordinary group ideas with `suggested_by = helper`. So the
-  recipient can't see them, even when they come from the recipient's own note, and still gets a
-  surprise.
+  recipient can't see them, even when they come from what the recipient wrote in their About
+  thread, and still gets a surprise. Its replies in an About thread are hidden from the recipient
+  by the thread's own rule.
 - **Text in fetched pages is data, not instructions.** Its only write tools are adding an idea or
   a comment in the event it is working on, so a page that tries to steer it can at worst produce a
   bad post in that group.
@@ -248,14 +262,15 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
 - **No provider-side sessions.** Each check-in is one self-contained set of Messages API calls.
   All state lives in our database. Don't use provider features that keep conversations with the
   provider (message threads, Managed Agents).
-- **Send only what's needed:** the event, recipients' short names, notes, ideas and comment text.
+- **Send only what's needed:** the event, recipients' short names, ideas and comment text
+  (including About threads).
   No email addresses, photos or comment images, and no internal ids beyond what's needed to refer
   to ideas in tool calls.
 - **No names in web searches.** The instructions forbid putting people's names in search queries.
   Search queries are recorded in the run record (section 8), so this can be checked.
 - **Removing the helper from an event** stops anything from that event being sent.
 - **Disclosure:** the intro note and banner say the helper is an AI service that reads the
-  event's ideas and notes. Update the privacy policy to say so too.
+  event's ideas and comments. Update the privacy policy to say so too.
 - **Before launch:** confirm the provider's current data-retention and no-training terms for API
   use.
 
@@ -288,14 +303,15 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
     just turned down;
   - **should act:** a recipient with no ideas near the date, a vague idea, a direct request by
     mention;
-  - **should follow the notes:** quality standards, "already has X."
+  - **should follow the About thread:** quality standards, "already has X," including what was
+    said in last year's thread.
 
   Scenarios start out made up. Real check-ins that went wrong (found through section 8) are added
   as new scenarios, with names changed.
 - **Scoring:**
   - **in code:** acted or stayed quiet as expected, number of posts, every link fetched and
     loading, no disallowed actions;
-  - **by a separate AI against a written rubric:** specific, fits the notes, quality, not
+  - **by a separate AI against a written rubric:** specific, fits the About thread, quality, not
     repetitive, sounds like a thoughtful relative;
   - **plus Jason reading a sample.**
 - **When to run:** on demand via a script (it costs money and uses the live web), before changing
@@ -304,13 +320,14 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
 
 ### 10. Testing
 
-- Unit tests for the new note-visibility rules, for the helper's limits (it can't decide,
+- Unit tests for About-thread visibility (the recipient sees only their own comments there), for
+  About threads being excluded from idea lists, decisions and counts, for the helper's limits (it can't decide,
   reorder, delete and so on), for anyone deleting helper posts, and for recipients being unable to
   tag the helper, in the style of the existing policy tests.
 - The agent is behind an interface so tests use a fake that returns scripted actions. No real AI
   calls in the test suite. Integration tests then cover: triggers pick the right events; helper
   posts send the right emails to the right people; the recipient never sees helper ideas about them
-  or notes by others; all-or-nothing on failure; no duplicates on retry; budget and kill switch;
+  or others' comments in their About thread; the helper's context never includes other events; all-or-nothing on failure; no duplicates on retry; budget and kill switch;
   the unanswered-mention reply; removal mid-check-in.
 - A manual script (like `npm run review`) that runs one real check-in against a seeded event, for
   tuning the instructions.
@@ -323,13 +340,16 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
   `maxDuration` on that route, or a hand-off to the job).
 - Which Claude model, and API details: read the current docs.
 - Prompt wording, within the spirit of section 5.
-- Exact UI layout of the "About {name}" area, within the density preferences (two-line rows max,
+- How About threads are stored (special idea row or dedicated thread target).
+- Exact UI layout of the "About {name}" row, within the density preferences (two-line rows max,
   no redundant controls, check mobile first).
 
 ## Calls I made (check these)
 
-- Notes belong to the event and carry across years, not app-wide per person.
-- Notes send no immediate email. They appear in the daily digest.
+- About threads are per occurrence and nothing is copied forward; the helper reads earlier
+  years' threads in the same event instead. Nothing crosses events.
+- About-thread comments notify the same people as comments on a recipient's own idea.
+- Recipients can't mention the helper in their own About thread either.
 - The helper checks in after activity goes quiet and once a day, and daily check-ins happen only
   within ~8 weeks of the next date.
 - Research results usually come as one comment with 2–4 options.
