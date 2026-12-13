@@ -43,6 +43,20 @@ describe('what Vercel can run', () => {
   })
 })
 
+describe('production deploys', () => {
+  it("leave main to Vercel's Git integration", async () => {
+    const vercel = JSON.parse(await read('vercel.json'))
+    expect(vercel.git?.deploymentEnabled?.main).not.toBe(false)
+  })
+
+  it("give Supabase's GitHub integration migrations only: no config or seed data for production", async () => {
+    // A [remotes] section is what lets the integration push config.toml (localhost auth URLs and all) to a project.
+    const config = await read('supabase/config.toml')
+    expect(config).not.toMatch(/^\[remotes/m)
+    expect(config).toMatch(/^\[db\.seed\]\s*(?:#.*\s*)*enabled = false/m)
+  })
+})
+
 describe('CI', () => {
   it('builds, on pull requests to main, with room to finish', async () => {
     const ci = await read('.github/workflows/test.yml')
