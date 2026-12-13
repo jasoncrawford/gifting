@@ -27,6 +27,8 @@
   background: transparent;
   color: var(--ink-muted);
   vertical-align: text-bottom;
+  /* Tappable at full size without making its line taller than the title's. */
+  margin-block: -10px;
   cursor: pointer;
 }
 .idea-title-pencil:hover {

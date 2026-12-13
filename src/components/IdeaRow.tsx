@@ -38,7 +38,7 @@ export const rowClass = (sunk: boolean, handle: ReactNode) =>
   ['list-row', sunk && 'list-row-sunk', handle === null && 'list-row-plain'].filter(Boolean).join(' ')
 
 // One idea for someone else: the title, and under it where it came from and the first comment, on the left; the group's decision and
-// the menu on the right.
+// the menu on the right. In a narrow list the decision moves to the start of the line under the title.
 export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onRename, onDeleted, onGone }: Props) {
   const { renaming, start, done, menuButton } = useRenaming()
   const canRename = !readOnly && idea.canRename
@@ -55,36 +55,43 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
       : suggester !== 'you'
         ? `from ${suggester}`
         : null
+  const pill = <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map(label)} onCycle={readOnly ? undefined : onCycle} />
   return (
     <div className={rowClass(idea.sunk, handle)} data-idea-id={idea.id}>
       {handle !== null && <div className="list-row-grip">{handle}</div>}
       <RowTitle idea={idea} renaming={renaming && canRename} onSave={onRename} onDone={done} onGone={onGone} />
       {(about || first) && (
         <div className="list-row-preview">
-          <p className="list-row-preview-text">
-            {about && <span className={idea.isOwn ? 'list-row-about tag tag-own' : 'list-row-about'}>{about}</span>}
-            {about && first && <span aria-hidden="true"> · </span>}
-            {first && (
-              <>
+          {/* On a phone the decision leads this line, so the title has the row; elsewhere it has a column of its own. */}
+          <span className="list-row-decision-inline">{pill}</span>
+          {about && <span className={idea.isOwn ? 'list-row-about tag tag-own' : 'list-row-about'}>{about}</span>}
+          {about && first && (
+            <span className="list-row-sep" aria-hidden="true">
+              ·
+            </span>
+          )}
+          {first && (
+            <span className="list-row-comment">
+              <span className="list-row-preview-text">
                 <b>{firstBy}:</b> {previewText(first)}
-              </>
-            )}
-          </p>
-          {idea.commentCount > 1 && (
-            <span className="list-row-count">
-              <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
-                <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v6a1.5 1.5 0 0 1-1.5 1.5H6l-3.5 3V3.5z" />
-              </svg>
-              <span>
-                {idea.commentCount}
-                <span className="visually-hidden">{comments(idea.commentCount)}</span>
               </span>
+              {idea.commentCount > 1 && (
+                <span className="list-row-count">
+                  <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round">
+                    <path d="M2 3.5A1.5 1.5 0 0 1 3.5 2h9A1.5 1.5 0 0 1 14 3.5v6a1.5 1.5 0 0 1-1.5 1.5H6l-3.5 3V3.5z" />
+                  </svg>
+                  <span>
+                    {idea.commentCount}
+                    <span className="visually-hidden">{comments(idea.commentCount)}</span>
+                  </span>
+                </span>
+              )}
             </span>
           )}
         </div>
       )}
       <div className="list-row-decision">
-        <DecisionPill title={idea.title} decision={idea.decision} givers={idea.givers.map(label)} onCycle={readOnly ? undefined : onCycle} />
+        {pill}
       </div>
       <div className="list-row-menu">
         {!readOnly && !renaming && (

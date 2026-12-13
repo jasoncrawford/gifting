@@ -549,7 +549,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByRole('button', { name: /^Reorder/ })).toHaveCount(0)
       await expect(page.getByRole('button', { name: /^Decision/ })).toHaveCount(0)
       await expect(page.getByRole('button', { name: 'Invite someone' })).toHaveCount(0)
-      await expect(ruth.getByText('Considering').first()).toBeVisible()
+      await expect(ruth.getByText('Considering').filter({ visible: true }).first()).toBeVisible()
       await expectNoHorizontalScroll(page)
 
       // Not an occurrence of this event, and not an event: the standard not-found page.
@@ -904,4 +904,41 @@ test('people go by their first names, with a last initial where two would look a
   await page.goto(`/ideas/${f.ideas.scarfForPriya.id}`)
   await expect(page.getByText('For Priya, suggested by Alex S.')).toBeVisible()
   await expect(page.getByRole('article', { name: 'Alex S.' }).first()).toBeVisible()
+})
+
+// A phone: the title has the whole row, a decision leads the line under it, and an undecided idea says nothing there.
+test('on a phone, a yes leads the line under the title and an undecided idea shows no decision', async ({ browser }) => {
+  const f = await seed('christmas')
+  await quiet(f.people.sam)
+  const context = await browser.newContext({ baseURL: WEB, viewport: { width: 360, height: 740 }, isMobile: true, hasTouch: true })
+  const page = await context.newPage()
+  await open(page, f.people.sam, `/events/${f.eventId}`)
+
+  const puzzle = rowIn(card(page, 'Ruth'), 'Jigsaw puzzle')
+  await expect(puzzle.getByText('from Walt', { exact: true })).toBeVisible()
+  await expect(puzzle.getByRole('button', { name: /^Decision/ })).toHaveCount(0)
+
+  const scarf = rowIn(card(page, 'Priya'), 'Wool scarf')
+  const pill = scarf.getByRole('button', { name: /^Decision/ })
+  await expect(pill).toHaveCount(1)
+  // Only "Yes" here; the idea's page says who is giving it.
+  await expect(pill).toHaveText(/^Yes/)
+  await expect(pill.locator('.pill-givers')).toBeHidden()
+  const [title, yes, from] = await Promise.all([
+    scarf.getByRole('link', { name: 'Wool scarf' }).boundingBox(),
+    pill.boundingBox(),
+    scarf.getByText('from Alex', { exact: true }).boundingBox(),
+  ])
+  // Under the title, starting where it starts, with where it came from after it on the same line.
+  expect(yes!.y).toBeGreaterThan(title!.y + title!.height / 2)
+  expect(Math.abs(yes!.x - title!.x)).toBeLessThan(2)
+  expect(from!.x).toBeGreaterThan(yes!.x + yes!.width)
+  expect(Math.abs(from!.y + from!.height / 2 - (yes!.y + yes!.height / 2))).toBeLessThan(4)
+
+  // Still a 44px target, and tapping it still moves the decision on.
+  expect(yes!.height).toBeGreaterThanOrEqual(44)
+  await pill.tap()
+  await expect(pill).toHaveText('No')
+  await expectNoHorizontalScroll(page)
+  await context.close()
 })
