@@ -381,3 +381,9 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
   and is unlikely to be a relative's name, so "@Ribbon" in an email reply is a safe match.
 - **Avatar:** a bow (the app's existing bow shape) on the deep pine circle, in place of the
   mockups' sparkle.
+
+## Later
+
+- **Renaming Ribbon per event.** One helper row is shared by every event, so a rename needs a
+  per-event name (e.g. on the helper's membership row) used for labels, "@name" matching in email
+  replies and the prompt, and checked against other members' names. Deferred until a family asks.
