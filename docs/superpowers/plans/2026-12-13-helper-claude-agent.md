@@ -527,7 +527,6 @@ git commit -m "Add helper:try for one real check-in against a local event"
   - Check the Settings section "About {name}, the AI helper" (Plan 2) still matches what is sent.
   - Confirm current prices for `claude-opus-5-5` and web search and update `server/helper/pricing.ts`.
   - Set `ANTHROPIC_API_KEY`, `HELPER_EVENT_DAILY_USD` and `HELPER_DAILY_USD` in Vercel; leave `HELPER_ENABLED=false` until the evals (Plan 5) have a baseline Jason is happy with.
-  - Choose the helper's name and avatar; put the name in `0019_helper_launch.sql`.
   - Merge `0019_helper_launch.sql` (Plan 2, Task 11) in its own PR; check the Supabase integration's run. This is what makes the helper visible.
   - Run `npm run helper:eval` and read the sample.
   - Turn on with `HELPER_ENABLED=true`; watch the first day of `helper_runs` with `npm run helper:trace`.

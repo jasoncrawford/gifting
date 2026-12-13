@@ -19,7 +19,7 @@
 
 ## Global Constraints
 
-- The helper's name lives in its `people` row (no env var). The migration inserts it as `'Helper'`, a placeholder until Jason picks the name. Changing it later is one `update people`.
+- The helper's name lives in its `people` row (no env var). Its name is **Ribbon** (Jason's call); the launch migration inserts it, and tests' `addHelper` uses the same name.
 - AI badge text: `AI`. It appears wherever the helper's name appears: comment author, idea "from" line, people panel, mention menu, intro card.
 - Create-event note, verbatim: `{name}, an AI helper, will join to suggest and research ideas. You can remove it from the People list.`
 - Intro banner text, verbatim: `Meet {name}, an AI helper. It suggests and researches ideas for everyone here, and you can @mention it. It's an AI service that reads this event's ideas and comments.` Buttons: `Got it`; and `Remove it from this event` only when `canRemove`.
@@ -454,7 +454,7 @@ git commit -m "Treat @name in email replies as a mention of the helper"
 - Test: `tests/e2e/event.spec.ts`, `tests/e2e/a11y.spec.ts`
 
 **Interfaces:**
-- Produces: `export function AiBadge(): JSX.Element` — `<span className="ai-badge">AI<span className="visually-hidden"> helper</span></span>`. Style from the mockup: mint background, deep-pine text, 10px bold, full radius. `Avatar` draws the helper as a deep-pine square with a butter four-point sparkle (mockup).
+- Produces: `export function AiBadge(): JSX.Element` — `<span className="ai-badge">AI<span className="visually-hidden"> helper</span></span>`. Style from the mockup: mint background, deep-pine text, 10px bold, full radius. `Avatar` draws the helper as a deep-pine square with a bow in `--butter` and `--pink` (the app's existing bow path, as in `DecisionPill`), replacing the mockup's sparkle.
 
 - [ ] **Step 1: Write the failing e2e test** in `tests/e2e/event.spec.ts`: on a seeded event with a helper idea and a helper comment, the idea row's "from" line, the comment author line and the People panel row each contain `AI`; the helper's People row has no "Gets gifts" or "Takes part" toggles.
 
@@ -588,7 +588,7 @@ git commit -m "Secrecy sweep covers the helper"
 
 - [ ] **Step 1: Write the failing test** in `tests/server/schema.test.ts`: `it('has exactly one helper, a participant in every live event')`, asserting `select count(*) from people where is_helper` is 1, the helper has `email is null` and `auth_user_id is null`, and every event with `deleted_at is null` has an `event_members` row for it with `participates = true, gets_gifts = false, removed_at is null`.
 - [ ] **Step 2: Run it to see it fail:** `npm run test:integration -- tests/server/schema.test.ts` (FAIL: count 0).
-- [ ] **Step 3: Write the migration:** insert the helper (`name` = the chosen name, `is_helper = true`, no email, no auth user) `on conflict do nothing`; backfill `event_members (event_id, person_id, gets_gifts, participates)` with `(e.id, helper.id, false, true)` for every event with `deleted_at is null`, `on conflict do nothing`. Make `addHelper` reuse an existing helper row so tests still pass with the migration applied.
+- [ ] **Step 3: Write the migration:** insert the helper (`name = 'Ribbon'`, `is_helper = true`, no email, no auth user) `on conflict do nothing`; backfill `event_members (event_id, person_id, gets_gifts, participates)` with `(e.id, helper.id, false, true)` for every event with `deleted_at is null`, `on conflict do nothing`. Make `addHelper` reuse an existing helper row so tests still pass with the migration applied.
 - [ ] **Step 4: Run all tests:** `npm run test:integration` and `npm run test:e2e` (one suite at a time). Expected: PASS.
 - [ ] **Step 5: Commit and open the launch PR:**
 

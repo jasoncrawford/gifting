@@ -13,7 +13,7 @@ pitch in. When nothing is needed, they say nothing.
 
 ## Goals
 
-- An AI member (the **helper**; name and avatar to be chosen, see Open items) takes part in events
+- An AI member (the **helper**, named **Ribbon**, to fit the app's wrapping-paper theme) takes part in events
   the way a person does: it adds ideas and comments, and these go through the same threads, emails,
   digests, live updates and secrecy rules as everyone else's.
 - It is judged on **helpfulness, not activity**. Each time it looks, its default is to do nothing.
@@ -124,7 +124,7 @@ Instead of a separate notes feature, each recipient gets one comment thread per 
 - **Mockups:** `docs/superpowers/specs/assets/2026-12-12-about-thread-mockups.html` (the tag,
   option D, and the alternatives) and `2026-12-12-about-page-mockups.html` (the About pages, the
   helper intro card and AI badge; its event-page placements are superseded). Built from the app's
-  real CSS; "Helper" is a placeholder name.
+  real CSS; "Helper" and its sparkle avatar were placeholders, replaced by Ribbon and a bow.
 - **How to store it is the builder's call:** a special kind of idea row (cheapest, reuses comments
   as they are, but must be excluded from everything idea-specific) or a dedicated thread target for
   comments (cleaner). Either way, visibility goes through the same policy functions.
@@ -375,6 +375,9 @@ The rule: **if anything goes wrong, the event looks exactly as if the helper had
 - Spend ceilings per event and app-wide, plus an env kill switch. No API key means the helper is off.
 - "@{name}" in an email reply counts as a mention, by plain-text match.
 
-## Open items
+## Name and avatar
 
-- **The helper's name and avatar** (Jason to choose).
+- **Name: Ribbon** *(Jason's call)*. Fits the wrapping-paper theme, isn't tied to one holiday,
+  and is unlikely to be a relative's name, so "@Ribbon" in an email reply is a safe match.
+- **Avatar:** a bow (the app's existing bow shape) on the deep pine circle, in place of the
+  mockups' sparkle.
