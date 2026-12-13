@@ -150,23 +150,39 @@
   }
 }
 
-/* A narrow list keeps the decision on the title's line; a yes says only "Yes" there, and the idea's
-   page says who is giving it. */
+/* A narrow list gives the title the whole width, and the decision moves down to the line under it, at
+   its end; a yes says only "Yes" there, and the idea's page says who is giving it. A row with nothing
+   under its title keeps the decision beside it, so it stays one line. */
 @container idea-list (max-width: 460px) {
   .list-row {
     grid-template-areas:
-      'grip title decision menu'
-      'grip preview preview menu'
+      'grip title title menu'
+      'grip preview decision menu'
       'grip meta meta menu';
   }
   .list-row-plain {
     grid-template-areas:
-      'title decision menu'
-      'preview preview menu'
+      'title title menu'
+      'preview decision menu'
       'meta meta menu';
   }
+  .list-row:not(:has(.list-row-preview)) {
+    grid-template-areas:
+      'grip title decision menu'
+      'grip meta meta menu';
+  }
+  .list-row-plain:not(:has(.list-row-preview)) {
+    grid-template-areas:
+      'title decision menu'
+      'meta meta menu';
+  }
+  .list-row-preview {
+    margin-top: 2px;
+  }
   .list-row-decision {
+    align-self: center;
     max-width: 120px;
+    margin: -12px 0;
   }
   .list-row-decision .pill-givers {
     display: none;
