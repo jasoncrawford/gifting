@@ -18,40 +18,46 @@ const when = (value: unknown): Date => {
 }
 
 // What happened to one idea, under its title: the idea's name is already there, so no line repeats it.
-// Events go on one muted line joined with dots; comments and notes are quoted, each on its own line.
+// Events go on one muted line, a clause for each person ("Manjari suggested it, decided yes and added
+// a photo · Sam renamed it"); comments and notes are quoted, each on its own line.
 const listing = (names: string[]): string =>
   names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`
 
-function event(entry: Exclude<DigestEntry, { kind: 'comment' }>): string {
+// Who did it, and what they did, worded to follow their name.
+function event(entry: Exclude<DigestEntry, { kind: 'comment' }>): [string, string] {
   switch (entry.kind) {
     case 'added':
-      return entry.forSelf ? `${entry.by}'s own idea` : `${entry.by} suggested it`
+      return [entry.by, entry.forSelf ? 'added it for themselves' : 'suggested it']
     case 'decided':
-      if (entry.decision === 'considering') return `${entry.by} put it back to considering`
-      if (entry.decision === 'no') return `${entry.by} decided no`
-      return `${entry.by} decided yes${entry.givers.length > 0 ? `, ${listing(entry.givers)} giving` : ''}`
+      if (entry.decision === 'considering') return [entry.by, 'put it back to considering']
+      if (entry.decision === 'no') return [entry.by, 'decided no']
+      return [entry.by, `decided yes${entry.givers.length > 0 ? ` (${listing(entry.givers)} giving)` : ''}`]
     case 'renamed':
-      return `${entry.by} renamed it`
+      return [entry.by, 'renamed it']
     case 'changed_mind':
-      return `${entry.who} changed their mind`
+      return [entry.who, 'changed their mind']
     case 'put_back':
-      return `${entry.who} put it back on their list`
+      return [entry.who, 'put it back on their list']
   }
 }
 
 function lines(entries: DigestEntry[]): { status: Part | null; quotes: Part[] } {
-  const events: string[] = []
+  // An idea added in this digest is only ever seen by its current title, so its renames say nothing.
+  const isNew = entries.some((e) => e.kind === 'added')
+  const deeds = new Map<string, string[]>()
   const quotes: Part[] = []
+  const did = ([who, what]: [string, string]) => deeds.set(who, [...(deeds.get(who) ?? []), what])
   for (const e of entries) {
-    if (e.kind !== 'comment') events.push(event(e))
-    else if (e.text === '') events.push(`${e.by} added a photo`)
+    if (e.kind === 'renamed' && isNew) continue
+    if (e.kind !== 'comment') did(event(e))
+    else if (e.text === '') did([e.by, 'added a photo'])
     else {
       const said = e.note ? `${e.by}'s note` : e.by
       quotes.push({ html: `<strong>${esc(said)}:</strong> ${esc(`“${e.text}”`)}`, text: `${said}: “${e.text}”` })
     }
   }
-  const status = events.length > 0 ? events.join(' · ') : null
-  return { status: status === null ? null : { html: esc(status), text: status }, quotes }
+  const status = [...deeds].map(([who, what]) => `${who} ${listing(what)}`).join(' · ')
+  return { status: status === '' ? null : { html: esc(status), text: status }, quotes }
 }
 
 // Payload: { eventId, since, until }. Only the window is stored; what it says is worked out here, as

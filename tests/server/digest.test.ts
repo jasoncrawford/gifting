@@ -146,17 +146,15 @@ describe('what a digest lists', () => {
     expect(text).toContain('Sea kayak')
     expect(text).not.toContain('Kayak\n')
     expect(text).toContain('Sam suggested it')
-    expect(text).toContain("Alex's own idea")
+    expect(text).toContain('Alex added it for themselves')
     expect(text).toContain('Sam: “Rear seat is cheaper”')
     expect(text).toContain('Rear seat is cheaper')
     expect(text).toContain("Priya's note: “Size 8 please”")
     expect(text).toContain('Size 8 please')
-    expect(text).toContain('Sam decided yes')
-    expect(text).toContain('Sam decided yes, Sam and Priya giving')
-    expect(text).toMatch(/Bike\n  Alex's own idea · Alex changed their mind/)
-    expect(text).toContain('Sam renamed it')
-    // Events share one line, with no idea's title repeated in it.
-    expect(text).toContain('Sam suggested it · Sam decided yes, Sam and Priya giving · Sam renamed it')
+    expect(text).toContain('Sam suggested it and decided yes (Sam and Priya giving)')
+    expect(text).toMatch(/Bike\n  Alex added it for themselves and changed their mind\n/)
+    // The kayak is new in this digest, so it is only ever seen as the sea kayak: its rename says nothing.
+    expect(text).not.toContain('renamed')
     // Grouped by who the ideas are for.
     expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('For Priya'))
     expect(text.indexOf('For Alex')).toBeLessThan(text.indexOf('Sea kayak'))
@@ -165,7 +163,19 @@ describe('what a digest lists', () => {
     expect(text.match(/secret from Alex/g)).toHaveLength(1)
     expect(text.match(/secret from Priya/g)).toHaveLength(1)
     // The same facts in the html.
-    for (const s of ['Sea kayak', 'Alex changed their mind', "Priya's note", 'secret from Alex', 'Add idea']) expect(m.html).toContain(s)
+    for (const s of ['Sea kayak', 'and changed their mind', "Priya's note", 'secret from Alex', 'Add idea']) expect(m.html).toContain(s)
+  })
+
+  it('reports a rename of an idea from an earlier digest, and gives each person one clause', async () => {
+    const w = await world()
+    capture()
+    const kayak = await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
+    // Walt's last digest went out on the 3rd, so the kayak is old news to him.
+    await act(w, 'priya', 'PATCH', `/ideas/${kayak}`, { title: 'Sea kayak' }, at(4))
+    await comment(w, 'priya', kayak, 'Two seats?', at(4, 17))
+    await act(w, 'sam', 'PUT', `/ideas/${kayak}/decision`, { decision: 'yes', giverIds: [w.p('sam')] }, at(5))
+    const { text } = await digestMail(w, 'walt', at(3), at(9))
+    expect(text).toContain('Sea kayak\n  Priya renamed it · Sam decided yes (Sam giving)\n  Priya: “Two seats?”')
   })
 
   it('gives every idea a Reply link and every recipient an Add an idea link, both signing the person in', async () => {
@@ -221,11 +231,11 @@ describe('what a digest lists', () => {
     expect(m.text).toContain('DROPPED-NEVER-SENT')
     for (const gone of ['WALT-OWN-COMMENT', 'Nice bike', 'SENT-BY-EMAIL', 'QUEUED-NOT-SENT', 'DELETED-SINCE']) expect(m.text).not.toContain(gone)
     // The withdrawal was never delivered, so it is reported; the restore is on its way, so it is not.
-    expect(m.text).toContain('Alex changed their mind')
+    expect(m.text).toContain('Alex added it for themselves and changed their mind')
     expect(m.text).not.toContain('put it back')
     // A row that ran out of attempts will never send, so it doesn't count as received.
     await sql`update email_outbox set dropped_at = null, attempts = ${MAX_ATTEMPTS} where dedupe_key = ${restore.dedupe_key}`
-    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('Alex put it back on their list')
+    expect((await digestMail(w, 'walt', SINCE0, at(9))).text).toContain('and put it back on their list')
   })
 
   it('has nothing for someone whose own activity is all there is, or when nothing visible happened', async () => {
@@ -698,8 +708,8 @@ describe('what a digest says', () => {
     await sql`insert into activity_log (event_id, idea_id, actor_id, kind, details, created_at)
               values (${w.f.eventId}, ${kayak}, ${w.p('sam')}, 'comment_added', ${sql.json({ commentId: c.id })}, ${at(3)})`
     const m = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(m.text).toContain('Sam added a photo')
-    expect(m.html).toContain('Sam added a photo')
+    expect(m.text).toContain('Sam suggested it and added a photo')
+    expect(m.html).toContain('Sam suggested it and added a photo')
     expect(m.text + m.html).not.toMatch(/“”|""|Sam: /)
   })
 
@@ -741,7 +751,7 @@ describe('what a digest says', () => {
     const target = (await Person.get(pia.id))!
     await withTx((tx) => priya.mergeInto(target, new Date(), tx))
     const m = await digestMail(w, 'walt', SINCE0, at(9))
-    expect(m.text).toContain('Sam decided yes, Sam giving')
+    expect(m.text).toContain('Sam suggested it and decided yes (Sam giving)')
     expect(m.text).not.toContain('Someone')
   })
 
