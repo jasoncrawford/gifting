@@ -373,6 +373,22 @@ describe('sign-in code', () => {
     return codeIn(mail[mail.length - 1])
   }
 
+  it('from a sign-up mail, gives a token that can set a password; from a sign-in mail, none', async () => {
+    const email = addr('code-pw')
+    await call('POST', '/auth/signup', { email })
+    const [signUp] = mailTo(await readTestMail(), email)
+    const res = await call('POST', '/auth/code', { email, code: codeIn(signUp) })
+    expect(res.status).toBe(200)
+    expect(res.json.next).toBe('/welcome')
+    const set = await call('POST', '/account/password', { sensitiveToken: res.json.sensitiveToken, password: 'chosen-at-welcome' }, bearer(res.json.access_token))
+    expect(set.status).toBe(200)
+
+    const p = await newPerson('Invited Ines')
+    const signIn = await call('POST', '/auth/code', { email: p.email, code: await mailedCode(p.email) })
+    expect(signIn.status).toBe(200)
+    expect(signIn.json.sensitiveToken).toBeUndefined()
+  })
+
   it('comes in the sign-in mail with the link, and signs in once at /auth/code, ignoring case and spaces', async () => {
     const p = await newPerson()
     const code = await mailedCode(p.email)

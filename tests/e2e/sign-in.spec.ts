@@ -310,13 +310,18 @@ test.describe('signup', () => {
     await expect(page.getByRole('banner').locator('img')).toBeVisible()
   })
 
-  test('the code from the sign-up mail confirms the address and goes on to the welcome page', async ({ page }) => {
+  test('the code from the sign-up mail confirms the address and goes on to the welcome page, which offers a password', async ({ page }) => {
     const email = newAddress('code')
     await signUp(page, email)
     await page.getByLabel('Or enter the code from the email').fill(codeIn(await waitForEmailTo(email)))
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page).toHaveURL(/\/welcome$/)
     await expect(page.getByRole('heading', { name: 'Welcome to Under Wraps' })).toBeVisible()
+    await page.getByLabel('Your name').fill('Coda')
+    await page.getByLabel('Password (optional)').fill('a long enough one')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+    await expect.poll(async () => (await sql`select password_hash from people where lower(email) = ${email}`)[0].password_hash).not.toBeNull()
   })
 
   test('the photo is optional, and the name is required', async ({ page }) => {
