@@ -8,7 +8,7 @@ import { AuthCard } from './AuthCard'
 import { Button } from './Button'
 import { TextField } from './TextField'
 
-type Signed = { access_token: string; refresh_token: string; next: string }
+type Signed = { access_token: string; refresh_token: string; next: string; sensitiveToken?: string }
 
 // Shown after asking for an emailed link. Each form says the same thing whatever the address, so
 // neither can be used to find out who has an account: sign-in says "if that address has an account",
@@ -30,9 +30,10 @@ export function CheckEmail({ email, onBack, children }: { email: string; onBack:
     setBusy(true)
     try {
       const result = await api<Signed>('/api/auth/code', { method: 'POST', json: { email, code }, anonymous: true })
-      const { error } = await supabase.auth.setSession(result)
+      const { error } = await supabase.auth.setSession({ access_token: result.access_token, refresh_token: result.refresh_token })
       if (error) throw error
-      navigate(nextPath(result.next), { replace: true })
+      // Finishing a sign-up comes with a token the welcome page can set a password with (see EmailLink).
+      navigate(nextPath(result.next), { replace: true, state: result.sensitiveToken ? { sensitiveToken: result.sensitiveToken } : null })
     } catch (err) {
       setError(messageFor(err))
       setBusy(false)

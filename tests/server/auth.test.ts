@@ -284,6 +284,34 @@ describe('signup', () => {
     expect(data.user?.email_confirmed_at).toBeTruthy()
   })
 
+  it('gives the first exchange of a sign-up link a token that can set a password, once', async () => {
+    const email = addr('pw')
+    await call('POST', '/auth/signup', { email })
+    const [mail] = mailTo(await readTestMail(), email)
+    const ex = await call('POST', '/auth/exchange', { token: tokenIn(mail) })
+    expect(typeof ex.json.sensitiveToken).toBe('string')
+    const set = await call(
+      'POST',
+      '/account/password',
+      { sensitiveToken: ex.json.sensitiveToken, password: 'chosen-at-welcome' },
+      bearer(ex.json.access_token),
+    )
+    expect(set.status).toBe(200)
+    expect((await call('POST', '/auth/password', { email, password: 'chosen-at-welcome' })).status).toBe(200)
+    // The link still signs in, but no longer comes with a password token.
+    const again = await call('POST', '/auth/exchange', { token: tokenIn(mail) })
+    expect(again.status).toBe(200)
+    expect(again.json.sensitiveToken).toBeUndefined()
+  })
+
+  it('gives no password token for a sign-in link, even on a first sign-in', async () => {
+    const p = await newPerson('Invited Ivy')
+    const link = await linkFor((await Person.get(p.id))!, '/', new Date())
+    const ex = await call('POST', '/auth/exchange', { token: new URL(link).pathname.split('/').pop()! })
+    expect(ex.status).toBe(200)
+    expect(ex.json.sensitiveToken).toBeUndefined()
+  })
+
   it('answers the same for an address that has an account, and mails it a sign-in link that says so', async () => {
     const p = await newPerson('Original')
     await sessionFor(p.id)
@@ -344,6 +372,22 @@ describe('sign-in code', () => {
     const mail = mailTo(await readTestMail(), email)
     return codeIn(mail[mail.length - 1])
   }
+
+  it('from a sign-up mail, gives a token that can set a password; from a sign-in mail, none', async () => {
+    const email = addr('code-pw')
+    await call('POST', '/auth/signup', { email })
+    const [signUp] = mailTo(await readTestMail(), email)
+    const res = await call('POST', '/auth/code', { email, code: codeIn(signUp) })
+    expect(res.status).toBe(200)
+    expect(res.json.next).toBe('/welcome')
+    const set = await call('POST', '/account/password', { sensitiveToken: res.json.sensitiveToken, password: 'chosen-at-welcome' }, bearer(res.json.access_token))
+    expect(set.status).toBe(200)
+
+    const p = await newPerson('Invited Ines')
+    const signIn = await call('POST', '/auth/code', { email: p.email, code: await mailedCode(p.email) })
+    expect(signIn.status).toBe(200)
+    expect(signIn.json.sensitiveToken).toBeUndefined()
+  })
 
   it('comes in the sign-in mail with the link, and signs in once at /auth/code, ignoring case and spaces', async () => {
     const p = await newPerson()

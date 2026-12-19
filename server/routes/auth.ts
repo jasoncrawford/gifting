@@ -106,8 +106,22 @@ authRoutes.post('/exchange', async (c) => {
   if (link.expiresAt.getTime() <= at.getTime()) return c.json({ expired: true }, 410)
   // From the same read as the check, so the session is for the address the link was mailed to,
   // whatever has changed since.
-  return c.json({ ...(await issueSession(link.person)), next: link.next })
+  return c.json(await signIn(link.person, link.next, at))
 })
+
+// A session for someone who has shown they read mail sent to their address, by its link or its code.
+// Finishing a sign-up also gets a token that can set a password, which the welcome page offers: the
+// mail went only to someone who asked for an account at this address, like the link settings mails.
+// Invitees get none, since an invitation can be forwarded. Asked before the session is issued, since
+// that marks the person as signed in.
+async function signIn(person: Person, next: string, at: Date) {
+  const signingUp = !person.hasSignedIn && next === WELCOME
+  const session = await issueSession(person)
+  const sensitiveToken = signingUp
+    ? await LoginToken.create({ personId: person.id, purpose: 'sensitive', next: '/', now: at, sentTo: person.email! })
+    : undefined
+  return { ...session, next, ...(sensitiveToken ? { sensitiveToken } : {}) }
+}
 
 // An expired (or current) link's owner gets a fresh one, at the address they have now. No address is
 // accepted, and an unknown token looks the same as a known one.
@@ -150,7 +164,7 @@ authRoutes.post('/code', (c) =>
     const person = code.length === 6 ? await Person.findByEmail(email) : null
     const used = person ? await LoginToken.consumeCode(person.id, code, at) : null
     if (!person || !used) throw new HttpError(400, WRONG_CODE)
-    return c.json({ ...(await issueSession(person)), next: used.next })
+    return c.json(await signIn(person, used.next, at))
   }),
 )
 

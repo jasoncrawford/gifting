@@ -2,21 +2,17 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError, setEndingSessionOnPurpose } from '../../lib/api'
+import { MIN_PASSWORD, savePassword } from '../../lib/password'
 import { messageFor } from '../../lib/errors'
 import { signInPath } from '../../lib/nextPath'
 import type { Account } from '../../lib/session'
-import { supabase } from '../../lib/supabase'
 import { Button } from '../Button'
 import { FormError } from '../FormError'
 import { googleEnabled } from '../GoogleButton'
 import { TextField } from '../TextField'
 
-const MIN_PASSWORD = 8
-
 // The server says "expired or already used" with a 403 and nothing else; other failures leave the link good.
 const isSpent = (err: unknown) => err instanceof ApiError && err.status === 403
-
-type Tokens = { access_token: string; refresh_token: string }
 
 // Asks for the single-use link that changes the email or password or deletes the account.
 function LinkRequest({ intro }: { intro: string }) {
@@ -107,21 +103,12 @@ function PasswordChange({ token, person, onSpent, onExpired }: ChangeProps) {
     e.preventDefault()
     setFieldError(null)
     if (password.length < MIN_PASSWORD) return setFieldError(`Use at least ${MIN_PASSWORD} characters.`)
-    // Changing the password ends every session; the new ones arrive with the answer.
-    setEndingSessionOnPurpose(true)
-    const result = await run(() =>
-      api<Partial<Tokens> & { signInAgain?: boolean }>('/api/account/password', { method: 'POST', json: { sensitiveToken: token, password } }),
-    )
-    if (!result) return setEndingSessionOnPurpose(false)
-    if (result.access_token && result.refresh_token) {
-      const { error: sessionError } = await supabase.auth.setSession({ access_token: result.access_token, refresh_token: result.refresh_token })
-      if (!sessionError) {
-        setEndingSessionOnPurpose(false)
-        await queryClient.invalidateQueries({ queryKey: ['account'] })
-        return onSpent('Your password is saved.')
-      }
+    const outcome = await run(() => savePassword(token, password))
+    if (!outcome) return
+    if (outcome === 'saved') {
+      await queryClient.invalidateQueries({ queryKey: ['account'] })
+      return onSpent('Your password is saved.')
     }
-    // The sign-in page ends the old session once it is showing (see SignIn).
     navigate(signInPath('/settings'), { replace: true, state: { passwordChanged: true } })
   }
   return (
@@ -209,6 +196,7 @@ export function SignInSection({ person, token, expired, onSpent, onExpired }: Pr
     <section className="settings-section" aria-labelledby="settings-sign-in">
       <h2 id="settings-sign-in">Sign-in and account</h2>
       <p>Your email is {person.email}.</p>
+      <p>{person.hasPassword ? 'You have a password.' : 'You have no password yet, so you sign in with an emailed link.'}</p>
       {googleEnabled && <GoogleStatus person={person} />}
       {token ? (
         <>
@@ -222,7 +210,7 @@ export function SignInSection({ person, token, expired, onSpent, onExpired }: Pr
           intro={
             expired
               ? 'That link has expired or was already used. We can email you a new one.'
-              : `To change your email or password, or to delete your account, we email a link to ${person.email} first. It works once and expires in 15 minutes.`
+              : `${person.hasPassword ? 'To change your password or email, or to delete your account' : 'To set a password, change your email, or delete your account'}, we email a link to ${person.email} first. It works once and expires in 15 minutes.`
           }
         />
       )}

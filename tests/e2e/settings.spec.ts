@@ -172,6 +172,17 @@ test.describe('settings', () => {
     await expect.poll(async () => (await sql`select all_email_off from people where id = ${f.people.walt.id}`)[0].all_email_off).toBe(false)
   })
 
+  test('says whether there is a password, and how to set one', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await open(page, people.walt)
+    await expect(page.getByText('You have no password yet, so you sign in with an emailed link.')).toBeVisible()
+    await expect(page.getByText(/To set a password, change your email, or delete your account/)).toBeVisible()
+    await sql`update people set password_hash = 'x' where id = ${people.walt.id}`
+    await page.reload()
+    await expect(page.getByText('You have a password.')).toBeVisible()
+    await expect(page.getByText(/To change your password or email, or to delete your account/)).toBeVisible()
+  })
+
   test('changes need a mailed link: it is requested, then sets a password and is spent', async ({ page }) => {
     const { people } = await seed('christmas')
     await open(page, people.walt)
