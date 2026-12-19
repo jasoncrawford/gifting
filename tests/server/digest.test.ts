@@ -182,17 +182,20 @@ describe('what a digest lists', () => {
     expect(text).toContain('Sea kayak\n  Priya renamed it · Sam decided yes (Sam giving)\n  Priya: “Two seats?”')
   })
 
-  it('heads each section with the person’s photo, or their initial on their web avatar color', async () => {
+  it('heads each section with the person’s photo, or their initials on their web avatar color', async () => {
     const w = await world()
     capture()
     await addIdea(w, 'sam', 'alex', 'Kayak', at(2))
     await addIdea(w, 'sam', 'priya', 'Boots', at(2))
     await sql`update people set photo_path = 'https://photos.example.test/alex.jpg' where id = ${w.p('alex')}`
+    await sql`update people set name = 'Priya Patel' where id = ${w.p('priya')}`
     const { html } = await digestMail(w, 'walt', SINCE0, at(9))
     expect(html).toContain('<img src="https://photos.example.test/alex.jpg" alt="A"')
     const colors = ['#FF8FAE', '#D8CBF8', '#A9E8D2', '#B9E0FA']
     const priya = colors[avatarColorIndex(w.p('priya'))]
-    expect(html).toMatch(new RegExp(`bgcolor="${priya}"[^>]*>P</td>`))
+    expect(html).toMatch(new RegExp(`bgcolor="${priya}"[^>]*>PP</td>`))
+    // The heading still calls her by her short name.
+    expect(html).toMatch(/>Priya<\/td>/)
     expect(html).not.toContain('For Priya')
   })
 
