@@ -92,6 +92,14 @@ test.describe('settings', () => {
     expect((await sql`select photo_path from people where id = ${people.walt.id}`)[0].photo_path).toBeNull()
   })
 
+  test('without a photo, a person is drawn as their first and last initials', async ({ page }) => {
+    const { people } = await seed('christmas')
+    await sql`update people set name = 'Walter White' where id = ${people.walt.id}`
+    await open(page, people.walt)
+    await expect(page.getByRole('img', { name: 'Walter White' })).toHaveText('WW')
+    await expect(page.locator('.avatar svg')).toHaveCount(0)
+  })
+
   test('the photo picker is a 44px button, and the chosen file name sits on its own line', async ({ page }) => {
     const { people } = await seed('christmas')
     await open(page, people.walt)
