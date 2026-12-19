@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { service } from '../../server/supabase.js'
 import {
+  codeIn,
   emailLinkFor,
   expectAccessible,
   expectNoHorizontalScroll,
@@ -144,6 +145,30 @@ test.describe('sign-in page', () => {
     await expect(page).toHaveURL(/\/settings$/)
   })
 
+  test("the code from the mail signs in where the link can't, as from an iPhone home screen", async ({ page }) => {
+    const { people } = await seed('christmas')
+    await pastWelcome(people.walt)
+    await page.setViewportSize(PHONE)
+    await page.goto('/settings')
+    await page.getByLabel('Email').fill(people.walt.email!)
+    await page.getByRole('button', { name: 'Email me a sign-in link' }).click()
+    const code = page.getByLabel('Or enter the code from the email')
+    await expect(code).toHaveAttribute('autocomplete', 'one-time-code')
+    await expectNoHorizontalScroll(page)
+    await expectAccessible(page)
+    const mail = await waitForEmailTo(people.walt.email!)
+    const right = codeIn(mail)
+
+    await code.fill(right === '000000' ? '111111' : '000000')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('alert')).toHaveText(/That code isn't right/)
+
+    await code.fill(right)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page).toHaveURL(/\/settings$/)
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Walt')
+  })
+
   test('password sign-in works, and a wrong password is explained', async ({ page }) => {
     const { people } = await seed('christmas')
     await setPassword(people.dana, 'correct horse battery')
@@ -282,6 +307,15 @@ test.describe('signup', () => {
     await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
     await page.reload()
     await expect(page.getByRole('banner').locator('img')).toBeVisible()
+  })
+
+  test('the code from the sign-up mail confirms the address and goes on to the welcome page', async ({ page }) => {
+    const email = newAddress('code')
+    await signUp(page, email)
+    await page.getByLabel('Or enter the code from the email').fill(codeIn(await waitForEmailTo(email)))
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page).toHaveURL(/\/welcome$/)
+    await expect(page.getByRole('heading', { name: 'Welcome to Under Wraps' })).toBeVisible()
   })
 
   test('the photo is optional, and the name is required', async ({ page }) => {

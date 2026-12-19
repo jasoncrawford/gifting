@@ -336,6 +336,104 @@ describe('signup', () => {
   })
 })
 
+describe('sign-in code', () => {
+  const MIN = 60 * 1000
+  const codeIn = (m: SentMail) => /code[^\d]*(\d{6})\b/i.exec(m.text)![1]
+  async function mailedCode(email: string) {
+    await call('POST', '/auth/request-link', { email, next: '/events/7' })
+    const mail = mailTo(await readTestMail(), email)
+    return codeIn(mail[mail.length - 1])
+  }
+
+  it('comes in the sign-in mail with the link, and signs in once at /auth/code, ignoring case and spaces', async () => {
+    const p = await newPerson()
+    const code = await mailedCode(p.email)
+    expect(code).toMatch(/^\d{6}$/)
+    const typed = `${code.slice(0, 3)} ${code.slice(3)}`
+    const res = await call('POST', '/auth/code', { email: p.email.toUpperCase(), code: typed })
+    expect(res.status).toBe(200)
+    expect(res.json.next).toBe('/events/7')
+    expect((await call('GET', '/account', undefined, bearer(res.json.access_token))).status).toBe(200)
+    // It works once.
+    expect((await call('POST', '/auth/code', { email: p.email, code })).status).toBe(400)
+  })
+
+  it('expires after 15 minutes', async () => {
+    const p = await newPerson()
+    const t0 = new Date()
+    setClockForTest(() => t0)
+    const code = await mailedCode(p.email)
+    setClockForTest(() => new Date(t0.getTime() + 16 * MIN))
+    expect((await call('POST', '/auth/code', { email: p.email, code })).status).toBe(400)
+  })
+
+  it('answers a wrong code, an unknown address and a malformed code the same way', async () => {
+    const p = await newPerson()
+    const code = await mailedCode(p.email)
+    const wrong = await call('POST', '/auth/code', { email: p.email, code: code === '000000' ? '111111' : '000000' })
+    const unknown = await call('POST', '/auth/code', { email: addr('ghost'), code })
+    const malformed = await call('POST', '/auth/code', { email: p.email, code: 'abc' })
+    expect(wrong.status).toBe(400)
+    expect(unknown.text).toBe(wrong.text)
+    expect(malformed.text).toBe(wrong.text)
+    // The right code still works after a wrong guess.
+    expect((await call('POST', '/auth/code', { email: p.email, code })).status).toBe(200)
+  })
+
+  it('accepts only the newest code', async () => {
+    const p = await newPerson()
+    const first = await mailedCode(p.email)
+    const second = await mailedCode(p.email)
+    if (first !== second) expect((await call('POST', '/auth/code', { email: p.email, code: first })).status).toBe(400)
+    expect((await call('POST', '/auth/code', { email: p.email, code: second })).status).toBe(200)
+  })
+
+  it('stores only a hash of the code', async () => {
+    const p = await newPerson()
+    const code = await mailedCode(p.email)
+    const rows = await sql`select * from login_tokens where person_id = ${p.id} and purpose = 'email_code'`
+    expect(rows).toHaveLength(1)
+    expect(rows[0].token_hash).toMatch(/^[0-9a-f]{64}$/)
+    expect(JSON.stringify(rows[0])).not.toContain(code)
+  })
+
+  it('stops working when the address changes', async () => {
+    const p = await newPerson()
+    const code = await mailedCode(p.email)
+    await sql`update people set email = ${addr('moved')} where id = ${p.id}`
+    expect((await call('POST', '/auth/code', { email: p.email, code })).status).toBe(400)
+  })
+
+  it('limits tries to 5 an hour and 10 a day per address, even with the right code', async () => {
+    const p = await newPerson()
+    const t0 = new Date()
+    setClockForTest(() => t0)
+    const code = await mailedCode(p.email)
+    const wrong = code === '000000' ? '111111' : '000000'
+    for (let i = 0; i < 5; i++) expect((await call('POST', '/auth/code', { email: p.email, code: wrong })).status).toBe(400)
+    expect((await call('POST', '/auth/code', { email: p.email, code })).status).toBe(429)
+
+    setClockForTest(() => new Date(t0.getTime() + 61 * MIN))
+    const later = await mailedCode(p.email)
+    const wrongLater = later === '000000' ? '111111' : '000000'
+    // The 6th try above counted, so 4 more fill the day.
+    for (let i = 0; i < 4; i++) expect((await call('POST', '/auth/code', { email: p.email, code: wrongLater })).status).toBe(400)
+    expect((await call('POST', '/auth/code', { email: p.email, code: later })).status).toBe(429)
+  })
+
+  it('comes in the sign-up mail too, landing on the welcome page with the address confirmed', async () => {
+    const email = addr('new')
+    await call('POST', '/auth/signup', { email })
+    const [mail] = mailTo(await readTestMail(), email)
+    const res = await call('POST', '/auth/code', { email, code: codeIn(mail) })
+    expect(res.status).toBe(200)
+    expect(res.json.next).toBe('/welcome')
+    const [person] = await sql`select auth_user_id from people where lower(email) = ${email}`
+    const { data } = await service.auth.admin.getUserById(person.auth_user_id)
+    expect(data.user?.email_confirmed_at).toBeTruthy()
+  })
+})
+
 describe('a person who has not given a name yet', () => {
   async function nameless() {
     const email = addr('nameless')

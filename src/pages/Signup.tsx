@@ -37,7 +37,7 @@ export function Signup() {
 
   if (sentTo) {
     return (
-      <CheckEmail onBack={() => setSentTo(null)}>
+      <CheckEmail email={sentTo} onBack={() => setSentTo(null)}>
         <p>
           We've sent a link to <strong>{sentTo}</strong>.
         </p>
