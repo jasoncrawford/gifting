@@ -37,6 +37,13 @@ export function linkIn(mail: SentMail): string {
   return url
 }
 
+// The one-time code a sign-in or sign-up mail carries, for an app its link can't open.
+export function codeIn(mail: SentMail): string {
+  const code = /Code: (\d{6})/.exec(mail.text)?.[1]
+  if (!code) throw new Error('No code in the mail')
+  return code
+}
+
 // A link as an email would carry it, as a path the browser can open. The person is taken to have been
 // here before, past the welcome page a first sign-in shows, unless firstSignIn is set.
 export async function emailLinkFor(person: FixturePerson, next: string, { firstSignIn = false } = {}): Promise<string> {

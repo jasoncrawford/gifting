@@ -138,6 +138,14 @@ export function button(label: string, url: string): Part {
   }
 }
 
+// A one-time code, large and spaced so it is easy to read and type. Copying it gives the digits alone.
+export function code(value: string): Part {
+  return {
+    html: `<p style="margin:0;font-family:${BODY_FONT};font-size:30px;font-weight:700;letter-spacing:6px;line-height:1.2;color:${INK}">${esc(value)}</p>`,
+    text: `Code: ${value}`,
+  }
+}
+
 const initial = (name: string): string => ([...name.trim()][0] ?? '?').toUpperCase()
 const tint = (name: string): string => PAPER[[...name].reduce((n, c) => n + c.codePointAt(0)!, 0) % PAPER.length]
 

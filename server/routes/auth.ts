@@ -8,7 +8,7 @@ import { sql } from '../db.js'
 import { flushOutbox } from '../email/outbox.js'
 import { clientIp, HttpError, notFound, parseEmail, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
-import { safeNext } from '../models/login-token.js'
+import { LoginToken, safeNext } from '../models/login-token.js'
 import { Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 
@@ -125,6 +125,32 @@ authRoutes.post('/resend', (c) =>
       }
     }
     return c.json(SENT)
+  }),
+)
+
+const DAY = 24 * HOUR
+const WRONG_CODE = { error: "That code isn't right, or it has expired. Check the newest email we sent." }
+
+// A code from a sign-in or sign-up mail, typed into an app the mail's link can't open. Six digits
+// can be guessed, so every try counts against the address, by the hour and by the day, and only
+// the person's newest code works. A wrong code and an unknown address get the same answer, in the
+// same time.
+authRoutes.post('/code', (c) =>
+  atLeast(FLOOR_MS, async () => {
+    const body = await readJson(c)
+    const email = parseEmail(body.email)
+    const code = typeof body.code === 'string' ? body.code.replace(/\D/g, '') : ''
+    const at = now()
+    const key = email.toLowerCase()
+    const byHour = await RateLimit.hit(`code:address:${key}`, 5, HOUR, at)
+    const byDay = await RateLimit.hit(`code:address-day:${key}`, 10, DAY, at)
+    const byIp = await RateLimit.hit(`code:ip:${clientIp(c)}`, PER_IP, HOUR, at)
+    if (!byHour || !byDay || !byIp) throw new HttpError(429, { error: 'Too many tries. Use the link in the email, or try again later.' })
+
+    const person = code.length === 6 ? await Person.findByEmail(email) : null
+    const used = person ? await LoginToken.consumeCode(person.id, code, at) : null
+    if (!person || !used) throw new HttpError(400, WRONG_CODE)
+    return c.json({ ...(await issueSession(person)), next: used.next })
   }),
 )
 

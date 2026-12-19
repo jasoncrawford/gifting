@@ -1,11 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomInt } from 'node:crypto'
 import { sql, type Db } from '../db.js'
 import { env } from '../env.js'
 
 export const EMAIL_LINK_DAYS = 30
 export const SENSITIVE_MINUTES = 15
+export const CODE_MINUTES = 15
 
-type Purpose = 'email_link' | 'sensitive' | 'email_change'
+type Purpose = 'email_link' | 'sensitive' | 'email_change' | 'email_code'
 type Row = {
   id: string
   person_id: string
@@ -18,6 +19,11 @@ type Row = {
 }
 
 export const hash = (token: string) => createHash('sha256').update(token).digest('hex')
+
+// A code is only six digits, so it is hashed with its person: the same code for two people, or
+// for one person on different days, is a different row. Anything but digits is dropped first, so
+// "482 913" is read as 482913.
+const codeHash = (personId: string, code: string) => hash(`code:${personId}:${code.replace(/\D/g, '')}`)
 
 const BAD_CHARS = /[\u0000-\u001f\u007f-\u009f\\]/
 const stays = (path: string) => !BAD_CHARS.test(path) && /^\/(?!\/)/.test(path)
@@ -78,6 +84,39 @@ export class LoginToken {
               ${input.sentTo.toLowerCase()}, ${input.requestedFrom?.toLowerCase() ?? null},
               ${new Date(input.now.getTime() + ms)})`
     return token
+  }
+
+  // A six-digit code mailed with a sign-in link, for an app the link can't open (a home-screen web
+  // app on iOS, whose links all open in Safari). Returns the code; only its hash is stored. Good once,
+  // for CODE_MINUTES, and only while it is the person's newest.
+  static async createCode(input: { personId: string; next: string; now: Date; sentTo: string }, tx: Db = sql): Promise<string> {
+    const expiresAt = new Date(input.now.getTime() + CODE_MINUTES * 60_000)
+    // The person's earlier codes hold their hashes, so a repeat is drawn again.
+    for (;;) {
+      const code = String(randomInt(1_000_000)).padStart(6, '0')
+      const rows = await tx`
+        insert into login_tokens (person_id, token_hash, purpose, next, sent_to, expires_at)
+        values (${input.personId}, ${codeHash(input.personId, code)}, 'email_code', ${safeNext(input.next)},
+                ${input.sentTo.toLowerCase()}, ${expiresAt})
+        on conflict (token_hash) do nothing
+        returning id`
+      if (rows.length === 1) return code
+    }
+  }
+
+  // Spends a code, once, if it is the person's newest, unexpired, and they still have the address it
+  // was mailed to. The update is the check, so concurrent attempts can't both succeed. Returns where
+  // the mail was taking them.
+  static async consumeCode(personId: string, code: string, now: Date, tx: Db = sql): Promise<{ next: string } | null> {
+    const [row] = await tx`
+      update login_tokens t set used_at = ${now}, updated_at = ${now}
+      from people p
+      where t.id = (select id from login_tokens where person_id = ${personId} and purpose = 'email_code'
+                    order by expires_at desc, created_at desc limit 1)
+        and t.token_hash = ${codeHash(personId, code)} and t.used_at is null and t.expires_at > ${now}
+        and p.id = t.person_id and lower(p.email) = t.sent_to
+      returning t.next`
+    return row ? { next: row.next } : null
   }
 
   static async find(token: string, purpose: Purpose, tx: Db = sql): Promise<LoginToken | null> {
