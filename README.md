@@ -58,6 +58,11 @@ npm run test:e2e
 npm run typecheck
 ```
 
+Two things trip tests up:
+
+- **Mail goes out after the response.** The server sends mail in the background once a request has answered, so a test that checks mail, or anything that depends on it having been sent (an invitation's place in the daily limit, say), must first `await backgroundSettled()` from `server/background.ts`. Without it the test races the send and fails only sometimes.
+- **Don't run the browser tests alongside the integration tests.** Before it starts, `npm run test:e2e` rebuilds its own schema and drops every `test_N` schema as left over, including the ones an integration run is using at that moment (deadlocks and a burst of failures).
+
 ## Deploy
 
 Two integrations deploy every merge to `main`, with nothing in this repo holding a credential:
