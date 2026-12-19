@@ -14,9 +14,9 @@ import {
   linkIn,
   resetRateLimits,
   waitForEmailTo,
+  WEB,
 } from './helpers.js'
 
-const WEB = 'http://localhost:3100'
 const PHONE = { width: 360, height: 740 }
 const uniq = () => randomUUID().slice(0, 8)
 

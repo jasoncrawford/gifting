@@ -4,10 +4,14 @@ import { linkFor } from '../../server/auth/links.js'
 import { hashPassword } from '../../server/auth/password.js'
 import { sql } from '../../server/db.js'
 import { readTestMail, type SentMail } from '../../server/email/mailer.js'
+import { e2eServers } from '../../scripts/test-isolation.js'
 import { birthdayFixture, christmasFixture, mothersDayFixture, type FixturePerson } from '../server/helpers/fixtures.js'
 
 // These run in the test process, which loads .env.test (npm run test:e2e), so
 // they reach the same database and mail directory as the servers Playwright starts.
+
+// The address of the web server Playwright starts (see playwright.config.ts).
+export const WEB = e2eServers().web
 
 const fixtures = { christmas: christmasFixture, birthday: birthdayFixture, mothersDay: mothersDayFixture }
 

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { app } from '../../server/app.js'
 import { sql } from '../../server/db.js'
+import { testSchemaPrefix } from '../../scripts/test-isolation.js'
 
 describe('health', () => {
   it('GET /api/health returns ok', async () => {
@@ -11,6 +12,6 @@ describe('health', () => {
 
   it("runs against its worker's own test schema", async () => {
     const [row] = await sql`select current_schema() as schema`
-    expect(row.schema).toMatch(/^test_[0-9]+$/)
+    expect(row.schema).toMatch(new RegExp(`^${testSchemaPrefix()}_[0-9]+$`))
   })
 })
