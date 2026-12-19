@@ -1,12 +1,17 @@
 import os from 'node:os'
 import path from 'node:path'
 import { defineConfig } from '@playwright/test'
+import { e2eServers, testSchemaPrefix } from './scripts/test-isolation.js'
 
 // In CI, write output outside the project so artifacts don't pollute the tree.
 const out = process.env.CI ? path.join(os.tmpdir(), 'under-wraps-e2e') : '.'
 
-const WEB = 'http://localhost:3100'
-const API = 'http://localhost:3101'
+// Ports (E2E_WEB_PORT, E2E_API_PORT) and schema (TEST_SCHEMA_PREFIX) come from the environment, so
+// several checkouts can run these tests at once. Set here, before any test file loads server/env.ts,
+// they reach the test processes as well as the servers, overriding .env.test.
+const { webPort, apiPort, web: WEB, api: API } = e2eServers()
+process.env.DB_SCHEMA = testSchemaPrefix()
+process.env.APP_URL = WEB
 
 export default defineConfig({
   testDir: 'tests/e2e',
@@ -18,19 +23,20 @@ export default defineConfig({
   // A failure keeps a trace (actions, DOM snapshots, network), uploaded with the rest of CI's output,
   // so a test that fails only now and then can be read afterwards.
   use: { baseURL: WEB, trace: 'retain-on-failure' },
-  // Fixed ports of their own, so a dev server for another project on 3000 or
-  // 3001 is never mistaken for this app. Never reuse a running server.
+  // Ports of their own, so a dev server for another project on 3000 or 3001
+  // is never mistaken for this app. Never reuse a running server. With
+  // --no-override, .env.test fills in only what the settings above leave unset.
   webServer: [
     {
-      command: 'npx env-cmd -f .env.test vite',
+      command: 'npx env-cmd --no-override -f .env.test vite',
       url: WEB,
-      env: { WEB_PORT: '3100', API_PROXY_TARGET: API },
+      env: { WEB_PORT: String(webPort), API_PROXY_TARGET: API },
       reuseExistingServer: false,
     },
     {
-      command: 'npx env-cmd -f .env.test tsx server/dev.ts',
+      command: 'npx env-cmd --no-override -f .env.test tsx server/dev.ts',
       url: `${API}/api/health`,
-      env: { API_PORT: '3101' },
+      env: { API_PORT: String(apiPort), DB_SCHEMA: process.env.DB_SCHEMA, APP_URL: WEB },
       reuseExistingServer: false,
     },
   ],
