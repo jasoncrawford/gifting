@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router-dom'
+import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
-import { nextPath } from '../lib/nextPath'
+import { nextPath, signInPath } from '../lib/nextPath'
+import { MIN_PASSWORD, savePassword } from '../lib/password'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
 import { useSession } from '../lib/session'
 import { AuthCard } from '../components/AuthCard'
@@ -17,7 +18,8 @@ type Upload = { uploadUrl: string; path: string }
 
 // Where someone new lands the first time they sign in: a name (required) and a photo (optional), then on
 // to where they were going. An invitee arrives with the name the inviter typed, ready to check. Saving
-// marks the photo as asked about, so the page doesn't come back.
+// marks the photo as asked about, so the page doesn't come back. Someone finishing a sign-up arrives with
+// a token that can set a password (see EmailLink), so they are offered one too.
 export function Welcome() {
   const { person } = useSession()
   const navigate = useNavigate()
@@ -26,6 +28,12 @@ export function Welcome() {
   const [name, setName] = useState(person?.name ?? '')
   // Read once: the intro shouldn't change while they type.
   const [invited] = useState(() => !!person?.name)
+  const arrivedWith = useLocation().state as { sensitiveToken?: string } | null
+  // Read once, so later navigation state (a dismissed notice) can't take it away; dropped if it expires.
+  const [passwordToken, setPasswordToken] = useState(() => arrivedWith?.sensitiveToken ?? null)
+  const [password, setPassword] = useState('')
+  const [passwordError, setPasswordError] = useState<string | null>(null)
+  const passwordField = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
@@ -51,6 +59,12 @@ export function Welcome() {
       return nameField.current?.focus()
     }
     setNameError(null)
+    const settingPassword = !!passwordToken && password !== ''
+    if (settingPassword && password.length < MIN_PASSWORD) {
+      setPasswordError(`Use at least ${MIN_PASSWORD} characters.`)
+      return passwordField.current?.focus()
+    }
+    setPasswordError(null)
     if (photoError) return
     setBusy(true)
     try {
@@ -61,6 +75,21 @@ export function Welcome() {
         photoPath = upload.path
       }
       await api('/api/account', { method: 'PATCH', json: { name, ...(photoPath ? { photoPath } : {}), photoPromptedAt: true } })
+      // Last, since it replaces the session.
+      if (settingPassword) {
+        try {
+          if ((await savePassword(passwordToken, password)) === 'signInAgain') {
+            return navigate(signInPath(next === '/welcome' ? '/' : next), { replace: true, state: { passwordChanged: true } })
+          }
+        } catch (err) {
+          // The token lasts 15 minutes. The name and photo are saved; Continue goes on without a password.
+          if (err instanceof ApiError && err.status === 403) {
+            setPasswordToken(null)
+            return setError('It took too long to set a password here. You can set one later in Settings.')
+          }
+          throw err
+        }
+      }
       await queryClient.invalidateQueries({ queryKey: ['account'] })
       navigate(next === '/welcome' ? '/' : next, { replace: true })
     } catch (err) {
@@ -102,6 +131,20 @@ export function Welcome() {
             />
           </div>
         </div>
+        {passwordToken && (
+          <div>
+            <TextField
+              ref={passwordField}
+              label="Password (optional)"
+              type="password"
+              autoComplete="new-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              error={passwordError}
+            />
+            <p className="welcome-hint">Set one to sign in without waiting for an email. You can also set it later in Settings.</p>
+          </div>
+        )}
         <FormError>{photoError ?? error}</FormError>
         <Button type="submit" busy={busy}>
           Continue

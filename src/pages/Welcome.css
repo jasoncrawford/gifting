@@ -17,3 +17,8 @@
   height: 64px;
   flex: none;
 }
+.welcome-hint {
+  color: var(--ink-muted);
+  font-size: 15px;
+  margin-top: 4px;
+}
