@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { sql } from '../../server/db.js'
+import { avatarColorIndex } from '../../shared/avatar.js'
 import { MailError, setMailerForTest, type OutgoingMail } from '../../server/email/mailer.js'
 import { flushOutbox, queueOutbox } from '../../server/email/outbox.js'
 import { render, Withheld, type Recipient } from '../../server/email/templates/index.js'
@@ -89,6 +90,17 @@ describe('comment email', () => {
     const note = await render('comment', { ideaId: own.id, commentId: own.commentIds[1] }, as(f.people.sam), NOW)
     expect(note.text).toContain("Priya can't see this")
     expect(note.text).toContain('Alex commented')
+  })
+
+  it('draws the author as their first and last initials on their web avatar color, by their short name', async () => {
+    const f: Any = await christmasFixture()
+    const idea = f.ideas.scarfForPriya
+    const alex = f.people.alex
+    await sql`update people set name = 'Alex Rivera' where id = ${alex.id}`
+    const mail = await render('comment', { ideaId: idea.id, commentId: idea.commentIds[0] }, as(f.people.sam), NOW)
+    const color = ['#FF8FAE', '#D8CBF8', '#A9E8D2', '#B9E0FA'][avatarColorIndex(alex.id)]
+    expect(mail.html).toMatch(new RegExp(`bgcolor="${color}"[^>]*>AR</td>`))
+    expect(mail.text).toContain('Alex commented')
   })
 
   it('says the recipient can see their own note, and that they added it', async () => {
