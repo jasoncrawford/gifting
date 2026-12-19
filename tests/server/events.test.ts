@@ -32,6 +32,9 @@ async function call(who: Actor | null, method: string, path: string, body?: unkn
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
+  // Invitations go out after the response. Wait for them, so the next request sees a sent mail, not
+  // one that a later change could still drop (a dropped invitation is sent, and counted, again).
+  await backgroundSettled()
   let json: any
   try {
     json = JSON.parse(text)

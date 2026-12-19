@@ -15,7 +15,9 @@ export default defineConfig({
   workers: Number(process.env.E2E_WORKERS ?? 3),
   outputDir: path.join(out, 'test-results'),
   reporter: [['html', { open: 'never', outputFolder: path.join(out, 'playwright-report') }]],
-  use: { baseURL: WEB },
+  // A failure keeps a trace (actions, DOM snapshots, network), uploaded with the rest of CI's output,
+  // so a test that fails only now and then can be read afterwards.
+  use: { baseURL: WEB, trace: 'retain-on-failure' },
   // Fixed ports of their own, so a dev server for another project on 3000 or
   // 3001 is never mistaken for this app. Never reuse a running server.
   webServer: [
