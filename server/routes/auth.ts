@@ -104,9 +104,17 @@ authRoutes.post('/exchange', async (c) => {
   // Already signed in as the link's owner: there is nothing to exchange, even if the link has expired.
   if (viewer?.id === link.person.id) return c.json({ next: link.next, sameUser: true })
   if (link.expiresAt.getTime() <= at.getTime()) return c.json({ expired: true }, 410)
+  // Finishing a sign-up: the mail went only to someone who asked for an account at this address,
+  // so, like the link settings mails, it can set a password, which the welcome page offers. Asked
+  // before the session is issued, since that marks the person as signed in.
+  const signingUp = !link.person.hasSignedIn && link.next === WELCOME
   // From the same read as the check, so the session is for the address the link was mailed to,
   // whatever has changed since.
-  return c.json({ ...(await issueSession(link.person)), next: link.next })
+  const session = await issueSession(link.person)
+  const sensitiveToken = signingUp
+    ? await LoginToken.create({ personId: link.person.id, purpose: 'sensitive', next: '/', now: at, sentTo: link.person.email! })
+    : undefined
+  return c.json({ ...session, next: link.next, ...(sensitiveToken ? { sensitiveToken } : {}) })
 })
 
 // An expired (or current) link's owner gets a fresh one, at the address they have now. No address is

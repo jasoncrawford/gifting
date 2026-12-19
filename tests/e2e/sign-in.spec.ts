@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
+import { sql } from '../../server/db.js'
 import { service } from '../../server/supabase.js'
 import {
   codeIn,
@@ -329,6 +330,57 @@ test.describe('signup', () => {
     await page.getByRole('button', { name: 'Continue' }).click()
     await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Add a photo' })).toHaveCount(0)
+  })
+
+  test('a password can be set on the welcome page, and then signs in', async ({ page }) => {
+    const email = newAddress('pw')
+    await signUp(page, email)
+    await open(page, await waitForEmailTo(email))
+    await expect(page.getByText('Set one to sign in without waiting for an email.')).toBeVisible()
+    await expectAccessible(page)
+    await page.getByLabel('Your name').fill('Paz')
+    await page.getByLabel('Password (optional)').fill('short')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByText('Use at least 8 characters.')).toBeVisible()
+    await page.getByLabel('Password (optional)').fill('a long enough one')
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Paz')
+    // Still signed in after a reload, on the session the password change handed back.
+    await page.reload()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+
+    await page.evaluate(() => localStorage.clear())
+    await page.context().clearCookies()
+    await page.goto('/sign-in')
+    await page.getByRole('button', { name: 'Use a password instead' }).click()
+    await page.getByLabel('Email').fill(email)
+    await page.getByLabel('Password').fill('a long enough one')
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+  })
+
+  test('a welcome-page password left too long is dropped, and the name is still saved', async ({ page }) => {
+    const email = newAddress('slow')
+    await signUp(page, email)
+    await open(page, await waitForEmailTo(email))
+    await page.getByLabel('Your name').fill('Slow Sol')
+    await page.getByLabel('Password (optional)').fill('a long enough one')
+    const [person] = await sql`select id from people where lower(email) = ${email}`
+    await sql`update login_tokens set expires_at = now() - interval '1 minute' where person_id = ${person.id} and purpose = 'sensitive'`
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByText('It took too long to set a password here. You can set one later in Settings.')).toBeVisible()
+    await expect(page.getByLabel('Password (optional)')).toHaveCount(0)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: 'Coming up' })).toBeVisible()
+    await expect(await accountName(page)).toHaveAttribute('aria-label', 'Signed in as Slow Sol')
+  })
+
+  test('an invitee is not offered a password on the welcome page', async ({ page }) => {
+    const { people, eventId } = await seed('christmas')
+    await page.goto(await emailLinkFor(people.ruth, `/events/${eventId}`, { firstSignIn: true }))
+    await expect(page.getByLabel('Your name')).toBeVisible()
+    await expect(page.getByLabel('Password (optional)')).toHaveCount(0)
   })
 
   test('someone who leaves the welcome page without a name is brought back to it, then sent on', async ({ page }) => {
