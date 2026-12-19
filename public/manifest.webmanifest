@@ -1,0 +1,14 @@
+{
+  "name": "Under Wraps",
+  "short_name": "Under Wraps",
+  "description": "Group gifting where the recipient can't see the plans.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#F3F7F5",
+  "theme_color": "#F3F7F5",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/favicon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

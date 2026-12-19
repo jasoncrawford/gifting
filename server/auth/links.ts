@@ -18,6 +18,12 @@ export async function linkFor(to: LinkTo, path: string, now: Date, tx: Db = sql)
   return `${env.APP_URL}/l/${token}?next=${encodeURIComponent(next)}`
 }
 
+// The code that goes with a sign-in or sign-up link, for an app the link can't open. Typed in, it
+// signs in and goes to the same place.
+export async function codeFor(to: LinkTo, path: string, now: Date, tx: Db = sql): Promise<string> {
+  return LoginToken.createCode({ personId: to.id, next: path, now, sentTo: sentTo(to) }, tx)
+}
+
 // A single-use link, good for 15 minutes, for changing an email or password or deleting the account.
 export async function sensitiveLinkFor(to: LinkTo, now: Date, tx: Db = sql): Promise<string> {
   const token = await LoginToken.create({ personId: to.id, purpose: 'sensitive', next: '/settings', now, sentTo: sentTo(to) }, tx)

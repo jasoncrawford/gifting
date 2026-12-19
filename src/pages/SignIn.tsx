@@ -61,7 +61,7 @@ export function SignIn() {
     }
   }
 
-  if (sent) return <CheckEmail onBack={() => setSent(false)} />
+  if (sent) return <CheckEmail email={email} onBack={() => setSent(false)} />
 
   return (
     <AuthCard title="Welcome back" intro="Sign in to see what your group is planning.">
