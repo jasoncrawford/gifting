@@ -7,16 +7,21 @@ import { eventRoutes } from './routes/events.js'
 import { ideaRoutes } from './routes/ideas.js'
 import { jobRoutes } from './routes/jobs.js'
 import { peopleRoutes } from './routes/people.js'
+import { timingRoutes } from './routes/timing.js'
 import { unsubscribeRoutes } from './routes/unsubscribe.js'
 import { webhookRoutes } from './routes/webhooks.js'
+import { requestTiming } from './timing.js'
 
 export const app = new Hono().basePath('/api')
+
+app.use(requestTiming)
 
 app.get('/health', (c) => c.json({ ok: true }))
 app.route('/auth', authRoutes)
 app.route('/account', accountRoutes)
 app.route('/events', eventRoutes)
 app.route('/jobs', jobRoutes)
+app.route('/timing', timingRoutes)
 app.route('/unsubscribe', unsubscribeRoutes)
 app.route('/webhooks', webhookRoutes)
 app.route('/', peopleRoutes)

@@ -4,6 +4,7 @@ import { sql } from '../db.js'
 import { HttpError } from '../http.js'
 import { Person } from '../models/person.js'
 import { anonClient, service } from '../supabase.js'
+import { timed } from '../timing.js'
 
 const unauthorized = () => new HttpError(401, { error: 'Sign in to continue.' })
 
@@ -59,7 +60,7 @@ const isUuid = (v: unknown): v is string => typeof v === 'string' && /^[0-9a-f]{
 async function verifiedLogin(token: string): Promise<{ id: string; email: string | null } | null> {
   let result
   try {
-    result = await service.auth.getClaims(token)
+    result = await timed('claims', () => service.auth.getClaims(token))
   } catch (e) {
     // Checking the signature of a token whose algorithm is unknown, or doesn't fit its key, throws
     // instead of reporting. That is a bad token. Anything else thrown is our failure.
@@ -74,11 +75,11 @@ async function verifiedLogin(token: string): Promise<{ id: string; email: string
   const claims = data?.claims
   if (!claims || !isUuid(claims.sub) || !isUuid(claims.session_id)) return null
   if (signedInWithSupabasePassword(claims)) return null
-  const [login] = await sql`
+  const [login] = await timed('login', () => sql`
     select u.id, u.email from auth.sessions s join auth.users u on u.id = s.user_id
     where s.id = ${claims.session_id}::uuid and s.user_id = ${claims.sub}::uuid
       and (s.not_after is null or s.not_after > now())
-      and u.deleted_at is null and (u.banned_until is null or u.banned_until <= now())`
+      and u.deleted_at is null and (u.banned_until is null or u.banned_until <= now())`)
   return login ? { id: login.id as string, email: login.email as string | null } : null
 }
 
@@ -102,7 +103,7 @@ async function resolveViewer(c: Context): Promise<Person> {
   const login = await verifiedLogin(token)
   if (!login) throw unauthorized()
 
-  const linked = await Person.findByAuthUser(login.id)
+  const linked = await timed('person', () => Person.findByAuthUser(login.id))
   if (linked) {
     // The login and the person must still name the same address.
     if (!login.email || login.email.toLowerCase() !== linked.email?.toLowerCase()) throw unauthorized()

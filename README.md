@@ -100,6 +100,15 @@ The two run side by side, so for a minute after a merge the new code can be live
 
 A migration that fails to apply leaves production's schema as it was, while the code may already be live. Check the Supabase integration's run after merging one (Supabase project → Integrations → GitHub), and fix it in a new pull request or apply it by hand (below).
 
+### Slow pages
+
+The app logs where a slow page spends its time, as JSON lines in the Vercel project's logs:
+
+- `request timing`: every cold start (the first request a new function instance serves) and every API request that takes a second or more. It names the route's pattern (`/api/events/:id`, never the ids), the status and total time, the time spent checking the token (`claims`), looking up the session (`login`) and the person (`person`), and asking Supabase Auth for the login (`authUser`). A cold start also gives `uptimeMs`, mostly the time the instance took to load the app.
+- `slow client call`: the browser's report (through `POST /api/timing`) of a call that kept a page waiting 5 seconds. It says where the call was stuck: `session` (supabase-js getting or refreshing the session in the browser) or `server` (waiting for the API). It is sent again when the call ends, with the status and Vercel's request id.
+
+Both carry Vercel's request id (`requestId`), so a browser's report can be matched with the server's line and with Vercel's own request log. The timings never go back to the browser in a header: exact durations would sharpen the timing difference between a hidden thing and a missing one.
+
 ### Apply a migration by hand
 
 From a checkout that contains the migration file (`supabase migration up` and `db push` say "up to date" if the file isn't there):
