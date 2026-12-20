@@ -42,7 +42,7 @@ Unit tests check pure logic and need nothing running. They take about a second:
 npm run test:unit
 ```
 
-Integration tests send real requests through the API, against the local Supabase stack (`supabase start`). Four files run at once, each worker in its own schema (`test_1` to `test_4` by default) with its own mail folder:
+Integration tests send real requests through the API, against the local Supabase stack (`supabase start`). Four files run at once, each worker in its own schema (`<prefix>_1` to `<prefix>_4`; see below) with its own mail folder:
 
 ```bash
 npm run test:integration
@@ -54,35 +54,38 @@ npm run test:integration
 npm run test:e2e
 ```
 
-They start their own servers, on ports 3100 (web) and 3101 (API), and use the schema `test`.
+They start their own servers, on a web port and an API port of their own, and use the schema `<prefix>`.
 
 ### Several checkouts at once
 
-All checkouts on a machine share one local Supabase. Two runs with the same schemas or ports get in each other's way: one rebuilds the schemas while the other's tests use them. To run tests from more than one checkout at once (for example, several agents in parallel), give each checkout a schema prefix and e2e ports of its own:
+All checkouts on a machine share one local Supabase. Two runs with the same schemas or ports would get in each other's way, so each checkout gets its own, derived from a hash of its path:
 
-```bash
-TEST_SCHEMA_PREFIX=testalice npm test
-```
+- The schema prefix is `test` plus six hex digits (say `testa1b2c3`): `<prefix>_1` to `<prefix>_4` for the integration tests, and `<prefix>` for the browser tests. Setup drops and rebuilds only schemas with its own prefix.
+- The browser tests' servers get a pair of ports between 4100 and 4999: an even one for the web server, and the next for the API.
+
+So tests from several checkouts (several agents in parallel, say) can run at once with nothing to set. In CI, where there is only one checkout, the prefix is `test` and the ports are 3100 and 3101.
+
+To choose them yourself, set `TEST_SCHEMA_PREFIX` (`test` followed by lowercase letters or digits), `E2E_WEB_PORT` and `E2E_API_PORT`; these win over the derived ones, in CI or not:
 
 ```bash
 TEST_SCHEMA_PREFIX=testalice E2E_WEB_PORT=4100 E2E_API_PORT=4101 npm run test:e2e
 ```
 
-- `TEST_SCHEMA_PREFIX` (default `test`) names the schemas: `<prefix>_1` to `<prefix>_4` for the integration tests, and `<prefix>` for the browser tests. It must be `test` followed by lowercase letters or digits. Setup drops and rebuilds only schemas with its own prefix.
-- `E2E_WEB_PORT` and `E2E_API_PORT` (defaults 3100 and 3101) are the ports of the browser tests' servers.
+Two checkouts' ports can still clash, rarely. The web server refuses a port in use, so the run fails at once rather than sharing a server: set the ports yourself for one of them.
 
 Mail goes to files in the checkout's own `.tmp`, so it is already separate.
 
-Old schemas from a prefix you no longer use stay until you drop them (`drop schema testalice cascade`, and so on).
+Schemas from checkouts that are gone (or moved, which changes the hash) stay in the database. `npm run test:schemas` lists the test schemas, marking this checkout's own; `npm run test:schemas -- --drop` drops all the others. Drop only when no other checkout is running tests, since it can't tell a leftover from a schema in use.
+
+A checkout on code older than the per-checkout prefixes drops every `test_N` schema when it sets up the browser tests. That reaches only checkouts using the prefix `test`, not ones with a prefix of their own.
 
 ```bash
 npm run typecheck
 ```
 
-Three things trip tests up:
+Two things trip tests up:
 
 - **Mail goes out after the response.** The server sends mail in the background once a request has answered, so a test that checks mail, or anything that depends on it having been sent (an invitation's place in the daily limit, say), must first `await backgroundSettled()` from `server/background.ts`. Without it the test races the send and fails only sometimes.
-- **Don't run the browser tests alongside the integration tests.** Before it starts, `npm run test:e2e` rebuilds its own schema and drops every `test_N` schema as left over, including the ones an integration run is using at that moment (deadlocks and a burst of failures).
 - **A machine short of memory stalls everything.** With many runs at once, every process (the tests and their servers alike) can stop for many seconds, and browser tests fail that otherwise pass. Before chasing such a failure, look at its trace: if nothing happened for longer than the wait that failed, and failures in other tests fall in the same seconds, it was the machine. On a Mac, `sysctl vm.swapusage` shows how much is swapped out.
 
 ## Deploy
