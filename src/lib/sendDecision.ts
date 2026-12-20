@@ -1,6 +1,7 @@
 import { api } from './api'
 import type { Decision, PersonRef } from './events'
 import { choosing, sent } from './pendingDecisions'
+import { holdSave } from './unsaved'
 
 // Decisions for one idea go to the server in the order they were chosen, whichever page chose them.
 const chains = new Map<string, Promise<unknown>>()
@@ -14,6 +15,8 @@ type Outcome = {
 }
 
 export function sendDecision(ideaId: string, decision: Decision, givers: PersonRef[], outcome: Outcome): void {
+  // Waiting its turn, or on its way: leaving the page would lose it.
+  const release = holdSave()
   waiting.set(ideaId, (waiting.get(ideaId) ?? 0) + 1)
   choosing(ideaId, { decision, givers })
   const giverIds = decision === 'yes' ? givers.map((g) => g.id) : []
@@ -21,6 +24,7 @@ export function sendDecision(ideaId: string, decision: Decision, givers: PersonR
   const run = (chains.get(ideaId) ?? Promise.resolve()).catch(() => {}).then(send)
   chains.set(ideaId, run)
   run.catch(outcome.failed).finally(() => {
+    release()
     const left = (waiting.get(ideaId) ?? 1) - 1
     waiting.set(ideaId, left)
     if (left === 0) {
@@ -31,11 +35,3 @@ export function sendDecision(ideaId: string, decision: Decision, givers: PersonR
     }
   })
 }
-
-// Leaving or reloading the page while a choice is waiting (or still on its way) would lose it without a
-// word, so the browser asks first.
-window.addEventListener('beforeunload', (e) => {
-  if (waiting.size === 0) return
-  e.preventDefault()
-  e.returnValue = '' // Older browsers ask only when this is set.
-})

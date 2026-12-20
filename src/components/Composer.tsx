@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api'
 import { isNotFound, taggableQuery, type Taggable } from '../lib/idea'
 import { useNames } from '../lib/names'
 import { photoProblem, uploadPhoto, PHOTO_TYPES } from '../lib/photos'
+import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { FormError } from './FormError'
 import { MentionMenu, optionId } from './MentionMenu'
@@ -196,6 +197,8 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   }
 
   const canPost = text.trim() !== '' || attachments.length > 0
+  // Kept even once the idea is gone: the text is still there to be copied.
+  useDraft(canPost)
 
   async function post() {
     if (busy || gone || !canPost) return

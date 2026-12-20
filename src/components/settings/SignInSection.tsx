@@ -6,6 +6,7 @@ import { MIN_PASSWORD, savePassword } from '../../lib/password'
 import { messageFor } from '../../lib/errors'
 import { signInPath } from '../../lib/nextPath'
 import type { Account } from '../../lib/session'
+import { useDraft } from '../../lib/unsaved'
 import { Button } from '../Button'
 import { FormError } from '../FormError'
 import { googleEnabled } from '../GoogleButton'
@@ -73,6 +74,7 @@ function EmailChange({ token, person, onSpent, onExpired }: ChangeProps) {
   const { busy, error, run } = useChange({ onExpired })
   const [email, setEmail] = useState('')
   const [fieldError, setFieldError] = useState<string | null>(null)
+  useDraft(email.trim() !== '')
   async function submit(e: FormEvent) {
     e.preventDefault()
     setFieldError(null)
@@ -99,6 +101,7 @@ function PasswordChange({ token, person, onSpent, onExpired }: ChangeProps) {
   const queryClient = useQueryClient()
   const [password, setPassword] = useState('')
   const [fieldError, setFieldError] = useState<string | null>(null)
+  useDraft(password !== '')
   async function submit(e: FormEvent) {
     e.preventDefault()
     setFieldError(null)

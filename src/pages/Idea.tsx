@@ -19,6 +19,7 @@ import { ideaKey, ideaQuery, isNotFound, refreshIdea, threadQuery, withChange, t
 import { EventNames, useNames } from '../lib/names'
 import { paperForId, ribbonFor } from '../lib/paper'
 import { useSession } from '../lib/session'
+import { DROP_DRAFTS } from '../lib/unsaved'
 import './Idea.css'
 
 // One idea: its title, who it is for, the thread, and what the group has decided. What shows depends
@@ -192,7 +193,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
                 title={idea.title}
                 triggerRef={menuButton}
                 items={menuItems}
-                remove={canDelete ? { variant: mine ? 'recipient' : 'group', ideaId, onDeleted: () => navigate(eventPath, { state: { focusHeading: true } }) } : undefined}
+                remove={canDelete ? { variant: mine ? 'recipient' : 'group', ideaId, onDeleted: () => navigate(eventPath, { state: { focusHeading: true, ...DROP_DRAFTS } }) } : undefined}
               />
             )}
           </div>

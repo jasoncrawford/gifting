@@ -5,6 +5,7 @@ import { api, ApiError } from '../lib/api'
 import type { EventDetail, Member, PersonRef } from '../lib/events'
 import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../lib/photos'
 import { goesByOf, useNames } from '../lib/names'
+import { useDraft } from '../lib/unsaved'
 import { shortNameOf } from '../../shared/names'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
@@ -49,6 +50,8 @@ export function PeoplePanel({ event, viewerId }: Props) {
   const [photoFor, setPhotoFor] = useState<PersonRef | null>(null)
   // Where focus goes once the list has changed: the control that took the place of the one used.
   const [focusKey, setFocusKey] = useState<string | null>(null)
+  const renamed = renaming && event.members.find((m) => m.person.id === renaming.id)?.person
+  useDraft(!!renaming && !!renamed && (renaming.name !== renamed.name || renaming.goesBy !== goesByOf(renamed)))
 
   useEffect(() => {
     if (!focusKey) return
@@ -249,6 +252,7 @@ function PhotoDialog({ eventId, person, onSaved, onClose }: { eventId: string; p
   const [preview, setPreview] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  useDraft(file !== null)
 
   useEffect(() => {
     if (!file) return setPreview(null)

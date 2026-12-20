@@ -1,5 +1,6 @@
 import { useId, useRef, useState, type KeyboardEvent, type Ref } from 'react'
 import { ApiError } from '../lib/api'
+import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import './InlineAdd.css'
 
@@ -20,6 +21,7 @@ export function InlineAdd({ label, id, ref, onAdd }: Props) {
   const [text, setText] = useState('')
   const [failed, setFailed] = useState<{ title: string; message: string } | null>(null)
   const [retrying, setRetrying] = useState(false)
+  useDraft(text.trim() !== '')
 
   function attach(el: HTMLInputElement | null) {
     input.current = el

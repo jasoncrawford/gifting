@@ -6,6 +6,7 @@ import { nextPath, signInPath } from '../lib/nextPath'
 import { MIN_PASSWORD, savePassword } from '../lib/password'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
 import { useSession } from '../lib/session'
+import { useDraft } from '../lib/unsaved'
 import { AuthCard } from '../components/AuthCard'
 import { Avatar } from '../components/Avatar'
 import { Button } from '../components/Button'
@@ -41,6 +42,8 @@ export function Welcome() {
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const nameField = useRef<HTMLInputElement>(null)
+  // Nothing here is kept until Continue.
+  useDraft(name !== (person?.name ?? '') || file !== null || password !== '')
 
   useEffect(() => {
     if (!file) return setPreview(null)

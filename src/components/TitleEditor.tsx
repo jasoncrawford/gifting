@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { ApiError } from '../lib/api'
+import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { FormError } from './FormError'
 import './TitleEditor.css'
@@ -23,6 +24,7 @@ export function TitleEditor({ title, className, onSave, onDone, onGone }: Props)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  useDraft(draft.replace(/\s+/g, ' ').trim() !== title)
 
   useEffect(() => {
     input.current?.focus()

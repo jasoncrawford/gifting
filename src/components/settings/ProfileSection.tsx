@@ -5,6 +5,7 @@ import { messageFor } from '../../lib/errors'
 import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../../lib/photos'
 import { goesByOf } from '../../lib/names'
 import type { Account } from '../../lib/session'
+import { useDraft } from '../../lib/unsaved'
 import { shortNameOf } from '../../../shared/names'
 import { Avatar } from '../Avatar'
 import { Button } from '../Button'
@@ -24,6 +25,9 @@ export function ProfileSection({ person }: { person: Account }) {
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [savingPhoto, setSavingPhoto] = useState(false)
   const [photoSaved, setPhotoSaved] = useState<string | null>(null)
+  // The name as last saved (or as it came), to tell whether what is in the boxes is new.
+  const [savedName, setSavedName] = useState({ name: person.name, goesBy: goesByOf(person) })
+  useDraft(name !== savedName.name || goesBy !== savedName.goesBy || file !== null)
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['account'] })
 
@@ -35,6 +39,7 @@ export function ProfileSection({ person }: { person: Account }) {
     setSavingName(true)
     try {
       await api('/api/account', { method: 'PATCH', json: { name, shortName: goesBy } })
+      setSavedName({ name, goesBy })
       await refresh()
       setNameSaved(true)
     } catch (err) {

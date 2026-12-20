@@ -2,6 +2,7 @@ import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref 
 import type { Contact } from '../lib/events'
 import { matchByName } from '../lib/nameMatch'
 import { parsePastedContact } from '../lib/pastedContact'
+import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import './PeopleList.css'
 
@@ -173,6 +174,7 @@ export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormPro
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const [errors, setErrors] = useState<{ name?: string; email?: string; toggles?: string }>({})
+  useDraft(!!(name.trim() || email.trim() || picked))
 
   const query = name.trim().toLowerCase()
   const options = picked || !query ? [] : matchByName(contacts, query)

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { sql } from '../../server/db.js'
-import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
+import { answerLeaving, expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
 const VIEWPORTS = [
@@ -599,8 +599,12 @@ test('a draft survives the idea being deleted: Post says so, with the text still
   expect(await draft.evaluate((el: HTMLTextAreaElement) => el.value.slice(el.selectionStart, el.selectionEnd))).toBe('Half of a long thought')
   await expectNoHorizontalScroll(page)
   await expectAccessible(page)
+  // The draft is still unsaved, so leaving asks first.
+  const questions = answerLeaving(page)
+  questions.answer = 'leave'
   await gone.getByRole('link', { name: 'Back to Christmas' }).click()
   await expect(page).toHaveURL(`/events/${f.eventId}`)
+  expect(questions.asked).toEqual(['confirm'])
 })
 
 test('the same when the page finds out another way, and with no draft it is the not-found page', async ({ page }) => {

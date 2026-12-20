@@ -96,3 +96,48 @@ export async function expectAccessible(page: Page): Promise<void> {
     serious.map((v) => `${v.id} (${v.impact}): ${v.nodes.map((n) => n.target.join(' ')).join(' | ')}`),
   ).toEqual([])
 }
+
+// Answers every "leave this page?" question: the browser's before a reload or a new address, and the
+// app's own before it moves to another of its pages. `asked` lists each by kind ('beforeunload' for the
+// browser's, 'confirm' for the app's); `answer` says whether to stay (the default) or leave.
+export type LeaveQuestions = { asked: string[]; answer: 'stay' | 'leave' }
+export function answerLeaving(page: Page): LeaveQuestions {
+  const questions: LeaveQuestions = { asked: [], answer: 'stay' }
+  page.on('dialog', (d) => {
+    if (d.type() !== 'beforeunload' && d.type() !== 'confirm') return
+    questions.asked.push(d.type())
+    void (questions.answer === 'stay' ? d.dismiss() : d.accept())
+  })
+  return questions
+}
+
+// Reloads, expecting the browser to ask first. Answered "stay", the page is left as it was.
+export async function expectReloadAsks(page: Page, questions: LeaveQuestions): Promise<void> {
+  const before = questions.asked.length
+  await page.evaluate(() => location.reload())
+  await expect.poll(() => questions.asked.slice(before)).toEqual(['beforeunload'])
+}
+
+// Reloads, expecting nothing to be asked.
+export async function expectReloadDoesntAsk(page: Page, questions: LeaveQuestions): Promise<void> {
+  const before = questions.asked.length
+  await page.reload()
+  expect(questions.asked.slice(before)).toEqual([])
+}
+
+// Holds back the answers to requests matching `url` (and `method`, if given) until `release` is called,
+// as a slow server would. The requests themselves go through.
+export async function holdBack(page: Page, url: string, method?: string): Promise<{ arrived: Promise<void>; release: () => void }> {
+  let release!: () => void
+  const released = new Promise<void>((resolve) => (release = resolve))
+  let arrive!: () => void
+  const arrived = new Promise<void>((resolve) => (arrive = resolve))
+  await page.route(url, async (route) => {
+    if (method && route.request().method() !== method) return route.fallback()
+    arrive()
+    const response = await route.fetch()
+    await released
+    await route.fulfill({ response }).catch(() => {})
+  })
+  return { arrived, release }
+}

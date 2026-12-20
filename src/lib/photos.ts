@@ -1,4 +1,5 @@
 import { api } from './api'
+import { saving } from './unsaved'
 
 export const PHOTO_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif']
 export const PHOTOS_MAX = 10
@@ -27,6 +28,6 @@ export async function putToSignedUrl(uploadUrl: string, file: File): Promise<voi
   const body = new FormData()
   body.append('cacheControl', '3600')
   body.append('', file)
-  const res = await fetch(uploadUrl, { method: 'PUT', body, headers: { 'x-upsert': 'false' } })
+  const res = await saving(fetch(uploadUrl, { method: 'PUT', body, headers: { 'x-upsert': 'false' } }))
   if (!res.ok) throw new Error('Upload failed')
 }

@@ -3,6 +3,7 @@ import { api, ApiError } from '../lib/api'
 import type { CommentView } from '../lib/idea'
 import { linkify } from '../lib/linkify'
 import { useNames } from '../lib/names'
+import { useDraft } from '../lib/unsaved'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
 import { FormError } from './FormError'
@@ -59,6 +60,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
   const returnTo = useRef<'edit' | 'delete' | null>(null)
   const nameId = useId()
   const author = useNames()(comment.author)
+  useDraft(mode === 'edit' && draft !== comment.body)
 
   useEffect(() => {
     if (mode === 'edit') editor.current?.focus()
