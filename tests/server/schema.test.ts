@@ -19,7 +19,7 @@ const COLUMNS: Record<string, string[]> = {
     'last_digest_at', 'removed_at', 'created_at', 'updated_at'],
   occurrences: ['id', 'event_id', 'date', 'reminded_at', 'created_at', 'updated_at'],
   ideas: ['id', 'occurrence_id', 'recipient_id', 'suggested_by', 'title', 'email_subject', 'group_position',
-    'recipient_position', 'decision', 'decided_by', 'decided_at', 'withdrawn_at', 'created_at', 'updated_at'],
+    'recipient_position', 'decision', 'decided_by', 'decided_at', 'decision_page', 'decision_seq', 'withdrawn_at', 'created_at', 'updated_at'],
   idea_givers: ['idea_id', 'person_id', 'created_at'],
   comments: ['id', 'idea_id', 'author_id', 'body', 'source', 'email_message_id', 'client_token', 'edited_at', 'deleted_at',
     'created_at', 'updated_at'],
