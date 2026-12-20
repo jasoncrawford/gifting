@@ -91,7 +91,11 @@ Two integrations deploy every merge to `main`, with nothing in this repo holding
 - **Supabase's GitHub integration** applies any new files in `supabase/migrations` to the production database (Supabase project → Integrations → GitHub, with "Deploy to production" on and `main` as the production branch). It applies migrations only: `config.toml` has no `[remotes]` section, so its settings (auth URLs, SMTP and the rest) never reach production, and seeding stays off. Production's auth settings live in the Supabase dashboard. Don't add a `[remotes]` section without meaning to change production's configuration.
 - **Vercel's Git integration** builds and deploys the app to production, and builds a preview for each pull request.
 
-The two run side by side, so for a minute after a merge the new code can be live before its migration has run, or the reverse. Write migrations the old code can live with (add columns and tables; drop or rename only in a later change, once no deployed code uses them). When new code needs a new column or table, merge the migration in a pull request of its own first, and the code that uses it after.
+The two run side by side, so for a minute after a merge the new code can be live before its migration has run, or the reverse. Write migrations the old code can live with (add columns and tables; drop or rename only in a later change, once no deployed code uses them). When new code needs a new column or table, the migration has to reach production before the code does. Never leave two pull requests open against `main` where one has to merge first: nothing enforces the order. Instead, pick one of these:
+
+- **One pull request** for both, when the race is harmless. Say in the pull request what fails if the code goes live first, and why that's fine: for example, an email that fails to render stays in the outbox and is retried a few minutes later.
+- **A stacked pull request.** Open the migration's pull request against `main`, and the code's pull request against the migration's branch. The code can't merge first, and GitHub retargets its pull request to `main` once the migration merges.
+- **Merge the migration first, then open the code's pull request.**
 
 A migration that fails to apply leaves production's schema as it was, while the code may already be live. Check the Supabase integration's run after merging one (Supabase project → Integrations → GitHub), and fix it in a new pull request or apply it by hand (below).
 
