@@ -79,10 +79,11 @@ Old schemas from a prefix you no longer use stay until you drop them (`drop sche
 npm run typecheck
 ```
 
-Two things trip tests up:
+Three things trip tests up:
 
 - **Mail goes out after the response.** The server sends mail in the background once a request has answered, so a test that checks mail, or anything that depends on it having been sent (an invitation's place in the daily limit, say), must first `await backgroundSettled()` from `server/background.ts`. Without it the test races the send and fails only sometimes.
 - **Don't run the browser tests alongside the integration tests.** Before it starts, `npm run test:e2e` rebuilds its own schema and drops every `test_N` schema as left over, including the ones an integration run is using at that moment (deadlocks and a burst of failures).
+- **A machine short of memory stalls everything.** With many runs at once, every process (the tests and their servers alike) can stop for many seconds, and browser tests fail that otherwise pass. Before chasing such a failure, look at its trace: if nothing happened for longer than the wait that failed, and failures in other tests fall in the same seconds, it was the machine. On a Mac, `sysctl vm.swapusage` shows how much is swapped out.
 
 ## Deploy
 

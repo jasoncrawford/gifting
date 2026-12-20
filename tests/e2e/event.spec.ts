@@ -137,6 +137,13 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByText(WRAPPED)).toBeVisible()
       await expectAccessible(page)
 
+      // Decisions are saved one after another, behind the page; a reload before the last is answered
+      // would cancel it.
+      const saved: string[] = []
+      page.on('response', (r) => {
+        if (r.request().method() === 'PUT' && /\/api\/ideas\/[^/]+\/decision$/.test(r.url())) saved.push(r.request().postDataJSON().decision)
+      })
+
       await addIdea(priya, 'Add an idea for Priya', 'Candle')
       const candle = rowIn(priya, 'Candle')
       const pill = candle.getByRole('button', { name: /^Decision/ })
@@ -161,6 +168,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect.poll(() => titlesIn(priya)).toEqual(['Waterproof boots', 'Wool scarf', 'Candle'])
 
       // Persisted, and a click back returns it to its earlier place.
+      await expect.poll(() => [...saved].sort()).toEqual(['no', 'no', 'yes'])
       await page.reload()
       await expect(scarf.getByRole('button', { name: /^Decision/ })).toHaveText('No')
       await expect.poll(() => titlesIn(priya)).toEqual(['Waterproof boots', 'Wool scarf', 'Candle'])
@@ -183,6 +191,45 @@ for (const { label, size } of VIEWPORTS) {
       await pill.click()
       await expect(page.getByRole('alert').filter({ hasText: "We couldn't save that decision" })).toBeVisible()
       await expect(pill).toHaveText('Considering')
+    })
+
+    test('a choice still waiting to be sent stays on screen when the list is fetched again', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      // The first choice is saved, but its answer is slow, so the second waits its turn.
+      let answer!: () => void
+      const answered = new Promise<void>((resolve) => (answer = resolve))
+      const sent: string[] = []
+      await page.route('**/api/ideas/*/decision', async (route) => {
+        sent.push(route.request().postDataJSON().decision)
+        const response = await route.fetch()
+        if (sent.length === 1) await answered
+        await route.fulfill({ response }).catch(() => {})
+      })
+      const pill = rowIn(card(page, 'Ruth'), 'Jigsaw puzzle').getByRole('button', { name: /^Decision/ })
+      await expect(pill).toHaveText('Considering')
+      await pill.click()
+      await expect(pill).toHaveText('Yes')
+      await expect.poll(() => sent).toEqual(['yes'])
+      await pill.click()
+      await expect(pill).toHaveText('No')
+
+      // Something sends the page to ask for the list again (here, looking at it again) while the No
+      // hasn't gone out. The server still says yes; the page keeps showing the choice that is coming.
+      const refetched = page.waitForResponse((r) => r.url().includes('/view') && r.ok())
+      await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
+      await refetched
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r(null))))
+      await expect(pill).toHaveText('No', { timeout: 1000 })
+
+      const savedNo = page.waitForResponse((r) => r.url().includes('/decision') && r.request().postDataJSON().decision === 'no')
+      answer()
+      await savedNo
+      expect(sent).toEqual(['yes', 'no'])
+      await expect(pill).toHaveText('No')
+      await page.reload()
+      await expect(pill).toHaveText('No')
     })
 
     test('Enter adds a row without leaving the page, and a failed add keeps the text with a retry', async ({ page }) => {

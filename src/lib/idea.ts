@@ -1,6 +1,7 @@
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { api, ApiError } from './api'
+import { decided, withPendingChoice } from './pendingDecisions'
 import { sendDecision } from './sendDecision'
 import type { Decision, GroupIdea, OwnIdea, PersonRef } from './events'
 
@@ -34,7 +35,8 @@ export const ideaKey = (ideaId: string) => ['idea', ideaId]
 
 export const ideaQuery = (ideaId: string) => ({
   queryKey: ideaKey(ideaId),
-  queryFn: () => api<IdeaPage>(`/api/ideas/${ideaId}`),
+  // A decision still on its way shows over the server's older answer.
+  queryFn: async () => withPendingChoice(await api<IdeaPage>(`/api/ideas/${ideaId}`)),
 })
 
 export const threadQuery = (ideaId: string) => ({
@@ -83,10 +85,10 @@ export function useDecision(ideaId: string, eventId: string, fail: (message: str
         // A refetch still on its way would land over the change below.
         void queryClient.cancelQueries({ queryKey: key })
         queryClient.setQueryData<IdeaPage>(key, (page) =>
-          page?.access === 'group' ? { ...page, idea: { ...page.idea, decision: next, givers: next === 'yes' ? givers : [] } } : page,
+          page?.access === 'group' ? { ...page, idea: decided(page.idea, { decision: next, givers }) } : page,
         )
         // Once the last choice has been answered, take the truth from the server, whatever happened.
-        sendDecision(ideaId, next, givers.map((g) => g.id), {
+        sendDecision(ideaId, next, givers, {
           failed: (err) => fail(isNotFound(err) ? null : "We couldn't save that decision. It's back as it was."),
           settled: () => void refreshIdea(queryClient, ideaId, eventId),
         })
