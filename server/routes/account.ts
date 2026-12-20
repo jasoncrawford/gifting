@@ -11,6 +11,7 @@ import { parseShortName, Person } from '../models/person.js'
 import { RateLimit } from '../models/rate-limit.js'
 import { removeObjects } from '../storage.js'
 import { service } from '../supabase.js'
+import { timed } from '../timing.js'
 
 export const accountRoutes = new Hono()
 
@@ -22,7 +23,7 @@ const emailTaken = () => new HttpError(409, { error: 'That email address already
 
 accountRoutes.get('/', async (c) => {
   const person = await requireViewer(c, { nameless: true })
-  const auth = person.authUserId ? (await service.auth.admin.getUserById(person.authUserId)).data.user : null
+  const auth = person.authUserId ? (await timed('authUser', () => service.auth.admin.getUserById(person.authUserId!))).data.user : null
   return c.json({
     id: person.id,
     name: person.name,

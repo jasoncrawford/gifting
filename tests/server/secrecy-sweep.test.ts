@@ -50,7 +50,8 @@ const MEMBER_LISTINGS = new Set(['/api/events/:id', '/api/ideas/:id/taggable', '
 
 describe('the route list', () => {
   it('names every GET route in app.routes, and nothing else', () => {
-    const served = [...new Set(app.routes.filter((r) => r.method === 'GET' || r.method === 'ALL').map((r) => r.path))].sort()
+    // '/api/*' is the app-wide middleware (request timing), not a route.
+    const served = [...new Set(app.routes.filter((r) => (r.method === 'GET' || r.method === 'ALL') && r.path !== '/api/*').map((r) => r.path))].sort()
     expect(served).toEqual(Object.keys(ROUTES).sort())
   })
 })

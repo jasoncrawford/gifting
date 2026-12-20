@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 import handler from '../../api/index.js'
+import { sql } from '../../server/db.js'
 import { loadEnv } from '../../server/env.js'
 
 const read = (path: string) => readFile(new URL(`../../${path}`, import.meta.url), 'utf8')
@@ -118,5 +119,11 @@ describe('settings needed at startup', () => {
     expect(loadEnv({ ...base, DB_POOL_MAX: '2' }).DB_POOL_MAX).toBe(2)
     expect(() => loadEnv({ ...base, DB_POOL_MAX: 'lots' })).toThrow(/DB_POOL_MAX/)
     expect(() => loadEnv({ ...base, DB_POOL_MAX: '0' })).toThrow(/DB_POOL_MAX/)
+  })
+})
+
+describe('the database pool', () => {
+  it('gives up on a stuck connection well before the function times out, so a retry can get a fresh one', () => {
+    expect(sql.options.connect_timeout).toBeLessThanOrEqual(10)
   })
 })

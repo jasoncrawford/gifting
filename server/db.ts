@@ -8,6 +8,9 @@ export const sql = postgres(env.DATABASE_URL, {
   // Each function instance has its own pool. A frozen instance must not sit on pooler connections.
   max: env.DB_POOL_MAX,
   idle_timeout: 20,
+  // The default waits 30s for a connection, as long as the function may run: a stuck connect would
+  // hang the page until Vercel cut it off. Failing sooner lets the browser's retry try again.
+  connect_timeout: 10,
   // Calendar dates stay 'YYYY-MM-DD' strings: they have no time zone.
   types: { date: { to: 1082, from: [1082], serialize: (x: string) => x, parse: (x: string) => x } },
 })

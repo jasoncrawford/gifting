@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { signInPath } from './nextPath'
+import { watchCall, type SlowCall } from './slowCalls'
 
 export class ApiError extends Error {
   constructor(
@@ -28,13 +29,23 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   const { json, anonymous, headers, ...rest } = init
   const merged = new Headers(headers)
   if (json !== undefined) merged.set('content-type', 'application/json')
+  const watch = watchCall(path, reportSlowCall)
   let token: string | undefined
-  if (!anonymous) {
-    token = (await supabase.auth.getSession()).data.session?.access_token
-    if (token) merged.set('authorization', `Bearer ${token}`)
+  let res: Response
+  let text: string
+  try {
+    if (!anonymous) {
+      token = (await supabase.auth.getSession()).data.session?.access_token
+      if (token) merged.set('authorization', `Bearer ${token}`)
+    }
+    watch.stage('server')
+    res = await fetch(path, { ...rest, headers: merged, body: json === undefined ? undefined : JSON.stringify(json) })
+    text = await res.text()
+  } catch (e) {
+    watch.end()
+    throw e
   }
-  const res = await fetch(path, { ...rest, headers: merged, body: json === undefined ? undefined : JSON.stringify(json) })
-  const text = await res.text()
+  watch.end(res.status, res.headers.get('x-vercel-id'))
   let body: unknown = null
   try {
     body = text ? JSON.parse(text) : null
@@ -63,4 +74,14 @@ async function endSession(): Promise<void> {
   const { pathname, search } = window.location
   // The page an emailed link opens is signing someone in already; leaving would abandon that.
   if (pathname !== '/sign-in' && !pathname.startsWith('/l/')) window.location.replace(signInPath(pathname + search))
+}
+
+// Sends a slow call's report to the server's log. Best effort: a report that fails is dropped.
+function reportSlowCall(call: SlowCall): void {
+  void fetch('/api/timing', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(call),
+    keepalive: true,
+  }).catch(() => {})
 }
