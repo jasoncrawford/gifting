@@ -137,8 +137,8 @@ for (const { label, size } of VIEWPORTS) {
       await expect(page.getByText(WRAPPED)).toBeVisible()
       await expectAccessible(page)
 
-      // Decisions are saved one after another, behind the page; a reload before the last is answered
-      // would cancel it.
+      // Decisions are saved one after another, behind the page; wait for them all before reloading
+      // (a reload before then would ask first).
       const saved: string[] = []
       page.on('response', (r) => {
         if (r.request().method() === 'PUT' && /\/api\/ideas\/[^/]+\/decision$/.test(r.url())) saved.push(r.request().postDataJSON().decision)
@@ -230,6 +230,47 @@ for (const { label, size } of VIEWPORTS) {
       await expect(pill).toHaveText('No')
       await page.reload()
       await expect(pill).toHaveText('No')
+    })
+
+    test('reloading while a choice is still waiting to be sent asks first, and staying sends it', async ({ page }) => {
+      const f = await seed('christmas')
+      await quiet(f.people.sam)
+      await open(page, f.people.sam, `/events/${f.eventId}`)
+      // The first choice's answer is slow, so the second waits its turn.
+      let answer!: () => void
+      const answered = new Promise<void>((resolve) => (answer = resolve))
+      const sent: string[] = []
+      await page.route('**/api/ideas/*/decision', async (route) => {
+        sent.push(route.request().postDataJSON().decision)
+        const response = await route.fetch()
+        if (sent.length === 1) await answered
+        await route.fulfill({ response }).catch(() => {})
+      })
+      const asked: string[] = []
+      page.on('dialog', (d) => {
+        asked.push(d.type())
+        void d.dismiss()
+      })
+      const pill = rowIn(card(page, 'Ruth'), 'Jigsaw puzzle').getByRole('button', { name: /^Decision/ })
+      await expect(pill).toHaveText('Considering')
+      await pill.click()
+      await pill.click()
+      await expect(pill).toHaveText('No')
+      await expect.poll(() => sent).toEqual(['yes'])
+
+      // Reloading now would lose the No: the browser asks first, and the person stays.
+      await page.evaluate(() => location.reload())
+      await expect.poll(() => asked).toEqual(['beforeunload'])
+      await expect(pill).toHaveText('No')
+
+      // Once it has gone out, a reload doesn't ask, and the No was kept.
+      const savedNo = page.waitForResponse((r) => r.url().includes('/decision') && r.request().postDataJSON().decision === 'no')
+      answer()
+      await savedNo
+      expect(sent).toEqual(['yes', 'no'])
+      await page.reload()
+      await expect(pill).toHaveText('No')
+      expect(asked).toEqual(['beforeunload'])
     })
 
     test('Enter adds a row without leaving the page, and a failed add keeps the text with a retry', async ({ page }) => {

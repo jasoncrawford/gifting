@@ -31,3 +31,11 @@ export function sendDecision(ideaId: string, decision: Decision, givers: PersonR
     }
   })
 }
+
+// Leaving or reloading the page while a choice is waiting (or still on its way) would lose it without a
+// word, so the browser asks first.
+window.addEventListener('beforeunload', (e) => {
+  if (waiting.size === 0) return
+  e.preventDefault()
+  e.returnValue = '' // Older browsers ask only when this is set.
+})
