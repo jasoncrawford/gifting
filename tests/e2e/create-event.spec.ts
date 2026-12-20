@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { addDays, today } from '../../shared/calendar/dates.js'
 import { sql } from '../../server/db.js'
 import { readTestMail } from '../../server/email/mailer.js'
-import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, waitForEmailTo } from './helpers.js'
+import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, waitForEmailTo, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
 const PHONE = { width: 360, height: 740 }
@@ -18,7 +18,7 @@ async function newUser(name: string, photo = false): Promise<FixturePerson> {
   const email = `${name.toLowerCase()}-${uniq()}@example.test`
   const [row] = await sql`
     insert into people (name, email, photo_path, event_photo_prompted_at)
-    values (${name}, ${email}, ${photo ? 'http://localhost:3100/paper/paper-stars.svg' : null}, ${photo ? sql`now()` : null})
+    values (${name}, ${email}, ${photo ? `${WEB}/paper/paper-stars.svg` : null}, ${photo ? sql`now()` : null})
     returning id`
   return { id: row.id, name, email }
 }
@@ -260,8 +260,8 @@ test.describe('create event', () => {
 
   test('autocompletes people from earlier events and uses a recipient photo as a birthday image', async ({ page }) => {
     const { people } = await seed('birthday')
-    await sql`update people set photo_path = 'http://localhost:3100/paper/paper-stars.svg' where id = ${people.theo.id}`
-    await sql`update people set photo_path = 'http://localhost:3100/paper/paper-arcs.svg', event_photo_prompted_at = now() where id = ${people.alex.id}`
+    await sql`update people set photo_path = ${`${WEB}/paper/paper-stars.svg`} where id = ${people.theo.id}`
+    await sql`update people set photo_path = ${`${WEB}/paper/paper-arcs.svg`}, event_photo_prompted_at = now() where id = ${people.alex.id}`
     await signInAs(page, people.alex)
     await page.goto('/events/new')
     await page.getByLabel('Occasion').selectOption('birthday')
@@ -280,7 +280,7 @@ test.describe('create event', () => {
 
     await page.goto('/')
     const present = page.getByRole('region', { name: 'Upcoming events' }).locator(`a[href="/events/${id}"]`)
-    await expect(present.locator('img')).toHaveAttribute('src', 'http://localhost:3100/paper/paper-stars.svg')
+    await expect(present.locator('img')).toHaveAttribute('src', `${WEB}/paper/paper-stars.svg`)
   })
 
   test('a contact with no email can only take part once an email is typed', async ({ page }) => {
@@ -430,8 +430,8 @@ test.describe('being made a recipient mid-session', () => {
 
   test('a fresh fetch holds no hidden data for them', async ({ browser }) => {
     const { people, eventId, occurrenceId } = await seed('mothersDay')
-    const samContext = await browser.newContext({ baseURL: 'http://localhost:3100' })
-    const alexContext = await browser.newContext({ baseURL: 'http://localhost:3100' })
+    const samContext = await browser.newContext({ baseURL: WEB })
+    const alexContext = await browser.newContext({ baseURL: WEB })
     const samPage = await samContext.newPage()
     const alexPage = await alexContext.newPage()
     await signInAs(samPage, people.sam)

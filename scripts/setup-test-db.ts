@@ -1,8 +1,10 @@
 import { buildTestSchemas } from './test-db.js'
+import { testSchemaPrefix } from './test-isolation.js'
 
-// Rebuilds schema `test`, which the browser tests' servers use. The server tests build their own
-// schema per worker (tests/server/global-setup.ts).
+// Rebuilds the browser tests' schema, named by TEST_SCHEMA_PREFIX (default `test`). The server
+// tests build their own schema per worker (tests/server/global-setup.ts).
 const url = process.env.DATABASE_URL
 if (!url) throw new Error('Missing environment variable DATABASE_URL')
-await buildTestSchemas(url, ['test'])
-console.log('test schema ready')
+const schema = testSchemaPrefix()
+await buildTestSchemas(url, [schema])
+console.log(`${schema} schema ready`)

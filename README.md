@@ -42,7 +42,7 @@ Unit tests check pure logic and need nothing running. They take about a second:
 npm run test:unit
 ```
 
-Integration tests send real requests through the API, against the local Supabase stack (`supabase start`). Four files run at once, each worker in its own schema (`test_1` to `test_4`) with its own mail folder:
+Integration tests send real requests through the API, against the local Supabase stack (`supabase start`). Four files run at once, each worker in its own schema (`test_1` to `test_4` by default) with its own mail folder:
 
 ```bash
 npm run test:integration
@@ -53,6 +53,27 @@ npm run test:integration
 ```bash
 npm run test:e2e
 ```
+
+They start their own servers, on ports 3100 (web) and 3101 (API), and use the schema `test`.
+
+### Several checkouts at once
+
+All checkouts on a machine share one local Supabase. Two runs with the same schemas or ports get in each other's way: one rebuilds the schemas while the other's tests use them. To run tests from more than one checkout at once (for example, several agents in parallel), give each checkout a schema prefix and e2e ports of its own:
+
+```bash
+TEST_SCHEMA_PREFIX=testalice npm test
+```
+
+```bash
+TEST_SCHEMA_PREFIX=testalice E2E_WEB_PORT=4100 E2E_API_PORT=4101 npm run test:e2e
+```
+
+- `TEST_SCHEMA_PREFIX` (default `test`) names the schemas: `<prefix>_1` to `<prefix>_4` for the integration tests, and `<prefix>` for the browser tests. It must be `test` followed by lowercase letters or digits. Setup drops and rebuilds only schemas with its own prefix.
+- `E2E_WEB_PORT` and `E2E_API_PORT` (defaults 3100 and 3101) are the ports of the browser tests' servers.
+
+Mail goes to files in the checkout's own `.tmp`, so it is already separate.
+
+Old schemas from a prefix you no longer use stay until you drop them (`drop schema testalice cascade`, and so on).
 
 ```bash
 npm run typecheck

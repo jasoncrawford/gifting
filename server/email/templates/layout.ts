@@ -1,5 +1,5 @@
 import { env } from '../../env.js'
-import { avatarColorIndex } from '../../../shared/avatar.js'
+import { avatarColorIndex, avatarInitials } from '../../../shared/avatar.js'
 import { linkSegments } from '../../../shared/linkify.js'
 
 // The shell every email shares: inline-styled tables, 600px at most, readable with images off.
@@ -85,17 +85,21 @@ function listItem({ title, status, quotes, action }: ListItem, first: boolean): 
   }
 }
 
-// A person's avatar, as on the web: their photo, or else their initial on the color the web draws them in
-// (mail apps don't draw the web's svg face). The photo's alt text is the initial too, so with images off it
-// still reads. Hidden from screen readers, as their name is beside it.
-function avatar(person: { id: string; name: string; photoUrl: string | null }, size: number): string {
+// Who an avatar shows: `fullName` gives the initials drawn when there is no photo.
+export type AvatarPerson = { id: string; fullName: string; photoUrl: string | null }
+
+// A person's avatar, as on the web: their photo, or else their initials on the color the web draws them
+// in. The photo's alt text is the initials too, so with images off it still reads. Hidden from screen
+// readers, as their name is beside it.
+function avatar(person: AvatarPerson, size: number): string {
   const color = PAPER[avatarColorIndex(person.id)]
+  const initials = esc(avatarInitials(person.fullName))
   const inner = person.photoUrl
-    ? `<img src="${esc(person.photoUrl)}" alt="${esc(initial(person.name))}" width="${size}" height="${size}" style="display:block;width:${size}px;height:${size}px;border:0;border-radius:${size / 2}px;object-fit:cover">`
-    : esc(initial(person.name))
+    ? `<img src="${esc(person.photoUrl)}" alt="${initials}" width="${size}" height="${size}" style="display:block;width:${size}px;height:${size}px;border:0;border-radius:${size / 2}px;object-fit:cover">`
+    : initials
   return (
     `<table role="presentation" aria-hidden="true" cellpadding="0" cellspacing="0" border="0"><tr>` +
-    `<td width="${size}" height="${size}" align="center" valign="middle" bgcolor="${color}" style="width:${size}px;height:${size}px;border-radius:${size / 2}px;background:${color};font-family:${BODY_FONT};font-size:${Math.round(size * 0.45)}px;font-weight:700;line-height:${size}px;color:${INK}">${inner}</td>` +
+    `<td width="${size}" height="${size}" align="center" valign="middle" bgcolor="${color}" style="width:${size}px;height:${size}px;border-radius:${size / 2}px;background:${color};font-family:${BODY_FONT};font-size:${Math.round(size * 0.4)}px;font-weight:700;line-height:${size}px;color:${INK}">${inner}</td>` +
     `</tr></table>`
   )
 }
@@ -103,7 +107,8 @@ function avatar(person: { id: string; name: string; photoUrl: string | null }, s
 // A group of list items under a person: their avatar and name, an optional link beside them, then the items.
 // `textLabel` is how the link reads in the plain text, where it stands at the end without its heading.
 export function listSection(o: {
-  person: { id: string; name: string; photoUrl: string | null }
+  // `name` is the heading: what the person is called here.
+  person: AvatarPerson & { name: string }
   action: { label: string; textLabel: string; url: string } | null
   items: ListItem[]
 }): Part {
@@ -146,15 +151,12 @@ export function code(value: string): Part {
   }
 }
 
-const initial = (name: string): string => ([...name.trim()][0] ?? '?').toUpperCase()
-const tint = (name: string): string => PAPER[[...name].reduce((n, c) => n + c.codePointAt(0)!, 0) % PAPER.length]
-
-// An avatar initial beside a line of text. Decorative, so it is hidden from screen readers.
-export function byline(name: string, action: string, bodyHtml: string, bodyText: string): Part {
+// A person's avatar beside a line of text that starts with `name`, what they are called here.
+export function byline(person: AvatarPerson, name: string, action: string, bodyHtml: string, bodyText: string): Part {
   return {
     html:
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
-      `<td width="40" valign="top" style="width:40px;padding-right:12px"><table role="presentation" aria-hidden="true" cellpadding="0" cellspacing="0" border="0"><tr><td width="40" height="40" align="center" valign="middle" bgcolor="${tint(name)}" style="width:40px;height:40px;border-radius:20px;background:${tint(name)};font-family:${BODY_FONT};font-size:16px;font-weight:700;color:${INK}">${esc(initial(name))}</td></tr></table></td>` +
+      `<td width="40" valign="top" style="width:40px;padding-right:12px">${avatar(person, 40)}</td>` +
       `<td valign="top" style="${CELL}"><strong>${esc(name)} ${esc(action)}</strong><div style="margin-top:2px">${bodyHtml}</div></td>` +
       `</tr></table>`,
     text: `${name} ${action}\n${bodyText}`,

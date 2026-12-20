@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Page } from '@playwright/test'
 import { sql } from '../../server/db.js'
-import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs } from './helpers.js'
+import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
 const VIEWPORTS = [
@@ -703,7 +703,7 @@ test('Priya changes her mind and puts it back; the group sees the tag; deleting 
   await expect(page.getByText('You changed your mind')).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 })).toHaveCSS('text-decoration-line', 'line-through')
 
-  const context = await browser.newContext({ baseURL: 'http://localhost:3100' })
+  const context = await browser.newContext({ baseURL: WEB })
   const other = await context.newPage()
   await open(other, f.people.sam, f.ideas.bootsForPriya.id)
   await expect(other.getByText('Priya changed their mind')).toBeVisible()

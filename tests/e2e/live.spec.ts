@@ -1,9 +1,8 @@
 import { expect, test, type Browser, type BrowserContext, type Locator, type Page } from '@playwright/test'
 import { sql } from '../../server/db.js'
-import { emailLinkFor, expectAccessible, resetRateLimits, seed, signInAs } from './helpers.js'
+import { emailLinkFor, expectAccessible, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
-const WEB = 'http://localhost:3100'
 
 test.beforeEach(async () => {
   await resetRateLimits()

@@ -1,10 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { sql } from '../../server/db.js'
-import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs } from './helpers.js'
+import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
-const WEB = 'http://localhost:3100'
 const VIEWPORTS = [
   { label: 'desktop', size: { width: 1280, height: 900 } },
   { label: '360px', size: { width: 360, height: 740 } },

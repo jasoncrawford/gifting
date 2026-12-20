@@ -32,7 +32,8 @@ registerTemplate('comment', async (payload, recipient, now) => {
   )
   // The recipient's own note is the one thing on their idea they can read.
   const isNote = comment.author_id === thread.idea.recipientId
-  const said = byline(author, isNote ? 'added a note' : 'commented', richText(comment.body), comment.body)
+  const face = { id: comment.author_id, fullName: writer?.name ?? '', photoUrl: writer?.photoUrl ?? null }
+  const said = byline(face, author, isNote ? 'added a note' : 'commented', richText(comment.body), comment.body)
   const { html, text } = page({
     title: heads,
     preheader: [...`${author}: ${comment.body}`].slice(0, 120).join(''),
