@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import ws from 'ws'
 import { sql } from '../../server/db.js'
 import { env } from '../../server/env.js'
-import { clearTestMail, readTestMail, setMailerForTest } from '../../server/email/mailer.js'
+import { clearTestMail, mailer, readTestMail, setMailerForTest } from '../../server/email/mailer.js'
 import { flushOutbox } from '../../server/email/outbox.js'
 import { MAX_ATTEMPTS } from '../../server/models/outbox.js'
 import { backgroundSettled } from '../../server/background.js'
@@ -587,5 +587,34 @@ describe('test mail directory', () => {
     } finally {
       env.MAIL_FILE_DIR = saved
     }
+  })
+
+  it('never shows a reader a message that is still being written', async () => {
+    await clearTestMail()
+    const html = 'x'.repeat(2_000_000)
+    const sends = Array.from({ length: 20 }, (_, i) =>
+      mailer.send({ to: `r${i}@example.test`, from: 'f@example.test', subject: `s${i}`, html, text: 'hi' }),
+    )
+    let sending = true
+    const done = Promise.all(sends).finally(() => (sending = false))
+    // Read over and over while the sends are in flight; a half-written file fails JSON.parse.
+    while (sending) await readTestMail()
+    await done
+    const mail = await readTestMail()
+    expect(mail).toHaveLength(20)
+    expect(mail.every((m) => m.html === html)).toBe(true)
+    await clearTestMail()
+  })
+
+  it('lets a send that a clear catches mid-write succeed', async () => {
+    const html = 'x'.repeat(2_000_000)
+    const sends = Array.from({ length: 20 }, (_, i) =>
+      mailer.send({ to: `c${i}@example.test`, from: 'f@example.test', subject: `s${i}`, html, text: 'hi' }),
+    )
+    let sending = true
+    const done = Promise.allSettled(sends).finally(() => (sending = false))
+    while (sending) await clearTestMail()
+    expect((await done).filter((r) => r.status === 'rejected')).toEqual([])
+    await clearTestMail()
   })
 })
