@@ -70,6 +70,7 @@ test.describe('the idea page', () => {
     await post.arrived
     await expectReloadAsks(page, questions)
     post.release()
+    await post.answered
     await expect(comment(page, 'The green one').getByRole('img', { name: 'Photo from Sam' })).toBeVisible()
     await expect(box(page, 'Add a comment')).toHaveValue('')
     await expectReloadDoesntAsk(page, questions)
@@ -135,6 +136,7 @@ test.describe('the event page', () => {
     await adding.arrived
     await expectReloadAsks(page, questions)
     adding.release()
+    await adding.answered
     await expect(ruth.getByRole('link', { name: 'Slippers', exact: true })).toBeVisible()
     await expectReloadDoesntAsk(page, questions)
     await expect(page.getByRole('article', { name: 'Ruth' }).getByRole('link', { name: 'Slippers', exact: true })).toBeVisible()
@@ -157,6 +159,7 @@ test.describe('the event page', () => {
     await renaming.arrived
     await expectReloadAsks(page, questions)
     renaming.release()
+    await renaming.answered
     await expect(wish.getByRole('link', { name: 'Red boots', exact: true })).toBeVisible()
     await page.unrouteAll({ behavior: 'ignoreErrors' })
     await expectReloadDoesntAsk(page, questions)
@@ -186,9 +189,9 @@ test.describe('the event page', () => {
     await moving.arrived
     await expectReloadAsks(page, questions)
     moving.release()
+    // The list shows the new order before the server answers, so wait for the answer itself.
+    await moving.answered
     await expect.poll(() => wish.getByRole('listitem').getByRole('link').allTextContents()).toEqual(['Hat', 'Waterproof boots'])
-    // The list is fetched again once the move is answered; reloading after that asks nothing.
-    await page.waitForLoadState('networkidle')
     await expectReloadDoesntAsk(page, questions)
     await expect.poll(() => page.getByRole('region', { name: 'Your wish list' }).getByRole('listitem').getByRole('link').allTextContents()).toEqual([
       'Hat',
@@ -270,6 +273,7 @@ test.describe('settings', () => {
     await saving.arrived
     await expectReloadAsks(page, questions)
     saving.release()
+    await saving.answered
     await expect(page.getByText('Photo saved.')).toBeVisible()
     await expectReloadDoesntAsk(page, questions)
     expect(questions.asked).toEqual(['beforeunload', 'beforeunload', 'beforeunload'])

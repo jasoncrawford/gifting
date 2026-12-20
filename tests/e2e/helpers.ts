@@ -1,5 +1,5 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, type Page } from '@playwright/test'
+import { expect, type Page, type Request } from '@playwright/test'
 import { linkFor } from '../../server/auth/links.js'
 import { hashPassword } from '../../server/auth/password.js'
 import { sql } from '../../server/db.js'
@@ -126,18 +126,32 @@ export async function expectReloadDoesntAsk(page: Page, questions: LeaveQuestion
 }
 
 // Holds back the answers to requests matching `url` (and `method`, if given) until `release` is called,
-// as a slow server would. The requests themselves go through.
-export async function holdBack(page: Page, url: string, method?: string): Promise<{ arrived: Promise<void>; release: () => void }> {
+// as a slow server would. The requests themselves go through. `answered` settles once the page has
+// the whole answer: what the page shows may already look done before then (an optimistic update).
+export async function holdBack(
+  page: Page,
+  url: string,
+  method?: string,
+): Promise<{ arrived: Promise<void>; release: () => void; answered: Promise<void> }> {
   let release!: () => void
   const released = new Promise<void>((resolve) => (release = resolve))
   let arrive!: () => void
   const arrived = new Promise<void>((resolve) => (arrive = resolve))
+  let answer!: () => void
+  const answered = new Promise<void>((resolve) => (answer = resolve))
   await page.route(url, async (route) => {
     if (method && route.request().method() !== method) return route.fallback()
+    const held = route.request()
+    const finished = (request: Request) => {
+      if (request !== held) return
+      page.off('requestfinished', finished)
+      answer()
+    }
+    page.on('requestfinished', finished)
     arrive()
     const response = await route.fetch()
     await released
     await route.fulfill({ response }).catch(() => {})
   })
-  return { arrived, release }
+  return { arrived, release, answered }
 }
