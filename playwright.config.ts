@@ -6,7 +6,7 @@ import { e2eServers, testSchemaPrefix } from './scripts/test-isolation.js'
 // In CI, write output outside the project so artifacts don't pollute the tree.
 const out = process.env.CI ? path.join(os.tmpdir(), 'under-wraps-e2e') : '.'
 
-// Ports (E2E_WEB_PORT, E2E_API_PORT) and schema (TEST_SCHEMA_PREFIX) come from the environment, so
+// Ports and schema are this checkout's own (scripts/test-isolation.ts), or set in the environment, so
 // several checkouts can run these tests at once. Set here, before any test file loads server/env.ts,
 // they reach the test processes as well as the servers, overriding .env.test.
 const { webPort, apiPort, web: WEB, api: API } = e2eServers()
