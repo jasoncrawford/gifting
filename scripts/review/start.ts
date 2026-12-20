@@ -2,9 +2,9 @@ import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { serve } from '@hono/node-server'
 import { sql } from '../../server/db.js'
 import { runOutbox } from '../../server/jobs/outbox.js'
-import { resetDemo } from './demo.js'
-import { reviewProblems } from './guard.js'
-import { createHub } from './hub.js'
+import { resetDemo } from '../../server/review/demo.js'
+import { reviewProblems } from '../../server/review/guard.js'
+import { createHub } from '../../server/review/hub.js'
 
 const HUB_PORT = 3002
 const OUTBOX_EVERY_MS = 10_000
@@ -39,7 +39,7 @@ if (spawnSync('docker', ['info'], { stdio: 'ignore' }).status !== 0) stop('Docke
 run('supabase', ['start'], 'Supabase did not start. See the output above.')
 run('supabase', ['migration', 'up', '--local'], 'The database migrations did not apply. See the output above.')
 
-const [{ count }] = await sql`select count(*)::int as count from public.people`
+const [{ count }] = await sql`select count(*)::int as count from people`
 if (count === 0) await resetDemo()
 
 const children: ChildProcess[] = [
@@ -64,5 +64,5 @@ await ready('http://localhost:3001/api/health')
 // Stands in for the five-minute schedule, a bit faster, so a retried send doesn't keep anyone waiting.
 setInterval(() => void runOutbox(new Date()).catch((err) => console.error('outbox:', err)), OUTBOX_EVERY_MS)
 
-serve({ fetch: createHub(HUB_PORT).fetch, port: HUB_PORT, hostname: '127.0.0.1' })
+serve({ fetch: createHub({ kind: 'local', port: HUB_PORT }).fetch, port: HUB_PORT, hostname: '127.0.0.1' })
 console.log(`\nReady. Open http://localhost:${HUB_PORT}\nPress Ctrl+C to stop.\n`)

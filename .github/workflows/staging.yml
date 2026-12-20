@@ -1,0 +1,24 @@
+name: staging
+
+# Keeps the staging git branch the same as main. Supabase's persistent "staging" branch follows it, so
+# every migration that reaches production also reaches the database the pull request previews use.
+# It uses only the built-in token: no database credential lives here.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency: staging
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # staging is a copy of main, never worked on, so replacing it outright is right.
+      - run: git push --force origin HEAD:refs/heads/staging
