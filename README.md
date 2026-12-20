@@ -20,6 +20,14 @@ Then open <http://localhost:3002>. From there you can sign in as anyone in a dem
 
 Your demo data stays between runs. The review page has a button to reset it.
 
+### Try a pull request's preview
+
+Each pull request's Vercel preview has the same review page at `/api/review` on the preview's address, for example `https://<project>-git-<branch>-<team>.vercel.app/api/review`. Vercel asks you to sign in to Vercel first. To let someone outside the team in, use a Shareable Link from the deployment's page. The preview's sign-in links (emailed or from the review page) go to that preview, never to production.
+
+Every preview shares one staging database, never production's. So everyone testing a preview sees the same data, and "Reset demo data" resets it for all of them. The first time, the review page has nobody on it: press "Reset demo data" to add the demo family. No mail goes out from a preview. It is kept in the staging database and shown on the review page, mail from every preview together.
+
+A pull request that adds a migration can't be tried on a preview until the migration is on staging, and that happens only after the migration merges. Ship the migration first (see Deploy below), then try the code's preview.
+
 ## Develop
 
 Run the API and the web app in two terminals, on <http://localhost:3000>:
@@ -32,7 +40,7 @@ npm run dev:api
 npm run dev
 ```
 
-Mail goes to files in `.tmp/mail`.
+Mail goes to files in `.tmp/mail` (`MAIL_DRIVER=file`). `MAIL_DRIVER=database` keeps it in the `review_mail` table instead, for previews. Only `resend` sends it.
 
 Nothing a person enters should be lost without a word. A form that holds typed or chosen input calls `useDraft(hasChanges)` from `src/lib/unsaved.ts`. Then a reload or close warns first, and so does going to another page in the app. Changes sent through `api()` (anything but GET) are counted until they are answered, with nothing to add. A deliberate exit that should drop drafts without asking navigates with `state: DROP_DRAFTS`. iOS Safari never shows the warning, so a decision still waiting its turn is sent anyway as the page goes away or is hidden (`src/lib/sendDecision.ts`); a draft there can still be lost.
 
@@ -105,6 +113,35 @@ The two run side by side, so for a minute after a merge the new code can be live
 - **Merge the migration first, then open the code's pull request.**
 
 A migration that fails to apply leaves production's schema as it was, while the code may already be live. Check the Supabase integration's run after merging one (Supabase project → Integrations → GitHub), and fix it in a new pull request or apply it by hand (below).
+
+### The staging database
+
+Previews use a staging database: a persistent branch named `staging` of the Supabase project. The `staging` workflow (`.github/workflows/staging.yml`) copies `main` to the `staging` git branch after every merge, and Supabase applies new migrations to the staging database when that branch moves. No credential is involved.
+
+The review page on a preview signs anyone in as anyone. It runs only when all of these hold, and each is checked when the app starts (`server/review/guard.ts`):
+
+- Vercel says the deploy is a preview (`VERCEL_ENV`).
+- `REVIEW_DB_REF` names a project, and it isn't production's (`jnijxewklihdqkipxeid`).
+- `DATABASE_URL` and `SUPABASE_URL` both point at that project.
+- `MAIL_DRIVER` is `database`, so mail is kept rather than sent.
+
+Without `REVIEW_DB_REF` there is no review page. Production must never set it. With `REVIEW_DB_REF` set and something else wrong, `/api/review` says what's wrong and does nothing else.
+
+One-time setup:
+
+1. **Supabase:** Branches → create a persistent branch named `staging`, following the git branch `staging`. Run the `staging` workflow once by hand (Actions → staging → Run workflow) so the git branch exists. Then check the branch's run applied every migration: `select version from supabase_migrations.schema_migrations order by version` on the staging database. A persistent branch runs all the time, at Micro compute about $10 a month.
+2. **Vercel:** Settings → Environment Variables. Give each of these a value for **Preview** only, from the staging branch's own settings, so no preview gets production's:
+   - `DATABASE_URL` (the staging branch's pooler URL, transaction mode), `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
+   - `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (the same as the two above), read when the preview is built
+   - `REVIEW_DB_REF`: the staging branch's project ref
+   - `MAIL_DRIVER=database`
+   - `LINK_SECRET` and `CRON_SECRET`: new random values, not production's, so nothing a preview signs works in production
+   - `MAIL_DOMAIN`, the same as production's (nothing is sent)
+   - Leave `VITE_GOOGLE_ENABLED` unset, since staging has no Google sign-in.
+   - `APP_URL` isn't needed: a preview builds its links from its own branch address (`VERCEL_BRANCH_URL`).
+
+   Leave "Automatically expose System Environment Variables" on, and keep Vercel Authentication on for previews: turning it off would put "sign in as anyone" on the open internet. If the Supabase integration is installed in Vercel, turn off its syncing of variables to previews, because it would point a preview's Auth at a different database than its SQL.
+3. Open any pull request's preview at `/api/review` and press "Reset demo data".
 
 ### Slow pages
 

@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Resend } from 'resend'
+import { sql } from '../db.js'
 import { env } from '../env.js'
 
 export type OutgoingMail = {
@@ -76,14 +77,48 @@ async function sendWithResend(m: OutgoingMail): Promise<{ id: string }> {
   return { id: data.id }
 }
 
-export const mailer = {
-  send(m: OutgoingMail): Promise<{ id: string }> {
-    if (override) return override(m)
-    return env.MAIL_DRIVER === 'resend' ? sendWithResend(m) : sendToFile(m)
+type Mailbox = { send: Sender; read: () => Promise<SentMail[]>; clear: () => Promise<void> }
+
+// Kept in a table, for a preview deploy (MAIL_DRIVER=database): Vercel has no disk that two requests share.
+export const databaseMailbox: Mailbox = {
+  async send(m) {
+    const { idempotencyKey: _key, ...message } = m
+    const [row] = await sql`insert into review_mail (message) values (${sql.json(message)}) returning id`
+    return { id: row.id }
+  },
+  async read() {
+    const rows = await sql`select id, message, sent_at from review_mail order by sent_at, id`
+    return rows.map((r) => ({ ...(r.message as OutgoingMail), id: r.id, sentAt: new Date(r.sent_at).toISOString() }))
+  },
+  async clear() {
+    await sql`delete from review_mail`
   },
 }
 
-export async function readTestMail(): Promise<SentMail[]> {
+const fileMailbox: Mailbox = { send: sendToFile, read: readFileMail, clear: clearFileMail }
+
+function mailbox(): Mailbox {
+  if (env.MAIL_DRIVER === 'database') return databaseMailbox
+  return fileMailbox
+}
+
+export const mailer = {
+  send(m: OutgoingMail): Promise<{ id: string }> {
+    if (override) return override(m)
+    return env.MAIL_DRIVER === 'resend' ? sendWithResend(m) : mailbox().send(m)
+  },
+}
+
+// The mail kept instead of sent, oldest first.
+export function readTestMail(): Promise<SentMail[]> {
+  return mailbox().read()
+}
+
+export function clearTestMail(): Promise<void> {
+  return mailbox().clear()
+}
+
+async function readFileMail(): Promise<SentMail[]> {
   let names: string[]
   const dir = mailDir()
   try {
@@ -96,7 +131,7 @@ export async function readTestMail(): Promise<SentMail[]> {
 
 // Removes the files, not the directory: a background send can write into it at any moment,
 // and removing a directory while a file is being added fails with ENOTEMPTY.
-export async function clearTestMail(): Promise<void> {
+async function clearFileMail(): Promise<void> {
   const dir = mailDir()
   let names: string[]
   try {

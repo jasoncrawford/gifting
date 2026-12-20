@@ -1,34 +1,53 @@
 import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
-import { linkFor } from '../../server/auth/links.js'
-import { sql } from '../../server/db.js'
-import { processInbound } from '../../server/email/inbound.js'
-import { readTestMail } from '../../server/email/mailer.js'
-import { runDigests } from '../../server/jobs/digests.js'
-import { runOutbox } from '../../server/jobs/outbox.js'
-import { runReminders } from '../../server/jobs/reminders.js'
+import type { Context } from 'hono'
+import { linkFor } from '../auth/links.js'
+import { sql } from '../db.js'
+import { processInbound } from '../email/inbound.js'
+import { readTestMail } from '../email/mailer.js'
+import { runDigests } from '../jobs/digests.js'
+import { runOutbox } from '../jobs/outbox.js'
+import { runReminders } from '../jobs/reminders.js'
 import { GUIDE, resetDemo } from './demo.js'
 
 const DAY_MS = 24 * 60 * 60 * 1000
 
+// Where the hub runs, and who may use it.
+export type HubPlace =
+  // npm run review: its own port on this machine, beside the app on another.
+  | { kind: 'local'; port: number }
+  // A Vercel preview, at /api/review, on the same address as the app.
+  | { kind: 'preview' }
+
 // Everything a person needs to try the app by hand: sign in as anyone, and read the mail they'd get.
-// It runs beside the app, on this machine only, and is no part of what gets deployed.
-export function createHub(port: number): Hono {
+// It hands out sign-in links and can wipe data, so another site in the browser mustn't reach it.
+export function createHub(place: HubPlace): Hono {
   const hub = new Hono()
-  const allowedHosts = new Set([`localhost:${port}`, `127.0.0.1:${port}`])
+  const base = place.kind === 'preview' ? '/api/review' : ''
 
-  // It hands out sign-in links and can wipe data, so another site in the browser mustn't reach it.
-  hub.use('*', async (c, next) => {
-    const origin = c.req.header('origin')
-    const fromHere = !origin || allowedHosts.has(origin.replace(/^https?:\/\//, ''))
-    if (!allowedHosts.has(c.req.header('host') ?? '') || !fromHere) return c.text('Not allowed', 403)
-    await next()
-  })
+  if (place.kind === 'local') {
+    const allowedHosts = new Set([`localhost:${place.port}`, `127.0.0.1:${place.port}`])
+    hub.use('*', async (c, next) => {
+      const origin = c.req.header('origin')
+      const fromHere = !origin || allowedHosts.has(origin.replace(/^https?:\/\//, ''))
+      if (!allowedHosts.has(c.req.header('host') ?? '') || !fromHere) return c.text('Not allowed', 403)
+      await next()
+    })
+  } else {
+    // Anyone who gets past the preview's Vercel protection can reach it, but its actions must come from its
+    // own page: a browser always sends Origin on a POST.
+    hub.use('*', async (c, next) => {
+      if (c.req.method !== 'GET' && !sameOrigin(c)) return c.text('Not allowed', 403)
+      await next()
+    })
+  }
 
-  hub.get('/', (c) => c.html(PAGE))
+  hub.get('/', (c) => c.html(page(base, place.kind === 'local')))
 
   hub.get('/state', async (c) => {
-    const people = await sql`select id, name, email from public.people where email is not null order by created_at, name`
+    // Nothing else sends what's waiting on a preview, where scheduled jobs don't run, so the open page does.
+    if (place.kind === 'preview') await runOutbox(new Date())
+    const people = await sql`select id, name, email from people where email is not null order by created_at, name`
     const mail = await readTestMail()
     return c.json({
       people: people.map((p) => ({ id: p.id, name: p.name, email: p.email, note: GUIDE[p.name] ?? '' })),
@@ -37,9 +56,15 @@ export function createHub(port: number): Hono {
   })
 
   hub.get('/sign-in/:id', async (c) => {
-    const [person] = await sql`select id, email from public.people where id = ${c.req.param('id')}`
+    const [person] = await sql`select id, email from people where id = ${c.req.param('id')}`
     if (!person?.email) return c.text('No such person', 404)
-    return c.redirect(await linkFor({ id: person.id, email: person.email }, '/', new Date()))
+    const link = await linkFor({ id: person.id, email: person.email }, '/', new Date())
+    // On a preview, stay on whichever of its addresses the hub was opened at.
+    if (place.kind === 'preview') {
+      const { pathname, search } = new URL(link)
+      return c.redirect(pathname + search)
+    }
+    return c.redirect(link)
   })
 
   hub.post('/actions/reset', async (c) => {
@@ -49,11 +74,11 @@ export function createHub(port: number): Hono {
 
   // The real job, a day ahead: a digest covers up to 9am Eastern, so today's activity is otherwise tomorrow's.
   hub.post('/actions/digest', async (c) => {
-    const [{ count }] = await sql`select count(*)::int as count from public.email_outbox where kind = 'digest'`
+    const [{ count }] = await sql`select count(*)::int as count from email_outbox where kind = 'digest'`
     const { queued } = await runDigests(new Date(Date.now() + (count + 1) * DAY_MS))
     await runOutbox(new Date())
     // The window ended in the future; put each person back, so what happens next is in the next digest.
-    await sql`update public.event_members set last_digest_at = now() where last_digest_at > now()`
+    await sql`update event_members set last_digest_at = now() where last_digest_at > now()`
     return c.json({ message: queued ? `Sent ${queued} digest${queued === 1 ? '' : 's'}.` : 'No digests: nothing new has happened yet. Comment on or add an idea first.' })
   })
 
@@ -107,7 +132,17 @@ export function createHub(port: number): Hono {
   return hub
 }
 
-const PAGE = /* html */ `<!doctype html>
+function sameOrigin(c: Context): boolean {
+  const origin = c.req.header('origin')
+  if (!origin) return false
+  try {
+    return new URL(origin).host === c.req.header('host')
+  } catch {
+    return false
+  }
+}
+
+const page = (base: string, local: boolean) => /* html */ `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -150,7 +185,7 @@ const PAGE = /* html */ `<!doctype html>
 <body>
 <main>
   <h1>Under Wraps review</h1>
-  <p class="soft">Sign in as anyone and read the mail they'd get. Only on this machine, and no real mail goes out.</p>
+  <p class="soft">Sign in as anyone and read the mail they'd get. ${local ? 'Only on this machine' : 'Only on this preview, with its own staging data'}, and no real mail goes out.</p>
   <div class="columns">
     <div>
       <section>
@@ -201,15 +236,16 @@ const PAGE = /* html */ `<!doctype html>
     try {
       const res = await fetch(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body ?? {}) })
       said.textContent = (await res.json()).message
-    } catch { said.textContent = "That didn't work. Check that npm run review is still running." }
+    } catch { said.textContent = "That didn't work. ${local ? 'Check that npm run review is still running.' : 'Try reloading this page.'}" }
     await load()
   }
 
   function renderPeople(people) {
-    document.getElementById('people').replaceChildren(...people.map((p) =>
+    const none = el('p', { className: 'soft', textContent: 'Nobody here yet. Press "Reset demo data" below to add the demo family.' })
+    document.getElementById('people').replaceChildren(...(people.length ? [] : [none]), ...people.map((p) =>
       el('div', { className: 'person' },
         el('div', {}, el('strong', { textContent: p.name }), el('p', { className: 'soft', textContent: p.note })),
-        el('a', { className: 'go', href: '/sign-in/' + p.id, target: '_blank', textContent: 'Sign in', ariaLabel: 'Sign in as ' + p.name }))))
+        el('a', { className: 'go', href: '${base}/sign-in/' + p.id, target: '_blank', textContent: 'Sign in', ariaLabel: 'Sign in as ' + p.name }))))
     const who = document.getElementById('who')
     const chosen = who.value
     who.replaceChildren(el('option', { value: '', textContent: 'everyone' }), ...people.map((p) => el('option', { value: p.email, textContent: p.name })))
@@ -229,7 +265,7 @@ const PAGE = /* html */ `<!doctype html>
       const inner = el('div', { className: 'open' }, frame)
       if (m.canReply) {
         const text = el('textarea', { rows: 3, ariaLabel: 'Reply to ' + m.subject, placeholder: 'Write a reply, as ' + m.to })
-        inner.append(el('div', { className: 'reply' }, text, el('button', { textContent: 'Send reply', onclick: () => post('/actions/reply', { mailId: m.id, text: text.value }) })))
+        inner.append(el('div', { className: 'reply' }, text, el('button', { textContent: 'Send reply', onclick: () => post('${base}/actions/reply', { mailId: m.id, text: text.value }) })))
       }
       const row = el('details', {}, el('summary', {}, el('strong', { textContent: m.subject }), el('span', { className: 'soft', textContent: 'To ' + m.to + ', ' + new Date(m.sentAt).toLocaleTimeString() })), inner)
       row.dataset.id = m.id
@@ -239,7 +275,7 @@ const PAGE = /* html */ `<!doctype html>
   }
 
   async function load() {
-    const state = await (await fetch('/state')).json()
+    const state = await (await fetch('${base}/state')).json()
     const who = document.getElementById('who').value
     const key = JSON.stringify([state.people.map((p) => p.id), state.mail.map((m) => m.id), who])
     if (key === shown) return
@@ -250,7 +286,7 @@ const PAGE = /* html */ `<!doctype html>
 
   document.querySelectorAll('[data-action]').forEach((b) => b.addEventListener('click', () => {
     if (b.dataset.action === 'reset' && !confirm('Put the demo data back to the start? Everything you did will go.')) return
-    post('/actions/' + b.dataset.action)
+    post('${base}/actions/' + b.dataset.action)
   }))
   document.getElementById('who').addEventListener('change', load)
   load()
