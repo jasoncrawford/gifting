@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { appendFile, mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { Resend } from 'resend'
 import { env } from '../env.js'
@@ -45,7 +45,16 @@ async function sendToFile(m: OutgoingMail): Promise<{ id: string }> {
   const sent: SentMail = { ...message, id, sentAt: new Date().toISOString() }
   // One JSON file per message; the sequence prefix keeps them in send order.
   const name = `${process.hrtime.bigint().toString().padStart(24, '0')}-${id}.json`
-  await appendFile(path.join(mailDir(), name), JSON.stringify(sent, null, 2))
+  // Written under a name readTestMail skips, then renamed: a rename within one folder is
+  // atomic, so a reader in another process never sees a half-written message.
+  const file = path.join(mailDir(), name)
+  await writeFile(`${file}.tmp`, JSON.stringify(sent, null, 2))
+  try {
+    await rename(`${file}.tmp`, file)
+  } catch (err) {
+    // clearTestMail deleted the file mid-write. The send still succeeded; its message was cleared.
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+  }
   return { id }
 }
 
