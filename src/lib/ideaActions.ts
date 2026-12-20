@@ -1,6 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useMemo } from 'react'
 import { api } from './api'
+import { decided, sink } from './pendingDecisions'
 import { sendDecision } from './sendDecision'
 import { eventViewKey, type Decision, type EventView, type GroupIdea } from './events'
 import { ideaKey } from './idea'
@@ -18,9 +19,6 @@ export type Actions = {
 }
 
 export const NEXT: Record<Decision, Decision> = { considering: 'yes', yes: 'no', no: 'considering' }
-
-// Unsunk ideas first, each group in the order it had.
-const sink = (ideas: GroupIdea[]) => [...ideas.filter((i) => !i.sunk), ...ideas.filter((i) => i.sunk)]
 
 // The things a person does to ideas on the event page. Each changes the list at once and puts it
 // right again from the server if the request fails, saying so through `fail`.
@@ -54,9 +52,7 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
               ? r
               : {
                   ...r,
-                  ideas: sink(
-                    r.ideas.map((i) => (i.id === idea.id ? { ...i, decision: next, givers: [], sunk: next === 'no' || i.withdrawn } : i)),
-                  ),
+                  ideas: sink(r.ideas.map((i) => (i.id === idea.id ? decided(i, { decision: next, givers: [] }) : i))),
                 },
           ),
         }))

@@ -329,12 +329,12 @@ test.describe('requests that fail because the person just ended their own sessio
     await page.route(url, async (route) => {
       if (route.request().method() === 'GET') return route.fallback()
       const response = await route.fetch()
-      const refused = page.waitForResponse((r) => r.url().includes('/api/') && r.status() === 401)
-      // The page refetches what it shows whenever it is looked at again.
+      // The page refetches what it shows whenever it is looked at again. Once it says its events
+      // couldn't load, it has dealt with the refusal, and the flow goes on. (Not a fixed wait: the
+      // page can't finish until this answer is let through, so time spent here is taken from the
+      // test's wait for the message, and a stalled machine would use all of it.)
       await page.evaluate(() => window.dispatchEvent(new Event('visibilitychange')))
-      await refused
-      // Time for the refused request's handling to finish before the flow goes on.
-      await new Promise((r) => setTimeout(r, 1500))
+      await expect(page.getByText("We couldn't load your events.")).toBeVisible()
       await route.fulfill({ response }).catch(() => {})
     })
   }

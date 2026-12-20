@@ -1,4 +1,5 @@
 import { api } from './api'
+import { withPendingChoices } from './pendingDecisions'
 
 export type EventSummary = {
   id: string
@@ -97,5 +98,6 @@ export const eventViewKey = (eventId: string, occurrenceId: string) => ['event',
 
 export const eventViewQuery = (eventId: string, occurrenceId: string) => ({
   queryKey: eventViewKey(eventId, occurrenceId),
-  queryFn: () => api<EventView>(`/api/occurrences/${occurrenceId}/view`),
+  // A decision still on its way shows over the server's older answer.
+  queryFn: async () => withPendingChoices(await api<EventView>(`/api/occurrences/${occurrenceId}/view`)),
 })
