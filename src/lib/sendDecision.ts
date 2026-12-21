@@ -29,7 +29,10 @@ export function sendDecision(ideaId: string, decision: Decision, givers: PersonR
   choosing(ideaId, { decision, givers })
   const body: Body = { decision, giverIds: decision === 'yes' ? givers.map((g) => g.id) : [], page, seq: ++count }
   last.set(ideaId, body)
-  const send = () => api(`/api/ideas/${ideaId}/decision`, { method: 'PUT', json: body })
+  // keepalive: WebKit (and so Safari) cancels a request in flight as the page unloads, which would let the
+  // next choice go out at once and fail, leaving nothing for pagehide to send. One that outlives the page
+  // isn't cancelled, so the next choice still waits and goes out from pagehide.
+  const send = () => api(`/api/ideas/${ideaId}/decision`, { method: 'PUT', json: body, keepalive: true })
   const run = (chains.get(ideaId) ?? Promise.resolve()).catch(() => {}).then(send)
   chains.set(ideaId, run)
   run.catch(outcome.failed).finally(() => {
