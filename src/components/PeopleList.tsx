@@ -2,6 +2,7 @@ import { useId, useImperativeHandle, useRef, useState, type ReactNode, type Ref 
 import type { Contact } from '../lib/events'
 import { matchByName } from '../lib/nameMatch'
 import { parsePastedContact } from '../lib/pastedContact'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import './PeopleList.css'
@@ -42,6 +43,8 @@ export type PersonFormHandle = {
 
 type ListProps = {
   ref?: Ref<PeopleListHandle>
+  // Where the half-entered person is kept on the device.
+  draftKey: string
   // The signed-in person, listed first with their own toggles.
   you?: { name: string; getsGifts: boolean; onGetsGiftsChange: (value: boolean) => void }
   entries: PersonEntry[]
@@ -49,8 +52,13 @@ type ListProps = {
   contacts: Contact[]
 }
 
+// A person half-entered in the form, as kept on the device.
+type KeptPerson = { name: string; email: string; picked: Contact | null; getsGifts: boolean; participates: boolean }
+
 type FormProps = {
   ref?: Ref<PersonFormHandle>
+  // Where what is typed is kept on the device until the person is added.
+  draftKey: string
   // People who can be picked by name. The caller leaves out anyone already on the list or the event.
   contacts: Contact[]
   // Names already on the list or the event, for the repeated-name question.
@@ -85,7 +93,7 @@ function Toggle({ label, name, checked, disabled, onChange }: {
 
 // The list of people a new event starts with: name, email, and whether each gets gifts and takes
 // part. Nothing here is saved until the event is.
-export function PeopleList({ ref, you, entries, onChange, contacts }: ListProps) {
+export function PeopleList({ ref, draftKey, you, entries, onChange, contacts }: ListProps) {
   const form = useRef<PersonFormHandle>(null)
   const taken = [...(you ? [you.name] : []), ...entries.map((e) => e.name)]
 
@@ -149,6 +157,7 @@ export function PeopleList({ ref, you, entries, onChange, contacts }: ListProps)
         <legend>Add someone</legend>
         <PersonForm
           ref={form}
+          draftKey={draftKey}
           contacts={contacts.filter((c) => !entries.some((e) => e.personId === c.personId))}
           taken={taken}
           onSubmit={add}
@@ -164,17 +173,20 @@ export function PeopleList({ ref, you, entries, onChange, contacts }: ListProps)
 
 // The fields for one person: a name (or someone they know), an email when it's needed, and whether
 // they get gifts and take part.
-export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormProps) {
+export function PersonForm({ ref, draftKey, contacts, taken, onSubmit, children }: FormProps) {
   const ids = useId()
-  const [name, setName] = useState('')
-  const [email, setEmail] = useState('')
-  const [picked, setPicked] = useState<Contact | null>(null)
-  const [getsGifts, setGetsGifts] = useState(false)
-  const [participates, setParticipates] = useState(true)
+  const kept = useKeptDraft<KeptPerson>(draftKey)
+  const [name, setName] = useState(kept?.name ?? '')
+  const [email, setEmail] = useState(kept?.email ?? '')
+  const [picked, setPicked] = useState<Contact | null>(kept?.picked ?? null)
+  const [getsGifts, setGetsGifts] = useState(kept?.getsGifts ?? false)
+  const [participates, setParticipates] = useState(kept?.participates ?? true)
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const [errors, setErrors] = useState<{ name?: string; email?: string; toggles?: string }>({})
-  useDraft(!!(name.trim() || email.trim() || picked))
+  const started = !!(name.trim() || email.trim() || picked)
+  useDraft(started)
+  useKeepDraft(draftKey, started ? { name, email, picked, getsGifts, participates } : null)
 
   const query = name.trim().toLowerCase()
   const options = picked || !query ? [] : matchByName(contacts, query)
@@ -214,7 +226,7 @@ export function PersonForm({ ref, contacts, taken, onSubmit, children }: FormPro
 
   useImperativeHandle(ref, () => ({
     read,
-    started: () => !!(name.trim() || email.trim() || picked),
+    started: () => started,
     clear: () => {
       setName('')
       setEmail('')

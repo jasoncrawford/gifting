@@ -1,5 +1,7 @@
 import { useId, useRef, useState, type KeyboardEvent, type Ref } from 'react'
+import { useLocation } from 'react-router-dom'
 import { ApiError } from '../lib/api'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import './InlineAdd.css'
@@ -7,21 +9,29 @@ import './InlineAdd.css'
 type Props = {
   // Names the box, for screen readers: "Add an idea for Ruth".
   label: string
-  id?: string
+  // Unique on the page; with the page's address, it says where the box's draft is kept.
+  id: string
   ref?: Ref<HTMLInputElement>
   onAdd: (title: string) => Promise<void>
 }
 
 // A line at the end of a list. Enter adds what was typed, empties the box at once and leaves the
 // cursor there for the next one, so typing never waits on the server. If an add fails, its text
-// comes back to the box (unless something new is already there) and a retry is offered.
+// comes back to the box (unless something new is already there) and a retry is offered. What is typed
+// is kept on the device, and so is an add until it is answered: if the page is lost first, the box
+// starts from it.
 export function InlineAdd({ label, id, ref, onAdd }: Props) {
   const errorId = useId()
   const input = useRef<HTMLInputElement | null>(null)
-  const [text, setText] = useState('')
+  const draftKey = `add:${useLocation().pathname}#${id}`
+  const [text, setText] = useState(useKeptDraft<string>(draftKey) ?? '')
   const [failed, setFailed] = useState<{ title: string; message: string } | null>(null)
   const [retrying, setRetrying] = useState(false)
+  // Adds sent and not yet answered.
+  const [sending, setSending] = useState<string[]>([])
   useDraft(text.trim() !== '')
+  // The box holds one line: what is typed, else the oldest add still unanswered.
+  useKeepDraft(draftKey, text.trim() ? text : (sending[0] ?? null))
 
   function attach(el: HTMLInputElement | null) {
     input.current = el
@@ -30,6 +40,7 @@ export function InlineAdd({ label, id, ref, onAdd }: Props) {
   }
 
   async function send(title: string) {
+    setSending((s) => [...s, title])
     try {
       await onAdd(title)
       setFailed(null)
@@ -37,6 +48,11 @@ export function InlineAdd({ label, id, ref, onAdd }: Props) {
       const message = err instanceof ApiError && err.status < 500 ? err.message : "We couldn't add that idea. Try again."
       setFailed({ title, message })
       setText((now) => (now.trim() === '' ? title : now))
+    } finally {
+      setSending((s) => {
+        const at = s.indexOf(title)
+        return at < 0 ? s : [...s.slice(0, at), ...s.slice(at + 1)]
+      })
     }
   }
 

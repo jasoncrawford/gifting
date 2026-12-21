@@ -4,6 +4,7 @@ import { api, ApiError } from '../lib/api'
 import { isNotFound, taggableQuery, type Taggable } from '../lib/idea'
 import { useNames } from '../lib/names'
 import { photoProblem, uploadPhoto, PHOTO_TYPES } from '../lib/photos'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { FormError } from './FormError'
@@ -21,6 +22,10 @@ const WORDS: Record<Kind, { label: string; button: string; placeholder: string }
 const blockedReason = () => "Can't see these comments"
 
 type Attachment = { key: string; file: File; url: string }
+
+// What is kept on the device until the comment is posted, photos and all. The token goes with it, so
+// posting a kept draft whose first post did arrive gives back that comment, not a second one.
+type Kept = { text: string; tags: { id: string; name: string }[]; photos: { key: string; file: File }[]; token: string }
 
 type Props = {
   ideaId: string
@@ -54,15 +59,18 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   const picker = useRef<HTMLInputElement>(null)
   const caretTo = useRef<number | null>(null)
   const uploaded = useRef(new Map<string, string>())
+  const draftKey = `${kind}:${ideaId}`
+  const kept = useKeptDraft<Kept>(draftKey)
   // One per draft: posting it again after a lost answer gives back the first comment, not a second.
-  const draftToken = useRef(crypto.randomUUID())
+  const draftToken = useRef(kept?.token ?? crypto.randomUUID())
   const current = useRef<Attachment[]>([])
-  const [text, setText] = useState('')
+  const [text, setText] = useState(kept?.text ?? '')
   const [caret, setCaret] = useState(0)
   const [dismissed, setDismissed] = useState(false)
   const [activeId, setActiveId] = useState<string | undefined>()
-  const [tags, setTags] = useState<{ id: string; name: string }[]>([])
-  const [attachments, setAttachments] = useState<Attachment[]>([])
+  const [tags, setTags] = useState(kept?.tags ?? [])
+  // Restored photos get their previews once mounted (below), so a remount can't leave them revoked.
+  const [attachments, setAttachments] = useState<Attachment[]>(() => (kept?.photos ?? []).map((p) => ({ ...p, url: '' })))
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -91,7 +99,10 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   useEffect(() => {
     current.current = attachments
   }, [attachments])
-  useEffect(() => () => current.current.forEach((a) => URL.revokeObjectURL(a.url)), [])
+  useEffect(() => {
+    setAttachments((all) => (all.some((a) => !a.url) ? all.map((a) => (a.url ? a : { ...a, url: URL.createObjectURL(a.file) })) : all))
+    return () => current.current.forEach((a) => a.url && URL.revokeObjectURL(a.url))
+  }, [])
 
   // The highlighted option stays in view as the arrows move through a long list.
   useEffect(() => {
@@ -199,6 +210,10 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
   const canPost = text.trim() !== '' || attachments.length > 0
   // Kept even once the idea is gone: the text is still there to be copied.
   useDraft(canPost)
+  useKeepDraft(
+    draftKey,
+    canPost ? { text, tags, photos: attachments.map(({ key, file }) => ({ key, file })), token: draftToken.current } : null,
+  )
 
   async function post() {
     if (busy || gone || !canPost) return
@@ -280,7 +295,7 @@ export function Composer({ ideaId, kind, fieldRef: field, gone, onPosted, onGone
         <ul className="composer-photos" aria-label="Photos to post">
           {attachments.map((a) => (
             <li key={a.key}>
-              <img src={a.url} alt={a.file.name} />
+              {a.url && <img src={a.url} alt={a.file.name} />}
               {!gone && (
                 <button type="button" className="composer-photo-remove" aria-label={`Remove ${a.file.name}`} disabled={busy} onClick={() => removePhoto(a.key)}>
                   <svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">

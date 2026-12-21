@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useSyncExternalStore } from 'react'
 import { api } from './api'
+import { dropDrafts } from './drafts'
 import { queryClient } from './queryClient'
 import { supabase } from './supabase'
 
@@ -60,6 +61,9 @@ export function useSession(): { person: Account | null; status: SessionStatus; r
   return { person: null, status: account.isError ? 'error' : 'loading', retry }
 }
 
+// Signing out on purpose: whatever the person was writing is dropped from the device too. (A session
+// that runs out keeps it, for them to come back to: see endSession in api.ts.)
 export async function signOut(): Promise<void> {
+  dropDrafts()
   await supabase.auth.signOut({ scope: 'local' })
 }

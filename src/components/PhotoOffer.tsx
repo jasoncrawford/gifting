@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { FilePicker } from './FilePicker'
@@ -20,11 +21,14 @@ type Props = {
 // so it isn't asked again.
 export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
   const queryClient = useQueryClient()
-  const [file, setFile] = useState<File | null>(null)
+  const draftKey = `photo-offer:${prompt}`
+  const [file, setFile] = useState<File | null>(useKeptDraft<File>(draftKey) ?? null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Chosen and not saved. Skip leaves it on purpose.
   useDraft(file !== null && !busy)
+  // Kept on the device until saved, so one cut off on its way comes back.
+  useKeepDraft(draftKey, file)
 
   async function finish(photoPath: string | null) {
     await api('/api/account', { method: 'PATCH', json: { ...(photoPath ? { photoPath } : {}), [prompt]: true } })

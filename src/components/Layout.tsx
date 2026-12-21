@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react'
-import { Outlet, useMatches } from 'react-router-dom'
+import { Outlet, useLocation, useMatches } from 'react-router-dom'
 import { AppHeader } from './AppHeader'
 import { Notice } from './Notice'
 import { DraggingContext } from '../lib/dragging'
+import { useRestoredNote } from '../lib/drafts'
 import { useLiveUpdates } from '../lib/live'
 import { useSwitchNotice } from '../lib/switchNotice'
 import { useAskBeforeDroppingDrafts } from '../lib/unsaved'
@@ -15,11 +16,12 @@ function LiveUpdates() {
 }
 
 // The frame every page sits in: skip link, header, a notice if the person just
-// switched accounts, then the page. It also owns whether anything is being dragged, and listens
+// switched accounts or something they were writing came back, then the page. It also owns whether anything is being dragged, and listens
 // for live updates, once, for whoever is signed in, and asks before a page change drops a draft.
 export function Layout() {
   useAskBeforeDroppingDrafts()
   const [switchedTo, dismiss] = useSwitchNotice()
+  const [restored, dismissRestored] = useRestoredNote(useLocation().pathname)
   const [isDragging, setDragging] = useState(false)
   const dragging = useMemo(() => ({ isDragging, setDragging }), [isDragging])
   // A page with a paper header draws its own, edge to edge, and lays out its own body.
@@ -33,6 +35,7 @@ export function Layout() {
         </a>
         {!ownHeader && <AppHeader />}
         {switchedTo && <Notice onDismiss={dismiss}>You're now signed in as {switchedTo}</Notice>}
+        {restored && <Notice onDismiss={dismissRestored}>Restored what you were writing.</Notice>}
         {/* A page with its own header supplies its own main, so the header stays outside it. */}
         {ownHeader ? (
           <Outlet />

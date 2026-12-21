@@ -3,8 +3,9 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, ApiError } from '../lib/api'
 import { nextPath, signInPath } from '../lib/nextPath'
-import { MIN_PASSWORD, savePassword } from '../lib/password'
+import { MIN_PASSWORD, PASSWORD_NOT_KEPT, savePassword } from '../lib/password'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useSession } from '../lib/session'
 import { useDraft } from '../lib/unsaved'
 import { AuthCard } from '../components/AuthCard'
@@ -17,6 +18,10 @@ import './Welcome.css'
 
 type Upload = { uploadUrl: string; path: string }
 
+// Kept on the device until Continue is answered. Of a password, only that one was typed.
+const DRAFT = 'welcome'
+type Kept = { name: string; file: File | null; passwordTyped: boolean }
+
 // Where someone new lands the first time they sign in: a name (required) and a photo (optional), then on
 // to where they were going. An invitee arrives with the name the inviter typed, ready to check. Saving
 // marks the photo as asked about, so the page doesn't come back. Someone finishing a sign-up arrives with
@@ -26,7 +31,8 @@ export function Welcome() {
   const navigate = useNavigate()
   const next = nextPath(useSearchParams()[0].get('next'))
   const queryClient = useQueryClient()
-  const [name, setName] = useState(person?.name ?? '')
+  const kept = useKeptDraft<Kept>(DRAFT)
+  const [name, setName] = useState(kept?.name ?? person?.name ?? '')
   // Read once: the intro shouldn't change while they type.
   const [invited] = useState(() => !!person?.name)
   const arrivedWith = useLocation().state as { sensitiveToken?: string } | null
@@ -35,7 +41,7 @@ export function Welcome() {
   const [password, setPassword] = useState('')
   const [passwordError, setPasswordError] = useState<string | null>(null)
   const passwordField = useRef<HTMLInputElement>(null)
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<File | null>(kept?.file ?? null)
   const [preview, setPreview] = useState<string | null>(null)
   const [nameError, setNameError] = useState<string | null>(null)
   const [photoError, setPhotoError] = useState<string | null>(null)
@@ -43,7 +49,11 @@ export function Welcome() {
   const [busy, setBusy] = useState(false)
   const nameField = useRef<HTMLInputElement>(null)
   // Nothing here is kept until Continue.
-  useDraft(name !== (person?.name ?? '') || file !== null || password !== '')
+  const started = name !== (person?.name ?? '') || file !== null || password !== ''
+  useDraft(started)
+  // A password typed before the page was lost isn't kept; that one was is, until it is typed again.
+  const passwordLost = !!kept?.passwordTyped && password === ''
+  useKeepDraft(DRAFT, started || passwordLost ? { name, file, passwordTyped: password !== '' || passwordLost } : null)
 
   useEffect(() => {
     if (!file) return setPreview(null)
@@ -145,6 +155,7 @@ export function Welcome() {
               onChange={(e) => setPassword(e.target.value)}
               error={passwordError}
             />
+            {passwordLost && <p className="welcome-hint">{PASSWORD_NOT_KEPT}</p>}
             <p className="welcome-hint">Set one to sign in without waiting for an email. You can also set it later in Settings.</p>
           </div>
         )}

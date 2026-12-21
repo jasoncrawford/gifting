@@ -3,6 +3,10 @@ import { supabase } from './supabase'
 
 export const MIN_PASSWORD = 8
 
+// Said beside an empty password box when one was typed there before the page was lost. Passwords are
+// never kept on the device (see drafts.ts).
+export const PASSWORD_NOT_KEPT = "The password you typed wasn't kept. Type it again."
+
 type Answer = { access_token?: string; refresh_token?: string; signInAgain?: boolean }
 
 // Sets the password with a single-use token (from the link settings mails, or from finishing sign-up).

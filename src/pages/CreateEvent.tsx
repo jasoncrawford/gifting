@@ -11,6 +11,7 @@ import { TextField } from '../components/TextField'
 import { api, ApiError } from '../lib/api'
 import { formatDay, todayInNewYork } from '../lib/days'
 import { contactsQuery } from '../lib/events'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useSession } from '../lib/session'
 import { useDraft } from '../lib/unsaved'
 import './CreateEvent.css'
@@ -23,6 +24,11 @@ const OTHER_KINDS = [
 ]
 const KINDS = [...OCCASIONS.map((o) => ({ kind: o.kind, label: o.title })), ...OTHER_KINDS]
 
+// The half-made event, kept on the device until it is made. The person half-entered under "Add
+// someone" is kept with its own key.
+const DRAFT = 'new-event'
+type Kept = { kind: string; title: string; titleTouched: boolean; date: string; yourGifts: boolean; entries: PersonEntry[] }
+
 // Step 1 to 4 on one page: the occasion, its date, the people, then create.
 export function CreateEvent() {
   const { person } = useSession()
@@ -33,18 +39,22 @@ export function CreateEvent() {
   const people = useRef<PeopleListHandle>(null)
 
   const initial = KINDS.some((k) => k.kind === params.get('kind')) ? params.get('kind')! : ''
-  const [kind, setKind] = useState(initial)
-  const [title, setTitle] = useState(occasionFor(initial)?.title ?? '')
-  const [titleTouched, setTitleTouched] = useState(false)
-  const [date, setDate] = useState('')
-  const [yourGifts, setYourGifts] = useState(false)
-  const [entries, setEntries] = useState<PersonEntry[]>([])
+  const kept = useKeptDraft<Kept>(DRAFT)
+  const [kind, setKind] = useState(kept?.kind ?? initial)
+  const [title, setTitle] = useState(kept?.title ?? occasionFor(initial)?.title ?? '')
+  const [titleTouched, setTitleTouched] = useState(kept?.titleTouched ?? false)
+  const [date, setDate] = useState(kept?.date ?? '')
+  const [yourGifts, setYourGifts] = useState(kept?.yourGifts ?? false)
+  const [entries, setEntries] = useState<PersonEntry[]>(kept?.entries ?? [])
   const [errors, setErrors] = useState<{ kind?: string; title?: string; date?: string }>({})
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [createdId, setCreatedId] = useState<string | null>(null)
-  // Nothing is kept until the event is made. Once it is on its way, the save stands for it.
-  useDraft(!busy && !createdId && (kind !== initial || titleTouched || date !== '' || yourGifts || entries.length > 0))
+  const started = kind !== initial || titleTouched || date !== '' || yourGifts || entries.length > 0
+  // Nothing is saved until the event is made. Once it is on its way, the save stands for it.
+  useDraft(!busy && !createdId && started)
+  // Kept on the device until the event is made, so one cut off on its way comes back.
+  useKeepDraft(DRAFT, !createdId && started ? { kind, title, titleTouched, date, yourGifts, entries } : null)
 
   const holiday = occasionFor(kind)
   const dated = kind !== '' && !holiday
@@ -154,6 +164,7 @@ export function CreateEvent() {
         <p className="create-hint">Only people who take part get an invitation. People who only get gifts don't need an email.</p>
         <PeopleList
           ref={people}
+          draftKey={`${DRAFT}:person`}
           you={person ? { name: person.name, getsGifts: yourGifts, onGetsGiftsChange: setYourGifts } : undefined}
           entries={entries}
           onChange={setEntries}

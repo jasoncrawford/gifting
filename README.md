@@ -34,7 +34,7 @@ npm run dev
 
 Mail goes to files in `.tmp/mail`.
 
-Nothing a person enters should be lost without a word. A form that holds typed or chosen input calls `useDraft(hasChanges)` from `src/lib/unsaved.ts`. Then a reload or close warns first, and so does going to another page in the app. Changes sent through `api()` (anything but GET) are counted until they are answered, with nothing to add. A deliberate exit that should drop drafts without asking navigates with `state: DROP_DRAFTS`. iOS Safari never shows the warning, so a decision still waiting its turn is sent anyway as the page goes away or is hidden (`src/lib/sendDecision.ts`); a draft there can still be lost.
+Nothing a person enters should be lost without a word. A form that holds typed or chosen input calls `useDraft(hasChanges)` from `src/lib/unsaved.ts`. Then a reload or close warns first, and so does going to another page in the app. Changes sent through `api()` (anything but GET) are counted until they are answered, with nothing to add. A deliberate exit that should drop drafts without asking navigates with `state: DROP_DRAFTS`. iOS Safari never shows the warning, so a decision still waiting its turn is sent anyway as the page goes away or is hidden (`src/lib/sendDecision.ts`). And every draft is also kept on the device until its save is answered, so after a reload, a lost tab or an expired session it comes back: read it with `useKeptDraft(key)` as the form starts and keep it with `useKeepDraft(key, valueOrNull)` from `src/lib/drafts.ts`. Never keep a password.
 
 ## Test
 
@@ -90,7 +90,7 @@ npm run typecheck
 Three things trip tests up:
 
 - **Mail goes out after the response.** The server sends mail in the background once a request has answered, so a test that checks mail, or anything that depends on it having been sent (an invitation's place in the daily limit, say), must first `await backgroundSettled()` from `server/background.ts`. Without it the test races the send and fails only sometimes.
-- **Unsaved input makes the page ask before leaving.** With a draft open or a change still unanswered, `page.reload()` or `page.goto()` meets the browser's "leave site?" warning. Playwright dismisses it, so the page stays and the call hangs. Wait for the save to be answered first (for example, the editor closing), or answer the question with `answerLeaving` from `tests/e2e/helpers.ts`.
+- **Unsaved input makes the page ask before leaving.** With a draft open or a change still unanswered, `page.reload()` or `page.goto()` meets the browser's "leave site?" warning. Playwright dismisses it, so the page stays and the call hangs. Wait for the save to be answered first (for example, the editor closing), or answer the question with `answerLeaving` from `tests/e2e/helpers.ts`. To reload as iOS Safari does, with no question, drop `beforeunload` listeners in an init script, as `tests/e2e/restore-drafts.spec.ts` does.
 - **A machine short of memory stalls everything.** With many runs at once, every process (the tests and their servers alike) can stop for many seconds, and browser tests fail that otherwise pass. Before chasing such a failure, look at its trace: if nothing happened for longer than the wait that failed, and failures in other tests fall in the same seconds, it was the machine. On a Mac, `sysctl vm.swapusage` shows how much is swapped out.
 
 ## Deploy

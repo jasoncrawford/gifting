@@ -1,6 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useId, useRef, useState } from 'react'
 import { api, ApiError } from '../lib/api'
+import { useKeptDraft } from '../lib/drafts'
 import { contactsQuery } from '../lib/events'
 import { Button } from './Button'
 import { FormError } from './FormError'
@@ -13,6 +14,14 @@ type Props = {
   // Everyone already on the event: they aren't offered again, and a repeated name is questioned.
   members: { id: string; name: string }[]
   onClose: () => void
+}
+
+// Where the person half-entered in the dialog is kept until they are added.
+const draftKey = (eventId: string) => `invite:${eventId}`
+
+// Whether someone was half-entered in the dialog before the page was lost: if so, it starts open.
+export function useKeptInvite(eventId: string): boolean {
+  return useKeptDraft(draftKey(eventId)) !== undefined
 }
 
 // What happened for someone just added, in a few words.
@@ -77,7 +86,7 @@ export function InviteDialog({ eventId, members, onClose }: Props) {
       </div>
       {added.length > 0 && <p className="invite-another">Add someone else, or press Done.</p>}
       <div className="people">
-        <PersonForm ref={form} contacts={offered} taken={taken} onSubmit={() => void submit()} />
+        <PersonForm ref={form} draftKey={draftKey(eventId)} contacts={offered} taken={taken} onSubmit={() => void submit()} />
       </div>
       <FormError>{error}</FormError>
       <div className="modal-actions">
