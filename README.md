@@ -58,6 +58,8 @@ npm run test:e2e
 
 They start their own servers, on a web port and an API port of their own, and use the schema `<prefix>`.
 
+They run in Chromium. The tests of leaving, reloading or hiding a page, tagged `@leave-page`, run again in WebKit as an iPhone. Many of our people use iPhones, and WebKit is closer than Chromium to how iOS Safari treats a page going away, though it isn't iOS Safari. Install both browsers once with `npx playwright install chromium webkit`. To run only one, add `--project=chromium` or `--project=webkit`. Tag a new test `@leave-page` if it's about what happens as a page goes away. Where a test can't pass in WebKit, mark it there with `test.fixme` and the number of an issue that says why, rather than weakening it.
+
 ### Several checkouts at once
 
 All checkouts on a machine share one local Supabase. Two runs with the same schemas or ports would get in each other's way, so each checkout gets its own, derived from a hash of its path:

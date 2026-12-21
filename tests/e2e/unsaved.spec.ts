@@ -28,7 +28,7 @@ async function open(page: Page, who: FixturePerson, path: string) {
 const box = (page: Page, name: string) => page.getByRole('textbox', { name })
 const comment = (page: Page, text: string) => page.getByRole('article').filter({ hasText: text })
 
-test.describe('the idea page', () => {
+test.describe('the idea page', { tag: '@leave-page' }, () => {
   test('a comment being typed asks before a reload and before going back to the event; once posted, nothing asks', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam)
@@ -118,7 +118,7 @@ test.describe('the idea page', () => {
   })
 })
 
-test.describe('the event page', () => {
+test.describe('the event page', { tag: '@leave-page' }, () => {
   test('an idea typed in the add box, or added and not yet answered, asks before a reload', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam)
@@ -228,7 +228,7 @@ test.describe('the event page', () => {
   })
 })
 
-test.describe('creating an event', () => {
+test.describe('creating an event', { tag: '@leave-page' }, () => {
   test('a half-made event asks before a reload or leaving it; creating it goes on without asking', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam)
@@ -252,7 +252,7 @@ test.describe('creating an event', () => {
   })
 })
 
-test.describe('settings', () => {
+test.describe('settings', { tag: '@leave-page' }, () => {
   test('a new name or a chosen photo asks before a reload until saved', async ({ page }) => {
     const { people } = await seed('christmas')
     await signInAs(page, people.walt, '/settings')
