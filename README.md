@@ -116,7 +116,9 @@ A migration that fails to apply leaves production's schema as it was, while the 
 
 ### The staging database
 
-Previews use a staging database: a persistent branch named `staging` of the Supabase project. The `staging` workflow (`.github/workflows/staging.yml`) copies `main` to the `staging` git branch after every merge, and Supabase applies new migrations to the staging database when that branch moves. No credential is involved.
+Previews use a staging database: a free Supabase project of its own, in a separate free-plan organization (a second project in production's paid organization would be billed). The `staging` workflow (`.github/workflows/staging.yml`) applies each migration that merges to `main` to it with `supabase db push`, from the repository secret `STAGING_DATABASE_URL`. It pushes migrations only, never config or seed data, and refuses a URL that names the production project. Until the secret is set, it does nothing.
+
+A free project pauses after a week with no use. When a preview's review page fails to load, check the staging project in the Supabase dashboard and restore it if it's paused. Restoring takes a few minutes.
 
 The review page on a preview signs anyone in as anyone. It runs only when all of these hold, and each is checked when the app starts (`server/review/guard.ts`):
 
@@ -129,11 +131,12 @@ Without `REVIEW_DB_REF` there is no review page. Production must never set it. W
 
 One-time setup:
 
-1. **Supabase:** Branches → create a persistent branch named `staging`, following the git branch `staging`. Run the `staging` workflow once by hand (Actions → staging → Run workflow) so the git branch exists. Then check the branch's run applied every migration: `select version from supabase_migrations.schema_migrations order by version` on the staging database. A persistent branch runs all the time, at Micro compute about $10 a month.
-2. **Vercel:** Settings → Environment Variables. Give each of these a value for **Preview** only, from the staging branch's own settings, so no preview gets production's:
-   - `DATABASE_URL` (the staging branch's pooler URL, transaction mode), `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
+1. **Supabase:** create a free organization, and in it a project (any name, the region nearest `pdx1`: West US (Oregon)). Its ref is the part before `.supabase.co` in its API URL.
+2. **GitHub:** Settings → Secrets and variables → Actions → New repository secret `STAGING_DATABASE_URL`: the staging project's **session pooler** connection string (Connect → Session pooler), with its database password filled in. GitHub's runners can't reach the direct connection, which is IPv6 only. Then run the workflow once by hand (Actions → staging → Run workflow) to apply every migration so far, and check that it succeeded.
+3. **Vercel:** Settings → Environment Variables. Give each of these a value for **Preview** only, from the staging project's settings, so no preview gets production's:
+   - `DATABASE_URL` (the staging project's transaction pooler URL), `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_KEY`
    - `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` (the same as the two above), read when the preview is built
-   - `REVIEW_DB_REF`: the staging branch's project ref
+   - `REVIEW_DB_REF`: the staging project's ref
    - `MAIL_DRIVER=database`
    - `LINK_SECRET` and `CRON_SECRET`: new random values, not production's, so nothing a preview signs works in production
    - `MAIL_DOMAIN`, the same as production's (nothing is sent)
@@ -141,7 +144,7 @@ One-time setup:
    - `APP_URL` isn't needed: a preview builds its links from its own branch address (`VERCEL_BRANCH_URL`).
 
    Leave "Automatically expose System Environment Variables" on, and keep Vercel Authentication on for previews: turning it off would put "sign in as anyone" on the open internet. If the Supabase integration is installed in Vercel, turn off its syncing of variables to previews, because it would point a preview's Auth at a different database than its SQL.
-3. Open any pull request's preview at `/api/review` and press "Reset demo data".
+4. Redeploy a pull request's preview (it reads the new variables when it's built), open it at `/api/review`, and press "Reset demo data".
 
 ### Slow pages
 
