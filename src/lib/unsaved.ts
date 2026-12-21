@@ -7,8 +7,8 @@ import { useBlocker } from 'react-router-dom'
 // Reloading or leaving the page loses either without a word, so while there is one the browser asks
 // first. Moving to another page inside the app loses only drafts (saves carry on), so that asks only
 // for a draft (useAskBeforeDroppingDrafts).
-// iOS Safari never asks before unloading. A save already on its way usually still lands, so what it can
-// lose is a draft, or a decision waiting its turn (#60).
+// iOS Safari never asks before unloading. A save already on its way usually still lands, and a decision
+// waiting its turn is sent anyway as the page goes (sendDecision.ts), so what it can lose is a draft.
 
 const drafts = new Set<symbol>()
 let saves = 0

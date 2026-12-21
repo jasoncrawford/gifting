@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { sql } from '../../server/db.js'
-import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
+import { answerLeaving, expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
 const VIEWPORTS = [
@@ -272,6 +272,46 @@ for (const { label, size } of VIEWPORTS) {
       await expect(pill).toHaveText('No')
       expect(asked).toEqual(['beforeunload'])
     })
+
+    // iOS Safari never asks before leaving, so a choice still waiting is sent on the way out.
+    for (const how of ['leaving', 'hiding the page'] as const) {
+      test(`${how} while a choice is still waiting sends it on the way out`, async ({ page }) => {
+        const f = await seed('christmas')
+        await quiet(f.people.sam)
+        await open(page, f.people.sam, `/events/${f.eventId}`)
+        // The first choice's answer never comes back to this page, so the second waits its turn.
+        const sent: string[] = []
+        await page.route('**/api/ideas/*/decision', async (route) => {
+          sent.push(route.request().postDataJSON().decision)
+          const response = await route.fetch()
+          if (sent.length === 1) await new Promise(() => {})
+          await route.fulfill({ response }).catch(() => {})
+        })
+        // Leaving anyway is the same as never being asked.
+        answerLeaving(page).answer = 'leave'
+        const pill = rowIn(card(page, 'Ruth'), 'Jigsaw puzzle').getByRole('button', { name: /^Decision/ })
+        await expect(pill).toHaveText('Considering')
+        await pill.click()
+        await pill.click()
+        await expect(pill).toHaveText('No')
+        await expect.poll(() => sent).toEqual(['yes'])
+
+        if (how === 'leaving') {
+          await page.evaluate(() => location.reload())
+        } else {
+          await page.evaluate(() => {
+            Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+            document.dispatchEvent(new Event('visibilitychange'))
+          })
+        }
+        // After leaving, the browser sends it out of the test's sight: look in the database.
+        const decision = async () => (await sql`select decision from ideas where id = ${f.ideas.puzzleForRuth.id}`)[0].decision
+        await expect.poll(decision).toBe('no')
+        await page.unrouteAll({ behavior: 'ignoreErrors' })
+        await page.reload()
+        await expect(pill).toHaveText('No')
+      })
+    }
 
     test('Enter adds a row without leaving the page, and a failed add keeps the text with a retry', async ({ page }) => {
       const f = await seed('christmas')

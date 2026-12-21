@@ -65,6 +65,20 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   throw new ApiError(res.status, body)
 }
 
+// The current session's token, kept as it changes, for requests that can't wait for getSession().
+let currentToken: string | undefined
+supabase.auth.onAuthStateChange((_event, session) => {
+  currentToken = session?.access_token
+})
+
+// Sends a signed-in request as the page goes away. It is built at once, since there's no time to wait
+// for the session, and outlives the page (keepalive). Best effort: nothing hears the answer.
+export function sendWhileLeaving(path: string, init: { method: string; json: unknown }): void {
+  const headers = new Headers({ 'content-type': 'application/json' })
+  if (currentToken) headers.set('authorization', `Bearer ${currentToken}`)
+  void fetch(path, { method: init.method, headers, body: JSON.stringify(init.json), keepalive: true }).catch(() => {})
+}
+
 // Set while the person is ending their own session on purpose (deleting the account, or changing the
 // password, which ends every session). Other requests then fail as signed out, and are left alone:
 // signing out here would send the person off to sign in. The flow that ended the session signs out

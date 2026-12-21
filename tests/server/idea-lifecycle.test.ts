@@ -122,6 +122,48 @@ describe('decisions', () => {
     for (const m of sent) expect(Object.keys(m.payload).sort()).toEqual(['eventId', 'ideaId'])
   })
 
+  it('ignores a choice from a page that has since sent a later one, answering it as saved', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.dollhouseForZoe.id
+    const page = randomUUID()
+    const state = async () => (await sql`select decision from ideas where id = ${id}`)[0].decision
+    const logged = async () => (await sql`select 1 from activity_log where idea_id = ${id} and kind = 'decided'`).length
+    const sent = capture()
+
+    // The page's second choice, sent as it went away, arrives before its first.
+    expect((await decide(t.sam, id, { decision: 'no', page, seq: 2 })).status).toBe(200)
+    expect(await state()).toBe('no')
+    const signals = sent.length
+    const late = await decide(t.sam, id, { decision: 'yes', giverIds: [f.people.alex.id], page, seq: 1 })
+    expect(late.status).toBe(200)
+    expect(await state()).toBe('no')
+    // The same choice again (the page came back and sent it its usual way) changes nothing either.
+    expect((await decide(t.sam, id, { decision: 'no', page, seq: 2 })).status).toBe(200)
+    expect(await logged()).toBe(1)
+    expect(sent.length).toBe(signals)
+
+    // A later choice from that page, another page's, or a request that doesn't say, all count.
+    expect((await decide(t.sam, id, { decision: 'considering', page, seq: 3 })).status).toBe(200)
+    expect(await state()).toBe('considering')
+    expect((await decide(t.alex, id, { decision: 'yes', page: randomUUID(), seq: 1 })).status).toBe(200)
+    expect(await state()).toBe('yes')
+    expect((await decide(t.sam, id, { decision: 'no' })).status).toBe(200)
+    expect(await state()).toBe('no')
+    expect(await logged()).toBe(4)
+  })
+
+  it('rejects a malformed page or count with 400', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const id = f.ideas.dollhouseForZoe.id
+    for (const extra of [{ page: 'nope', seq: 1 }, { page: randomUUID(), seq: 0 }, { page: randomUUID(), seq: 1.5 },
+      { page: randomUUID() }, { seq: 1 }, { page: randomUUID(), seq: '1' }]) {
+      expect((await decide(t.sam, id, { decision: 'no', ...extra })).status).toBe(400)
+    }
+    expect((await sql`select decision from ideas where id = ${id}`)[0].decision).toBe('considering')
+  })
+
   it('rejects bad givers and bodies with 400 and changes nothing', async () => {
     const f = await christmasFixture()
     const t = await tokens(f)
@@ -609,7 +651,7 @@ describe('response timing and races', () => {
     const id = f.ideas.scarfForPriya.id
     const idea = (await Idea.find(id))!
     await remove(t.alex, id)
-    expect(await sql.begin((tx) => idea.decide('yes', [], f.people.sam.id, new Date(), tx))).toBe(false)
+    expect(await sql.begin((tx) => idea.decide('yes', [], f.people.sam.id, new Date(), tx))).toBe('gone')
   })
 
   it('does not tell a logged-in recipient about a decision on their own idea', async () => {

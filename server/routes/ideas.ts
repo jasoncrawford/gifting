@@ -6,7 +6,7 @@ import type { Db } from '../db.js'
 import { HttpError, badRequest, hiddenError, isUuid, notFound, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
 import { Event } from '../models/event.js'
-import { Idea, TITLE_MAX, type Decision, type MoveList, type Neighbors } from '../models/idea.js'
+import { Idea, TITLE_MAX, type Decision, type DecisionOrder, type MoveList, type Neighbors } from '../models/idea.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
 import { Outbox } from '../models/outbox.js'
@@ -141,6 +141,17 @@ const OWN_ACTION_FLOOR_MS = 200
 
 const DECISIONS: Decision[] = ['considering', 'yes', 'no']
 
+// A page numbers its choices, so the server can ignore an older one arriving after a later one. Optional:
+// a request without them always counts.
+function orderOf(body: { page?: unknown; seq?: unknown }): DecisionOrder | null {
+  if (body.page === undefined && body.seq === undefined) return null
+  const { page, seq } = body
+  if (!isUuid(page) || typeof seq !== 'number' || !Number.isSafeInteger(seq) || seq < 1 || seq > 2 ** 31 - 1) {
+    throw badRequest('A choice needs both its page and its number.')
+  }
+  return { page, seq }
+}
+
 ideaRoutes.put('/ideas/:id/decision', async (c) => {
   const viewer = await requireViewer(c)
   const id = c.req.param('id')
@@ -157,12 +168,16 @@ ideaRoutes.put('/ideas/:id/decision', async (c) => {
   if (!Array.isArray(given) || !given.every(isUuid)) throw badRequest('Givers must be a list of people.')
   const giverIds = [...new Set(given as string[])]
   if (decision !== 'yes' && giverIds.length > 0) throw badRequest('Only a yes can have givers.')
+  const order = orderOf(body)
   await mutate(async (ctx) => {
     const current = await Idea.resolve(viewer, id, ctx.tx)
     if (!current || !canDecide(viewer.id, current.facts)) throw hiddenError()
     const valid = await current.idea.validGivers(giverIds, current.facts, ctx.tx)
     if (valid.length !== giverIds.length) throw badRequest('Givers must be people in this event, other than the recipient.')
-    if (!(await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx))) throw hiddenError()
+    const done = await current.idea.decide(decision, giverIds, viewer.id, at, ctx.tx, order)
+    if (done === 'gone') throw hiddenError()
+    // The page has already sent a later choice: this one is answered as saved, and changes nothing.
+    if (done === 'stale') return
     await ctx.log({
       eventId: current.idea.eventId, ideaId: id, actorId: viewer.id, kind: 'decided', details: { decision, giverIds },
     })

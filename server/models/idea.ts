@@ -75,6 +75,8 @@ export const TITLE_MAX = 200
 const byId = (a: { id: string }, b: { id: string }) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
 export type Decision = 'considering' | 'yes' | 'no'
+// Which page made a choice, and that page's count of the choices it has made.
+export type DecisionOrder = { page: string; seq: number }
 export type MoveList = 'group' | 'recipient'
 export type Neighbors = { beforeId?: string; afterId?: string }
 
@@ -287,19 +289,31 @@ export class Idea {
     return rows.map((r) => r.person_id).filter((id) => ideaAccess(id, facts) === 'group')
   }
 
-  // Last write wins. The row update takes the idea's lock first, so concurrent decisions queue up.
-  // Givers are replaced; anything but yes leaves none.
-  // Returns false if the idea was deleted in the meantime.
-  async decide(decision: Decision, giverIds: string[], by: string, at: Date, tx: Db): Promise<boolean> {
-    const rows = await tx`
-      update ideas set decision = ${decision}, decided_by = ${by}, decided_at = ${at}, updated_at = ${at}
-      where id = ${this.id} returning id`
-    if (rows.length === 0) return false
+  // Last write wins, except over a later choice from the same page: a page sends its last choice again
+  // as it goes away, and an older request of its own can arrive after that. The idea's lock is taken
+  // first, so concurrent decisions queue up. Givers are replaced; anything but yes leaves none.
+  // 'gone' if the idea was deleted in the meantime; 'stale' if the choice was ignored.
+  async decide(
+    decision: Decision,
+    giverIds: string[],
+    by: string,
+    at: Date,
+    tx: Db,
+    order: DecisionOrder | null = null,
+  ): Promise<'decided' | 'stale' | 'gone'> {
+    const [row] = await tx<{ decision_page: string | null; decision_seq: number | null }[]>`
+      select decision_page, decision_seq from ideas where id = ${this.id} for update`
+    if (!row) return 'gone'
+    if (order && row.decision_page === order.page && row.decision_seq! >= order.seq) return 'stale'
+    await tx`
+      update ideas set decision = ${decision}, decided_by = ${by}, decided_at = ${at}, updated_at = ${at},
+        decision_page = ${order?.page ?? null}, decision_seq = ${order?.seq ?? null}
+      where id = ${this.id}`
     await tx`delete from idea_givers where idea_id = ${this.id}`
     for (const personId of giverIds) {
       await tx`insert into idea_givers (idea_id, person_id, created_at) values (${this.id}, ${personId}, ${at})`
     }
-    return true
+    return 'decided'
   }
 
   // Returns false when it was already in that state, so callers can treat it as a no-op.
