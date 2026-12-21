@@ -8,6 +8,9 @@ const VIEWPORTS = [
   { label: 'desktop', size: { width: 1280, height: 900 } },
   { label: '360px', size: { width: 360, height: 740 } },
 ]
+// With a mouse, at each size, in every browser (the WebKit project is an iPhone otherwise). On a touch
+// screen an undecided idea shows no decision to tap, and these tests tap it.
+test.use({ hasTouch: false, isMobile: false })
 // A 1x1 transparent PNG.
 const PNG_FILE = {
   name: 'theo.png',
@@ -232,7 +235,7 @@ for (const { label, size } of VIEWPORTS) {
       await expect(pill).toHaveText('No')
     })
 
-    test('reloading while a choice is still waiting to be sent asks first, and staying sends it', async ({ page }) => {
+    test('reloading while a choice is still waiting to be sent asks first, and staying sends it', { tag: '@leave-page' }, async ({ page }) => {
       const f = await seed('christmas')
       await quiet(f.people.sam)
       await open(page, f.people.sam, `/events/${f.eventId}`)
@@ -275,7 +278,11 @@ for (const { label, size } of VIEWPORTS) {
 
     // iOS Safari never asks before leaving, so a choice still waiting is sent on the way out.
     for (const how of ['leaving', 'hiding the page'] as const) {
-      test(`${how} while a choice is still waiting sends it on the way out`, async ({ page }) => {
+      test(`${how} while a choice is still waiting sends it on the way out`, { tag: '@leave-page' }, async ({ page, browserName }) => {
+        test.fixme(
+          browserName === 'webkit' && how === 'leaving',
+          'WebKit cancels the choice in flight as the page unloads, and the waiting one is lost (#68)',
+        )
         const f = await seed('christmas')
         await quiet(f.people.sam)
         await open(page, f.people.sam, `/events/${f.eventId}`)

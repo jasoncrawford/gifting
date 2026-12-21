@@ -1,6 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
-import { defineConfig } from '@playwright/test'
+import { defineConfig, devices } from '@playwright/test'
 import { e2eServers, testSchemaPrefix } from './scripts/test-isolation.js'
 
 // In CI, write output outside the project so artifacts don't pollute the tree.
@@ -23,6 +23,13 @@ export default defineConfig({
   // A failure keeps a trace (actions, DOM snapshots, network), uploaded with the rest of CI's output,
   // so a test that fails only now and then can be read afterwards.
   use: { baseURL: WEB, trace: 'retain-on-failure' },
+  projects: [
+    { name: 'chromium', use: { browserName: 'chromium' } },
+    // Many of our people use iPhones and iPads. Playwright's WebKit isn't iOS Safari, but it's closer than
+    // Chromium in how a page is left, reloaded or hidden, so the tests of that (tagged @leave-page) run
+    // here too. Only those, so the run doesn't take twice as long.
+    { name: 'webkit', use: { ...devices['iPhone 15'] }, grep: /@leave-page/ },
+  ],
   // Ports of their own, so a dev server for another project on 3000 or 3001
   // is never mistaken for this app. Never reuse a running server. With
   // --no-override, .env.test fills in only what the settings above leave unset.

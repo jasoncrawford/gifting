@@ -28,7 +28,8 @@ jobs:
       - name: Start Supabase
         run: supabase start -x studio,edge-runtime,logflare,vector,postgres-meta,imgproxy,mailpit,supavisor
       - run: npm run test:integration
-      - run: npx playwright install --with-deps chromium
+      # WebKit runs only the tests of leaving a page (tagged @leave-page), the nearest we can get to iOS Safari.
+      - run: npx playwright install --with-deps chromium webkit
       - run: npm run test:e2e
       - name: Upload test output
         if: failure()
