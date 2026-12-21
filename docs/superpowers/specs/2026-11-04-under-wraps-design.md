@@ -411,6 +411,7 @@ Signals are best effort, because a disconnected browser misses them. The app the
 - If the open idea is deleted, the page says "This idea was deleted" and links back to the event, keeping any draft text on screen so it can be copied.
 - Simultaneous changes to the same decision or title resolve as last write wins.
 - A decision still waiting to be sent when the page is left or hidden is sent anyway, with a request that outlives the page (iOS Safari never asks before leaving). Each page numbers its decisions (`decision_page`, `decision_seq`), and the server ignores one from the page that last decided if its number is no higher, so an older request arriving late can't undo a later choice.
+- What a person has typed or chosen in any form (photos included) is kept on the device, in IndexedDB, until its save is answered, and comes back with "Restored what you were writing." when the page loads again: after a reload or close that nothing warned about, a save cut off on its way, or a session that ran out and the same person signed in again. Drafts belong to one person and last 7 days; signing out on purpose drops your own, and someone else signing in drops everyone else's. Passwords are never kept, only that one was typed, and the empty box says it wasn't kept.
 
 ### Sending and jobs
 
