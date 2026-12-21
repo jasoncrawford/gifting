@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { messageFor } from '../lib/errors'
 import type { EventDetail } from '../lib/events'
 import { useNames } from '../lib/names'
+import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { TextField } from './TextField'
 import './EmailProblemNotice.css'
@@ -21,6 +22,7 @@ export function EmailProblemNotice({ event }: { event: EventDetail }) {
   const [email, setEmail] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  useDraft(!!correcting && email.trim() !== '')
   const bouncing = event.members.filter((m) => m.emailProblem)
   if (bouncing.length === 0) return null
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { signOut, type Account } from '../lib/session'
+import { confirmDroppingDrafts, DROP_DRAFTS } from '../lib/unsaved'
 import { Avatar } from './Avatar'
 import './AccountMenu.css'
 
@@ -49,8 +50,10 @@ export function AccountMenu({ person }: { person: Account }) {
           <button
             type="button"
             onClick={async () => {
+              // Signing out takes the page away, draft and all: ask before, not after.
+              if (!confirmDroppingDrafts()) return
               await signOut()
-              navigate('/sign-in')
+              navigate('/sign-in', { state: DROP_DRAFTS })
             }}
           >
             Sign out

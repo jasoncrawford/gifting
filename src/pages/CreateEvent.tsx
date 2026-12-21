@@ -12,6 +12,7 @@ import { api, ApiError } from '../lib/api'
 import { formatDay, todayInNewYork } from '../lib/days'
 import { contactsQuery } from '../lib/events'
 import { useSession } from '../lib/session'
+import { useDraft } from '../lib/unsaved'
 import './CreateEvent.css'
 
 const OTHER_KINDS = [
@@ -42,6 +43,8 @@ export function CreateEvent() {
   const [formError, setFormError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [createdId, setCreatedId] = useState<string | null>(null)
+  // Nothing is kept until the event is made. Once it is on its way, the save stands for it.
+  useDraft(!busy && !createdId && (kind !== initial || titleTouched || date !== '' || yourGifts || entries.length > 0))
 
   const holiday = occasionFor(kind)
   const dated = kind !== '' && !holiday

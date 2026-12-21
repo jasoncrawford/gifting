@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { signInPath } from './nextPath'
 import { watchCall, type SlowCall } from './slowCalls'
+import { holdSave, leaveOnPurpose } from './unsaved'
 
 export class ApiError extends Error {
   constructor(
@@ -30,6 +31,9 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   const merged = new Headers(headers)
   if (json !== undefined) merged.set('content-type', 'application/json')
   const watch = watchCall(path, reportSlowCall)
+  // A change on its way to the server is lost if the page goes before it arrives.
+  const method = (rest.method ?? 'GET').toUpperCase()
+  const release = method === 'GET' || method === 'HEAD' ? () => {} : holdSave()
   let token: string | undefined
   let res: Response
   let text: string
@@ -44,6 +48,8 @@ export async function api<T>(path: string, init: ApiInit = {}): Promise<T> {
   } catch (e) {
     watch.end()
     throw e
+  } finally {
+    release()
   }
   watch.end(res.status, res.headers.get('x-vercel-id'))
   let body: unknown = null
@@ -73,7 +79,10 @@ async function endSession(): Promise<void> {
   await supabase.auth.signOut({ scope: 'local' })
   const { pathname, search } = window.location
   // The page an emailed link opens is signing someone in already; leaving would abandon that.
-  if (pathname !== '/sign-in' && !pathname.startsWith('/l/')) window.location.replace(signInPath(pathname + search))
+  if (pathname === '/sign-in' || pathname.startsWith('/l/')) return
+  // Nothing on the page can be saved now, so leaving doesn't ask.
+  leaveOnPurpose()
+  window.location.replace(signInPath(pathname + search))
 }
 
 // Sends a slow call's report to the server's log. Best effort: a report that fails is dropped.

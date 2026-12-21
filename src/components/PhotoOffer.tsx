@@ -2,6 +2,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { api, ApiError } from '../lib/api'
 import { PHOTO_TYPES, putToSignedUrl } from '../lib/photos'
+import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { FilePicker } from './FilePicker'
 import { FormError } from './FormError'
@@ -22,6 +23,8 @@ export function PhotoOffer({ prompt = 'photoPromptedAt', onDone }: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Chosen and not saved. Skip leaves it on purpose.
+  useDraft(file !== null && !busy)
 
   async function finish(photoPath: string | null) {
     await api('/api/account', { method: 'PATCH', json: { ...(photoPath ? { photoPath } : {}), [prompt]: true } })

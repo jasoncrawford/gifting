@@ -5,6 +5,7 @@ import { Notice } from './Notice'
 import { DraggingContext } from '../lib/dragging'
 import { useLiveUpdates } from '../lib/live'
 import { useSwitchNotice } from '../lib/switchNotice'
+import { useAskBeforeDroppingDrafts } from '../lib/unsaved'
 import './Layout.css'
 
 // Listens for live updates from inside the drag context, so it can hold them back during a drag.
@@ -15,8 +16,9 @@ function LiveUpdates() {
 
 // The frame every page sits in: skip link, header, a notice if the person just
 // switched accounts, then the page. It also owns whether anything is being dragged, and listens
-// for live updates, once, for whoever is signed in.
+// for live updates, once, for whoever is signed in, and asks before a page change drops a draft.
 export function Layout() {
+  useAskBeforeDroppingDrafts()
   const [switchedTo, dismiss] = useSwitchNotice()
   const [isDragging, setDragging] = useState(false)
   const dragging = useMemo(() => ({ isDragging, setDragging }), [isDragging])
