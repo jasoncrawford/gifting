@@ -87,11 +87,16 @@ describe('the production bundle', () => {
 })
 
 describe('the staging database', () => {
-  it('follows main through the staging git branch, and the workflow that moves it can push nowhere else', async () => {
+  it('gets each migration that reaches main, from its own URL, and never production', async () => {
     const workflow = await read('.github/workflows/staging.yml')
-    expect(workflow).toMatch(/push:\s+branches: \[main\]/)
-    const pushes = workflow.match(/git push.*/g) ?? []
-    expect(pushes).toEqual(['git push --force origin HEAD:refs/heads/staging'])
+    expect(workflow).toMatch(/push:\s+branches: \[main\]\s+paths: \['supabase\/migrations\/\*\*'\]/)
+    // Only migrations, to the database the secret names: no config, no seed data, no linked project.
+    const commands = [...workflow.matchAll(/^\s*(?:- )?run: (supabase .*)$/gm)].map((m) => m[1])
+    expect(commands).toEqual(['supabase db push --db-url "$STAGING_DATABASE_URL"'])
+    expect(workflow).not.toMatch(/supabase link|--include-seed|--linked/)
+    // Refuses a URL naming the production project, before pushing anything.
+    expect(workflow.indexOf('jnijxewklihdqkipxeid')).toBeGreaterThan(-1)
+    expect(workflow.indexOf('jnijxewklihdqkipxeid')).toBeLessThan(workflow.indexOf('supabase db push'))
   })
 })
 
