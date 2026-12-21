@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useParams } from 'react-router-dom'
 import { Button } from '../components/Button'
 import { EmailProblemNotice } from '../components/EmailProblemNotice'
 import { EventDigestToggle } from '../components/EventDigestToggle'
-import { InviteDialog } from '../components/InviteDialog'
+import { InviteDialog, useKeptInvite } from '../components/InviteDialog'
 import { NotFound } from '../components/NotFound'
 import { PaperHeader } from '../components/PaperHeader'
 import { PlainPage } from '../components/PlainPage'
@@ -67,7 +67,9 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
   const view = useQuery(eventViewQuery(event.id, occurrenceId))
   const { isDragging, setDragging } = useDragging()
   const [problem, setProblem] = useState<string | null>(null)
-  const [inviting, setInviting] = useState(false)
+  // An invitation half-entered before the page was lost opens again.
+  const keptInvite = useKeptInvite(event.id)
+  const [inviting, setInviting] = useState(keptInvite)
   const inviteButton = useRef<HTMLButtonElement>(null)
   // Leaving the page mid-drag must not leave updates held back.
   useEffect(() => () => setDragging(false), [setDragging])
@@ -148,7 +150,7 @@ function EventBody({ event, occurrenceId }: { event: EventDetail; occurrenceId: 
           </div>
         )}
       </main>
-      {inviting && (
+      {inviting && !readOnly && (
         <InviteDialog
           eventId={event.id}
           members={event.members.map((m) => ({ id: m.person.id, name: m.person.name }))}

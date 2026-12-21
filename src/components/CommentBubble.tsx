@@ -3,6 +3,7 @@ import { api, ApiError } from '../lib/api'
 import type { CommentView } from '../lib/idea'
 import { linkify } from '../lib/linkify'
 import { useNames } from '../lib/names'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Avatar } from './Avatar'
 import { Button } from './Button'
@@ -49,8 +50,18 @@ type Mode = 'read' | 'edit' | 'confirm'
 
 // One comment: avatar, name, time, text with links, photos, and for its author edit and delete.
 export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, onGone }: Props) {
-  const [mode, setMode] = useState<Mode>('read')
-  const [draft, setDraft] = useState(comment.body)
+  const draftKey = `edit:${comment.id}`
+  // An edit kept from before the page was lost opens again as it was.
+  const kept = useKeptDraft<string>(draftKey)
+  const [mode, setMode] = useState<Mode>(kept !== undefined && comment.mine && !readOnly ? 'edit' : 'read')
+  // The thread can arrive before the event says whether it can be changed: the edit opens once it can.
+  const restoreLater = useRef(kept !== undefined && comment.mine && readOnly)
+  useEffect(() => {
+    if (!restoreLater.current || readOnly) return
+    restoreLater.current = false
+    setMode('edit')
+  }, [readOnly])
+  const [draft, setDraft] = useState(kept ?? comment.body)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const editor = useRef<HTMLTextAreaElement>(null)
@@ -61,6 +72,7 @@ export function CommentBubble({ comment, noun, readOnly, onChanged, onRemoved, o
   const nameId = useId()
   const author = useNames()(comment.author)
   useDraft(mode === 'edit' && draft !== comment.body)
+  useKeepDraft(draftKey, mode === 'edit' && draft !== comment.body ? draft : null)
 
   useEffect(() => {
     if (mode === 'edit') editor.current?.focus()

@@ -40,7 +40,7 @@ export const rowClass = (sunk: boolean, handle: ReactNode) =>
 // One idea for someone else: the title, and under it where it came from and the first comment, on the left; the group's decision and
 // the menu on the right. In a narrow list the decision moves to the start of the line under the title.
 export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCycle, onRename, onDeleted, onGone }: Props) {
-  const { renaming, start, done, menuButton } = useRenaming()
+  const { renaming, start, done, menuButton } = useRenaming(idea.id)
   const canRename = !readOnly && idea.canRename
   const { person } = useSession()
   const first = idea.firstComment
@@ -94,7 +94,7 @@ export function IdeaRow({ idea, recipientName, suggester, handle, readOnly, onCy
         {pill}
       </div>
       <div className="list-row-menu">
-        {!readOnly && !renaming && (
+        {!readOnly && !(renaming && canRename) && (
           <IdeaMenu
             title={idea.title}
             triggerRef={menuButton}

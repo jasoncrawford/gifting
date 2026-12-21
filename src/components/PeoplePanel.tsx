@@ -5,6 +5,7 @@ import { api, ApiError } from '../lib/api'
 import type { EventDetail, Member, PersonRef } from '../lib/events'
 import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../lib/photos'
 import { goesByOf, useNames } from '../lib/names'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { shortNameOf } from '../../shared/names'
 import { Avatar } from './Avatar'
@@ -45,13 +46,20 @@ export function PeoplePanel({ event, viewerId }: Props) {
   const queryClient = useQueryClient()
   const root = useRef<HTMLElement>(null)
   const [error, setError] = useState<string | null>(null)
-  const [renaming, setRenaming] = useState<{ id: string; name: string; goesBy: string } | null>(null)
+  // A name correction or a photo kept from before the page was lost opens again, the list with it.
+  const nameKey = `people-name:${event.id}`
+  const keptName = useKeptDraft<{ id: string; name: string; goesBy: string }>(nameKey)
+  const keptPhoto = useKeptDraft<{ personId: string; file: File }>(photoDraftKey(event.id))
+  const [renaming, setRenaming] = useState(() => (keptName && event.members.some((m) => m.person.id === keptName.id && m.canCorrectName) ? keptName : null))
   const [leaving, setLeaving] = useState(false)
-  const [photoFor, setPhotoFor] = useState<PersonRef | null>(null)
+  const [photoFor, setPhotoFor] = useState(() => (keptPhoto && event.members.find((m) => m.person.id === keptPhoto.personId && m.canSetPhoto)?.person) || null)
+  const [startOpen] = useState(() => !!renaming || !!photoFor)
   // Where focus goes once the list has changed: the control that took the place of the one used.
   const [focusKey, setFocusKey] = useState<string | null>(null)
   const renamed = renaming && event.members.find((m) => m.person.id === renaming.id)?.person
-  useDraft(!!renaming && !!renamed && (renaming.name !== renamed.name || renaming.goesBy !== goesByOf(renamed)))
+  const nameChanged = !!renaming && !!renamed && (renaming.name !== renamed.name || renaming.goesBy !== goesByOf(renamed))
+  useDraft(nameChanged)
+  useKeepDraft(nameKey, nameChanged ? renaming : null)
 
   useEffect(() => {
     if (!focusKey) return
@@ -108,7 +116,7 @@ export function PeoplePanel({ event, viewerId }: Props) {
 
   return (
     <section ref={root} className="people-panel" aria-label="People">
-      <details>
+      <details open={startOpen || undefined}>
         <summary>People ({event.members.length})</summary>
         <div className="people-panel-body">
           <ul className="people-panel-list">
@@ -243,16 +251,20 @@ export function PeoplePanel({ event, viewerId }: Props) {
   )
 }
 
+const photoDraftKey = (eventId: string) => `people-photo:${eventId}`
+
 // Adds or changes the photo of someone who hasn't signed in, such as a child who only gets gifts.
 // It is stored as theirs, so once they sign in it is theirs to change.
 function PhotoDialog({ eventId, person, onSaved, onClose }: { eventId: string; person: PersonRef; onSaved: () => Promise<unknown>; onClose: () => void }) {
   const name = useNames()(person)
   const title = useId()
-  const [file, setFile] = useState<File | null>(null)
+  const kept = useKeptDraft<{ personId: string; file: File }>(photoDraftKey(eventId))
+  const [file, setFile] = useState<File | null>(kept?.personId === person.id ? kept.file : null)
   const [preview, setPreview] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   useDraft(file !== null)
+  useKeepDraft(photoDraftKey(eventId), file ? { personId: person.id, file } : null)
 
   useEffect(() => {
     if (!file) return setPreview(null)

@@ -5,6 +5,7 @@ import { messageFor } from '../../lib/errors'
 import { PHOTO_TYPES, photoProblem, putToSignedUrl } from '../../lib/photos'
 import { goesByOf } from '../../lib/names'
 import type { Account } from '../../lib/session'
+import { useKeepDraft, useKeptDraft } from '../../lib/drafts'
 import { useDraft } from '../../lib/unsaved'
 import { shortNameOf } from '../../../shared/names'
 import { Avatar } from '../Avatar'
@@ -13,21 +14,27 @@ import { FilePicker } from '../FilePicker'
 import { FormError } from '../FormError'
 import { TextField } from '../TextField'
 
+// Where a new name or photo is kept on the device until it is saved.
+const DRAFT = 'settings:profile'
+
 // Name and photo. Both save through the account route, which keeps the server's own rules.
 export function ProfileSection({ person }: { person: Account }) {
   const queryClient = useQueryClient()
-  const [name, setName] = useState(person.name)
-  const [goesBy, setGoesBy] = useState(goesByOf(person))
+  const kept = useKeptDraft<{ name: string; goesBy: string; file: File | null }>(DRAFT)
+  const [name, setName] = useState(kept?.name ?? person.name)
+  const [goesBy, setGoesBy] = useState(kept?.goesBy ?? goesByOf(person))
   const [nameError, setNameError] = useState<string | null>(null)
   const [nameSaved, setNameSaved] = useState(false)
   const [savingName, setSavingName] = useState(false)
-  const [file, setFile] = useState<File | null>(null)
+  const [file, setFile] = useState<File | null>(kept?.file ?? null)
   const [photoError, setPhotoError] = useState<string | null>(null)
   const [savingPhoto, setSavingPhoto] = useState(false)
   const [photoSaved, setPhotoSaved] = useState<string | null>(null)
   // The name as last saved (or as it came), to tell whether what is in the boxes is new.
   const [savedName, setSavedName] = useState({ name: person.name, goesBy: goesByOf(person) })
-  useDraft(name !== savedName.name || goesBy !== savedName.goesBy || file !== null)
+  const changed = name !== savedName.name || goesBy !== savedName.goesBy || file !== null
+  useDraft(changed)
+  useKeepDraft(DRAFT, changed ? { name, goesBy, file } : null)
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['account'] })
 

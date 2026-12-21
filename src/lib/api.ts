@@ -94,7 +94,8 @@ async function endSession(): Promise<void> {
   const { pathname, search } = window.location
   // The page an emailed link opens is signing someone in already; leaving would abandon that.
   if (pathname === '/sign-in' || pathname.startsWith('/l/')) return
-  // Nothing on the page can be saved now, so leaving doesn't ask.
+  // Nothing on the page can be saved now, so leaving doesn't ask. What was being written is kept on the
+  // device (drafts.ts) and comes back once the same person signs in again.
   leaveOnPurpose()
   window.location.replace(signInPath(pathname + search))
 }

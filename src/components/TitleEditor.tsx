@@ -1,11 +1,21 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import { ApiError } from '../lib/api'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { FormError } from './FormError'
 import './TitleEditor.css'
 
+// Where a rename of the idea is kept until it is saved. One per idea, wherever it was renamed from.
+export const renameDraftKey = (ideaId: string) => `rename:${ideaId}`
+
+// Whether a rename of the idea was kept from before the page was lost: if so, renaming starts open.
+export function useKeptRename(ideaId: string): boolean {
+  return useKeptDraft<string>(renameDraftKey(ideaId)) !== undefined
+}
+
 type Props = {
+  ideaId: string
   title: string
   // Sets the box like the title it replaces.
   className: string
@@ -17,14 +27,18 @@ type Props = {
 }
 
 // A text box that takes an idea's title's place while it is renamed. Enter saves, Escape cancels.
-export function TitleEditor({ title, className, onSave, onDone, onGone }: Props) {
+export function TitleEditor({ ideaId, title, className, onSave, onDone, onGone }: Props) {
   const id = useId()
-  // Starts from the title it opened on: one changed by someone else mid-edit doesn't wipe the draft.
-  const [draft, setDraft] = useState(title)
+  // Starts from the title it opened on (or the rename kept from before): one changed by someone else
+  // mid-edit doesn't wipe the draft.
+  const kept = useKeptDraft<string>(renameDraftKey(ideaId))
+  const [draft, setDraft] = useState(kept ?? title)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const input = useRef<HTMLInputElement>(null)
-  useDraft(draft.replace(/\s+/g, ' ').trim() !== title)
+  const changed = draft.replace(/\s+/g, ' ').trim() !== title
+  useDraft(changed)
+  useKeepDraft(renameDraftKey(ideaId), changed ? draft : null)
 
   useEffect(() => {
     input.current?.focus()

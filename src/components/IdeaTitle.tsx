@@ -31,7 +31,7 @@ export function IdeaTitle({ ideaId, eventId, title, sunk, editing, onEdit, penci
     void refreshIdea(queryClient, ideaId, eventId)
   }
 
-  if (editing) return <TitleEditor title={title} className="idea-title-edit" onSave={save} onDone={onDone} onGone={onGone} />
+  if (editing) return <TitleEditor ideaId={ideaId} title={title} className="idea-title-edit" onSave={save} onDone={onDone} onGone={onGone} />
   return (
     <div className="idea-title-line">
       <h1 className={sunk ? 'idea-title idea-title-sunk' : 'idea-title'}>{title}</h1>

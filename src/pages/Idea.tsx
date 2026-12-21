@@ -12,6 +12,7 @@ import { NotFound } from '../components/NotFound'
 import { PaperHeader } from '../components/PaperHeader'
 import { PlainPage } from '../components/PlainPage'
 import { SubscribeToggle } from '../components/SubscribeToggle'
+import { useKeptRename } from '../components/TitleEditor'
 import { api, ApiError } from '../lib/api'
 import { eventQuery } from '../lib/events'
 import { useFocusFromHash } from '../lib/hashFocus'
@@ -63,7 +64,8 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
   const [hasDraft, setHasDraft] = useState(false)
   const [deleted, setDeleted] = useState(false)
   // Renaming, and from where: the keyboard goes back there once it ends.
-  const [renaming, setRenaming] = useState<'menu' | 'pencil' | null>(null)
+  // A rename kept from before the page was lost starts open.
+  const [renaming, setRenaming] = useState<'menu' | 'pencil' | null>(useKeptRename(ideaId) ? 'pencil' : null)
   const menuButton = useRef<HTMLButtonElement>(null)
   const pencil = useRef<HTMLButtonElement>(null)
   const wasRenaming = useRef<'menu' | 'pencil' | null>(null)
@@ -188,7 +190,7 @@ function IdeaBody({ page, missing }: { page: IdeaPage; missing: boolean }) {
               onDone={() => setRenaming(null)}
               onGone={refresh}
             />
-            {!readOnly && !gone && !renaming && (
+            {!readOnly && !gone && !(renaming && canRename) && (
               <IdeaMenu
                 title={idea.title}
                 triggerRef={menuButton}

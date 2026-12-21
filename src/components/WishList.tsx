@@ -85,7 +85,7 @@ type RowProps = {
 
 // One of the viewer's own ideas: its title, whether they changed their mind, and its menu.
 function WishRow({ idea, handle, readOnly, actions, onChangeMind, onDeleted }: RowProps) {
-  const { renaming, start, done, menuButton } = useRenaming()
+  const { renaming, start, done, menuButton } = useRenaming(idea.id)
   return (
     <div className={rowClass(idea.withdrawn, handle)} data-idea-id={idea.id}>
       {handle !== null && <div className="list-row-grip">{handle}</div>}

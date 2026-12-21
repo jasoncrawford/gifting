@@ -4,6 +4,7 @@ import { api } from '../lib/api'
 import { messageFor } from '../lib/errors'
 import type { EventDetail } from '../lib/events'
 import { useNames } from '../lib/names'
+import { useKeepDraft, useKeptDraft } from '../lib/drafts'
 import { useDraft } from '../lib/unsaved'
 import { Button } from './Button'
 import { TextField } from './TextField'
@@ -18,11 +19,18 @@ const list = (names: string[]) =>
 export function EmailProblemNotice({ event }: { event: EventDetail }) {
   const label = useNames()
   const queryClient = useQueryClient()
-  const [correcting, setCorrecting] = useState<{ id: string; name: string } | null>(null)
-  const [email, setEmail] = useState('')
+  // A correction typed before the page was lost opens again, if it is still needed.
+  const draftKey = `email-fix:${event.id}`
+  const kept = useKeptDraft<{ id: string; name: string; email: string }>(draftKey)
+  const [correcting, setCorrecting] = useState<{ id: string; name: string } | null>(() =>
+    kept && event.members.some((m) => m.person.id === kept.id && m.emailProblem && m.canCorrectEmail) ? { id: kept.id, name: kept.name } : null,
+  )
+  const [email, setEmail] = useState(correcting && kept ? kept.email : '')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
-  useDraft(!!correcting && email.trim() !== '')
+  const typed = !!correcting && email.trim() !== ''
+  useDraft(typed)
+  useKeepDraft(draftKey, typed ? { ...correcting, email } : null)
   const bouncing = event.members.filter((m) => m.emailProblem)
   if (bouncing.length === 0) return null
 

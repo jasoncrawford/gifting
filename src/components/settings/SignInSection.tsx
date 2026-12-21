@@ -2,10 +2,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { api, ApiError, setEndingSessionOnPurpose } from '../../lib/api'
-import { MIN_PASSWORD, savePassword } from '../../lib/password'
+import { MIN_PASSWORD, PASSWORD_NOT_KEPT, savePassword } from '../../lib/password'
 import { messageFor } from '../../lib/errors'
 import { signInPath } from '../../lib/nextPath'
 import type { Account } from '../../lib/session'
+import { useKeepDraft, useKeptDraft } from '../../lib/drafts'
 import { useDraft } from '../../lib/unsaved'
 import { Button } from '../Button'
 import { FormError } from '../FormError'
@@ -72,9 +73,11 @@ function useChange({ onExpired }: Pick<ChangeProps, 'onExpired'>) {
 
 function EmailChange({ token, person, onSpent, onExpired }: ChangeProps) {
   const { busy, error, run } = useChange({ onExpired })
-  const [email, setEmail] = useState('')
+  // Kept on the device until sent. The link is gone after a reload, so it comes back with the next one.
+  const [email, setEmail] = useState(useKeptDraft<string>('settings:email') ?? '')
   const [fieldError, setFieldError] = useState<string | null>(null)
   useDraft(email.trim() !== '')
+  useKeepDraft('settings:email', email.trim() !== '' ? email : null)
   async function submit(e: FormEvent) {
     e.preventDefault()
     setFieldError(null)
@@ -95,6 +98,8 @@ function EmailChange({ token, person, onSpent, onExpired }: ChangeProps) {
   )
 }
 
+const PASSWORD_DRAFT = 'settings:password'
+
 function PasswordChange({ token, person, onSpent, onExpired }: ChangeProps) {
   const { busy, error, run } = useChange({ onExpired })
   const navigate = useNavigate()
@@ -102,6 +107,9 @@ function PasswordChange({ token, person, onSpent, onExpired }: ChangeProps) {
   const [password, setPassword] = useState('')
   const [fieldError, setFieldError] = useState<string | null>(null)
   useDraft(password !== '')
+  // A password is never kept on the device: only that one was typed, to say so when the form is back.
+  const lost = useKeptDraft<boolean>(PASSWORD_DRAFT) === true && password === ''
+  useKeepDraft(PASSWORD_DRAFT, password !== '' || lost ? true : null, { quiet: true })
   async function submit(e: FormEvent) {
     e.preventDefault()
     setFieldError(null)
@@ -126,6 +134,7 @@ function PasswordChange({ token, person, onSpent, onExpired }: ChangeProps) {
         onChange={(e) => setPassword(e.target.value)}
         error={fieldError}
       />
+      {lost && password === '' && <p className="settings-note">{PASSWORD_NOT_KEPT}</p>}
       <FormError>{error}</FormError>
       <Button type="submit" busy={busy}>
         {person.hasPassword ? 'Change password' : 'Set password'}
