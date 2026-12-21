@@ -34,7 +34,7 @@ npm run dev
 
 Mail goes to files in `.tmp/mail`.
 
-Nothing a person enters should be lost without a word. A form that holds typed or chosen input calls `useDraft(hasChanges)` from `src/lib/unsaved.ts`. Then a reload or close warns first, and so does going to another page in the app. Changes sent through `api()` (anything but GET) are counted until they are answered, with nothing to add. A deliberate exit that should drop drafts without asking navigates with `state: DROP_DRAFTS`. iOS Safari never shows the warning (#60).
+Nothing a person enters should be lost without a word. A form that holds typed or chosen input calls `useDraft(hasChanges)` from `src/lib/unsaved.ts`. Then a reload or close warns first, and so does going to another page in the app. Changes sent through `api()` (anything but GET) are counted until they are answered, with nothing to add. A deliberate exit that should drop drafts without asking navigates with `state: DROP_DRAFTS`. iOS Safari never shows the warning, so a decision still waiting its turn is sent anyway as the page goes away or is hidden (`src/lib/sendDecision.ts`); a draft there can still be lost.
 
 ## Test
 

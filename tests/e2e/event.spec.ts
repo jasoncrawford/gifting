@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test'
 import { sql } from '../../server/db.js'
-import { expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
+import { answerLeaving, expectAccessible, expectNoHorizontalScroll, resetRateLimits, seed, signInAs, WEB } from './helpers.js'
 import type { FixturePerson } from '../server/helpers/fixtures.js'
 
 const VIEWPORTS = [
@@ -288,7 +288,7 @@ for (const { label, size } of VIEWPORTS) {
           await route.fulfill({ response }).catch(() => {})
         })
         // Leaving anyway is the same as never being asked.
-        page.on('dialog', (d) => void d.accept())
+        answerLeaving(page).answer = 'leave'
         const pill = rowIn(card(page, 'Ruth'), 'Jigsaw puzzle').getByRole('button', { name: /^Decision/ })
         await expect(pill).toHaveText('Considering')
         await pill.click()
