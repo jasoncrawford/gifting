@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { DraftStore, type Kept, type KeptBackend } from './draftStore'
+import { fromStorable, toStorable } from './keptFiles'
 import { supabase } from './supabase'
 
 // Keeps each form's draft on this device as it changes, and gives it back when the form is shown again,
@@ -10,7 +11,7 @@ import { supabase } from './supabase'
 // (its form goes away while its person is still signed in). A save that is cut off on its way leaves it
 // kept, so it comes back. Passwords are never kept: a form keeps only that one was typed.
 //
-// IndexedDB, not localStorage, so that chosen photos (File objects) can be kept with the text.
+// IndexedDB, not localStorage, so that chosen photos can be kept with the text (as bytes: keptFiles.ts).
 
 const DB = 'under-wraps-drafts'
 const STORE = 'drafts'
@@ -46,23 +47,35 @@ function indexedDbBackend(): KeptBackend {
       return (await connect()).transaction(STORE, mode).objectStore(STORE)
     }
   }
-  // Writes go in the order they were made. A failed one loses only what the page still holds.
-  const write = (work: (s: IDBObjectStore) => void) =>
-    void store('readwrite')
+  // Writes go in the order they were made, each once the one before has started (a photo is read into
+  // bytes first). A failed one loses only what the page still holds.
+  let writes: Promise<unknown> = Promise.resolve()
+  const write = (work: (s: IDBObjectStore) => void, ready: Promise<unknown> = Promise.resolve()) => {
+    writes = writes
+      .then(() => ready)
+      // The transaction opens only once there is nothing left to wait for, so it can't end unused.
+      .then(() => store('readwrite'))
       .then(work)
       .catch(() => {
         db = null
       })
+  }
   return {
     all: async () => {
       const s = await store('readonly')
       return new Promise<Kept[]>((resolve, reject) => {
         const req = s.getAll()
-        req.onsuccess = () => resolve(req.result as Kept[])
+        req.onsuccess = () => resolve((req.result as Kept[]).map((k) => ({ ...k, value: fromStorable(k.value) })))
         req.onerror = () => reject(req.error)
       })
     },
-    put: (kept) => write((s) => s.put(kept)),
+    put: (kept) => {
+      let value: unknown
+      write(
+        (s) => s.put({ ...kept, value }),
+        toStorable(kept.value).then((v) => (value = v)),
+      )
+    },
     remove: (person, key) => write((s) => s.delete([person, key])),
     removeWhere: (drop) =>
       write((s) => {

@@ -57,7 +57,7 @@ async function reload(page: Page, ...typed: string[]) {
 const box = (page: Page, name: string) => page.getByRole('textbox', { name })
 const notice = (page: Page) => page.getByRole('status').filter({ hasText: RESTORED })
 
-test.describe('a draft lost to a reload comes back', () => {
+test.describe('a draft lost to a reload comes back', { tag: '@leave-page' }, () => {
   test('on the idea page: a comment with its photo, an edit, and a rename', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam)
@@ -184,7 +184,7 @@ test.describe('a draft lost to a reload comes back', () => {
   })
 })
 
-test.describe('a save cut off on its way comes back as a draft', () => {
+test.describe('a save cut off on its way comes back as a draft', { tag: '@leave-page' }, () => {
   test('a comment whose photo was still uploading', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam)
@@ -221,7 +221,7 @@ test.describe('a save cut off on its way comes back as a draft', () => {
   })
 })
 
-test.describe('a session that runs out', () => {
+test.describe('a session that runs out', { tag: '@leave-page' }, () => {
   test('keeps the draft for the same person to come back to, and never shows it to anyone else', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam, f.people.alex)
@@ -250,7 +250,7 @@ test.describe('a session that runs out', () => {
   })
 })
 
-test.describe('signing out on purpose', () => {
+test.describe('signing out on purpose', { tag: '@leave-page' }, () => {
   test('drops what was kept, so it never comes back', async ({ page }) => {
     const f = await seed('christmas')
     await quiet(f.people.sam)
