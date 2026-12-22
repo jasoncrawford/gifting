@@ -24,6 +24,8 @@ Your demo data stays between runs. The review page has a button to reset it.
 
 Each pull request's Vercel preview has the same review page at `/api/review` on the preview's address, for example `https://<project>-git-<branch>-<team>.vercel.app/api/review`. Vercel asks you to sign in to Vercel first. To let someone outside the team in, use a Shareable Link from the deployment's page. The preview's sign-in links (emailed or from the review page) go to that preview, never to production.
 
+This needs the one-time setup in [The staging database](#the-staging-database) below. Until it's done, previews have no review page.
+
 Every preview shares one staging database, never production's. So everyone testing a preview sees the same data, and "Reset demo data" resets it for all of them. The first time, the review page has nobody on it: press "Reset demo data" to add the demo family. No mail goes out from a preview. It is kept in the staging database and shown on the review page, mail from every preview together.
 
 A pull request that adds a migration can't be tried on a preview until the migration is on staging, and that happens only after the migration merges. Ship the migration first (see Deploy below), then try the code's preview.
