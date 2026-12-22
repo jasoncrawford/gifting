@@ -1,6 +1,6 @@
-import sharp from 'sharp'
+import sharp, { type Sharp } from 'sharp'
 
-const ENCODERS: Record<string, (img: sharp.Sharp) => sharp.Sharp> = {
+const ENCODERS: Record<string, (img: Sharp) => Sharp> = {
   'image/jpeg': (img) => img.jpeg({ quality: 90 }),
   'image/png': (img) => img.png(),
   'image/webp': (img) => img.webp({ quality: 90 }),
