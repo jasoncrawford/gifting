@@ -1,0 +1,42 @@
+name: staging
+
+# Applies each migration that reaches main to the staging database, the one pull request previews
+# use. That's a free Supabase project of its own (see "The staging database" in the README). Its
+# connection URL is the repository secret STAGING_DATABASE_URL; until that is set, this does nothing.
+on:
+  push:
+    branches: [main]
+    paths: ['supabase/migrations/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: staging
+
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      STAGING_DATABASE_URL: ${{ secrets.STAGING_DATABASE_URL }}
+    steps:
+      - name: Check the secret is set, and isn't production
+        id: check
+        run: |
+          if [ -z "$STAGING_DATABASE_URL" ]; then
+            echo "STAGING_DATABASE_URL isn't set, so there is no staging database to migrate."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          elif printf '%s' "$STAGING_DATABASE_URL" | grep -q 'jnijxewklihdqkipxeid'; then
+            echo "STAGING_DATABASE_URL names the production project. Refusing."
+            exit 1
+          fi
+      - if: steps.check.outputs.skip != 'true'
+        uses: actions/checkout@v4
+      - if: steps.check.outputs.skip != 'true'
+        uses: supabase/setup-cli@v1
+        with:
+          version: 2.78.1
+      # Migrations only: no config and no seed data.
+      - if: steps.check.outputs.skip != 'true'
+        run: supabase db push --db-url "$STAGING_DATABASE_URL"

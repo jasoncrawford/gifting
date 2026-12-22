@@ -1,6 +1,6 @@
 import { addDays, today } from '../../shared/calendar/dates.js'
-import { sql } from '../../server/db.js'
-import { clearTestMail } from '../../server/email/mailer.js'
+import { sql } from '../db.js'
+import { clearTestMail } from '../email/mailer.js'
 
 // A family planning a few occasions, for trying the app by hand. Addresses use a domain that can't
 // receive mail, and mail goes to a local folder anyway.
@@ -44,7 +44,7 @@ export async function resetDemo(): Promise<void> {
   await sql.begin(async (tx) => {
     // Otherwise each table the cascade reaches prints a notice.
     await tx`set local client_min_messages = warning`
-    await tx`truncate table public.people, public.rate_limits restart identity cascade`
+    await tx`truncate table people, rate_limits restart identity cascade`
   })
   // A sign-in made earlier would otherwise be matched to the new person of the same address.
   await sql`delete from auth.users where email like '%@example.test'`
@@ -53,7 +53,7 @@ export async function resetDemo(): Promise<void> {
   const ids = {} as Record<Key, string>
   for (const key of Object.keys(PEOPLE) as Key[]) {
     const p = PEOPLE[key]
-    const [row] = await sql`insert into public.people (name, email) values (${p.name}, ${p.email}) returning id`
+    const [row] = await sql`insert into people (name, email) values (${p.name}, ${p.email}) returning id`
     ids[key] = row.id
   }
 
@@ -66,12 +66,12 @@ export async function resetDemo(): Promise<void> {
     participates: Key[]
   }): Promise<string> {
     const [event] = await sql`
-      insert into public.events (creator_id, title, kind, recurrence)
+      insert into events (creator_id, title, kind, recurrence)
       values (${ids[spec.creator]}, ${spec.title}, ${spec.kind}, ${sql.json((spec.recurrence ?? { type: 'none' }) as never)})
       returning id`
     for (const key of new Set([...spec.getsGifts, ...spec.participates])) {
       await sql`
-        insert into public.event_members (event_id, person_id, gets_gifts, participates)
+        insert into event_members (event_id, person_id, gets_gifts, participates)
         values (${event.id}, ${ids[key]}, ${spec.getsGifts.includes(key)}, ${spec.participates.includes(key)})`
     }
     return event.id
@@ -79,14 +79,14 @@ export async function resetDemo(): Promise<void> {
 
   async function addOccurrence(eventId: string, date: string, ideas: IdeaSeed[], madeDaysAgo = 45): Promise<void> {
     const [occurrence] = await sql`
-      insert into public.occurrences (event_id, date, created_at)
+      insert into occurrences (event_id, date, created_at)
       values (${eventId}, ${date}, now() - make_interval(days => ${madeDaysAgo})) returning id`
     let position = 0
     for (const idea of ideas) {
       position += 1
       const own = idea.for === idea.by
       const [row] = await sql`
-        insert into public.ideas (occurrence_id, recipient_id, suggested_by, title, email_subject, group_position,
+        insert into ideas (occurrence_id, recipient_id, suggested_by, title, email_subject, group_position,
                                   recipient_position, decision, decided_by, decided_at, withdrawn_at)
         values (${occurrence.id}, ${ids[idea.for]}, ${ids[idea.by]}, ${idea.title},
                 ${`Idea for ${PEOPLE[idea.for].name}: ${idea.title}`}, ${position}, ${own ? position : null},
@@ -94,19 +94,19 @@ export async function resetDemo(): Promise<void> {
                 ${idea.decision ? sql`now()` : null}, ${idea.withdrawn ? sql`now()` : null})
         returning id`
       for (const giver of idea.givers ?? []) {
-        await sql`insert into public.idea_givers (idea_id, person_id) values (${row.id}, ${ids[giver]})`
+        await sql`insert into idea_givers (idea_id, person_id) values (${row.id}, ${ids[giver]})`
       }
       const followers = new Set<Key>(own ? [] : [idea.by])
       let age = (idea.comments ?? []).length
       for (const [by, body] of idea.comments ?? []) {
         await sql`
-          insert into public.comments (idea_id, author_id, body, created_at)
+          insert into comments (idea_id, author_id, body, created_at)
           values (${row.id}, ${ids[by]}, ${body}, now() - make_interval(days => ${age}))`
         age -= 1
         if (by !== idea.for) followers.add(by)
       }
       for (const key of followers) {
-        await sql`insert into public.idea_subscriptions (idea_id, person_id, state) values (${row.id}, ${ids[key]}, 'on')`
+        await sql`insert into idea_subscriptions (idea_id, person_id, state) values (${row.id}, ${ids[key]}, 'on')`
       }
     }
   }

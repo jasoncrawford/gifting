@@ -86,6 +86,20 @@ describe('the production bundle', () => {
   }, 60_000)
 })
 
+describe('the staging database', () => {
+  it('gets each migration that reaches main, from its own URL, and never production', async () => {
+    const workflow = await read('.github/workflows/staging.yml')
+    expect(workflow).toMatch(/push:\s+branches: \[main\]\s+paths: \['supabase\/migrations\/\*\*'\]/)
+    // Only migrations, to the database the secret names: no config, no seed data, no linked project.
+    const commands = [...workflow.matchAll(/^\s*(?:- )?run: (supabase .*)$/gm)].map((m) => m[1])
+    expect(commands).toEqual(['supabase db push --db-url "$STAGING_DATABASE_URL"'])
+    expect(workflow).not.toMatch(/supabase link|--include-seed|--linked/)
+    // Refuses a URL naming the production project, before pushing anything.
+    expect(workflow.indexOf('jnijxewklihdqkipxeid')).toBeGreaterThan(-1)
+    expect(workflow.indexOf('jnijxewklihdqkipxeid')).toBeLessThan(workflow.indexOf('supabase db push'))
+  })
+})
+
 describe('settings needed at startup', () => {
   const base = {
     DATABASE_URL: 'postgres://x', SUPABASE_URL: 'http://x', SUPABASE_ANON_KEY: 'a', SUPABASE_SERVICE_KEY: 's',
@@ -112,6 +126,19 @@ describe('settings needed at startup', () => {
 
   it('rejects an unknown mail driver', () => {
     expect(() => loadEnv({ ...base, MAIL_DRIVER: 'carrier-pigeon' })).toThrow(/MAIL_DRIVER/)
+  })
+
+  it("builds links from a preview's own branch address, whatever APP_URL says", () => {
+    const preview = { ...base, APP_URL: 'https://production.example', VERCEL_ENV: 'preview', VERCEL_BRANCH_URL: 'gifting-git-x-me.vercel.app' }
+    expect(loadEnv(preview).APP_URL).toBe('https://gifting-git-x-me.vercel.app')
+    expect(loadEnv(without(preview, 'APP_URL')).APP_URL).toBe('https://gifting-git-x-me.vercel.app')
+  })
+
+  it('keeps APP_URL in production and everywhere else', () => {
+    const production = { ...base, VERCEL_ENV: 'production', VERCEL_BRANCH_URL: 'gifting-git-main-me.vercel.app' }
+    expect(loadEnv(production).APP_URL).toBe('https://x.test')
+    expect(loadEnv(base).APP_URL).toBe('https://x.test')
+    expect(() => loadEnv(without(production, 'APP_URL'))).toThrow(/APP_URL/)
   })
 
   it('defaults the pool to 10 and takes DB_POOL_MAX, refusing nonsense', () => {

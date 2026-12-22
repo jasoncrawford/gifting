@@ -31,6 +31,7 @@ const COLUMNS: Record<string, string[]> = {
   email_outbox: ['id', 'person_id', 'kind', 'dedupe_key', 'payload', 'sent_at', 'dropped_at', 'claimed_at', 'next_attempt_at', 'attempts', 'created_at', 'updated_at'],
   rate_limits: ['key', 'window_start', 'count'],
   activity_log: ['id', 'event_id', 'idea_id', 'actor_id', 'kind', 'details', 'created_at'],
+  review_mail: ['id', 'message', 'sent_at'],
 }
 const TABLES = Object.keys(COLUMNS)
 

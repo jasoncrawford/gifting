@@ -6,10 +6,11 @@ function required(source: Source, name: string): string {
   return value
 }
 
-function mailDriver(source: Source): 'resend' | 'file' {
+// resend sends; file and database keep the mail instead, in a folder or a table, for reading in the review hub.
+function mailDriver(source: Source): 'resend' | 'file' | 'database' {
   const value = required(source, 'MAIL_DRIVER')
-  if (value !== 'resend' && value !== 'file') {
-    throw new Error(`MAIL_DRIVER must be "resend" or "file", got "${value}"`)
+  if (value !== 'resend' && value !== 'file' && value !== 'database') {
+    throw new Error(`MAIL_DRIVER must be "resend", "file" or "database", got "${value}"`)
   }
   return value
 }
@@ -20,6 +21,13 @@ function poolMax(source: Source): number {
   const max = Number(value)
   if (!Number.isInteger(max) || max < 1) throw new Error(`DB_POOL_MAX must be a positive whole number, got "${value}"`)
   return max
+}
+
+// A preview's links go to the preview itself: its branch address, which stays put as new commits deploy.
+// Otherwise a link emailed from a preview would open production.
+function appUrl(source: Source): string {
+  if (source.VERCEL_ENV === 'preview' && source.VERCEL_BRANCH_URL) return `https://${source.VERCEL_BRANCH_URL}`
+  return required(source, 'APP_URL')
 }
 
 export function loadEnv(source: Source) {
@@ -33,7 +41,7 @@ export function loadEnv(source: Source) {
     SUPABASE_URL: required(source, 'SUPABASE_URL'),
     SUPABASE_ANON_KEY: required(source, 'SUPABASE_ANON_KEY'),
     SUPABASE_SERVICE_KEY: required(source, 'SUPABASE_SERVICE_KEY'),
-    APP_URL: required(source, 'APP_URL'),
+    APP_URL: appUrl(source),
     MAIL_DOMAIN: required(source, 'MAIL_DOMAIN'),
     MAIL_DRIVER: driver,
     MAIL_FILE_DIR: source.MAIL_FILE_DIR ?? '',
