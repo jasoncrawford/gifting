@@ -359,10 +359,10 @@ Primary keys are random UUIDs. Mutable records have timestamps and use soft dele
 | Table | Key columns |
 |---|---|
 | `people` | `auth_user_id?`, `name`, `email?` (unique, case-insensitive), `photo_path?`, `email_status`, `all_email_off`, `photo_prompted_at?`, `event_photo_prompted_at?`, `password_hash?`, `deleted_at?` |
-| `events` | `creator_id`, `title`, `kind`, `image?`, `recurrence` (none, fixed date, nth weekday), `deleted_at?` |
+| `events` | `creator_id`, `title`, `kind`, `image?`, `recurrence` (none, fixed date, nth weekday), `client_token?` (unique per creator, so a retried create can't double), `deleted_at?` |
 | `event_members` | `event_id`, `person_id`, `gets_gifts`, `participates`, `digest_on`, `last_digest_at?`, `removed_at?` |
 | `occurrences` | `event_id`, `date` (calendar date, no time zone), `reminded_at?` |
-| `ideas` | `occurrence_id`, `recipient_id`, `suggested_by`, `title`, `email_subject`, `group_position`, `recipient_position?`, `decision`, `decided_by?`, `decided_at?`, `decision_page?`, `decision_seq?`, `withdrawn_at?` |
+| `ideas` | `occurrence_id`, `recipient_id`, `suggested_by`, `title`, `email_subject`, `group_position`, `recipient_position?`, `decision`, `decided_by?`, `decided_at?`, `decision_page?`, `decision_seq?`, `client_token?` (unique per suggester, so a retried add can't double), `withdrawn_at?` |
 | `idea_givers` | `idea_id`, `person_id` |
 | `comments` | `idea_id`, `author_id`, `body`, `source` (web, email), `email_message_id?` (unique per author), `client_token?` (unique per author, so a retried post can't double), `edited_at?`, `deleted_at?` |
 | `comment_images` | `comment_id`, `storage_path`, `content_type` |
@@ -411,7 +411,7 @@ Signals are best effort, because a disconnected browser misses them. The app the
 - If the open idea is deleted, the page says "This idea was deleted" and links back to the event, keeping any draft text on screen so it can be copied.
 - Simultaneous changes to the same decision or title resolve as last write wins.
 - A decision still waiting to be sent when the page is left or hidden is sent anyway, with a request that outlives the page (iOS Safari never asks before leaving). Each page numbers its decisions (`decision_page`, `decision_seq`), and the server ignores one from the page that last decided if its number is no higher, so an older request arriving late can't undo a later choice.
-- What a person has typed or chosen in any form (photos included) is kept on the device, in IndexedDB, until its save is answered, and comes back with "Restored what you were writing." when the page loads again: after a reload or close that nothing warned about, a save cut off on its way, or a session that ran out and the same person signed in again. Drafts belong to one person and last 7 days; signing out on purpose drops your own, and someone else signing in drops everyone else's. Passwords are never kept, only that one was typed, and the empty box says it wasn't kept.
+- What a person has typed or chosen in any form (photos included) is kept on the device, in IndexedDB, until its save is answered, and comes back with "Restored what you were writing." when the page loads again: after a reload or close that nothing warned about, a save cut off on its way, or a session that ran out and the same person signed in again. Drafts belong to one person and last 7 days; signing out on purpose drops your own, and someone else signing in drops everyone else's. Passwords are never kept, only that one was typed, and the empty box says it wasn't kept. A save can be made and only its answer lost, so a draft of a new comment, event or idea that comes back and is sent again gives back what the first send made: never a second copy, and never a second invitation.
 
 ### Sending and jobs
 

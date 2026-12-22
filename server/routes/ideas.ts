@@ -3,8 +3,9 @@ import { afterResponse, atLeast } from '../background.js'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
 import type { Db } from '../db.js'
-import { HttpError, badRequest, hiddenError, isUuid, notFound, readJson } from '../http.js'
+import { HttpError, badRequest, hiddenError, isUuid, notFound, parseClientToken, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
+import { once } from '../once.js'
 import { Event } from '../models/event.js'
 import { Idea, TITLE_MAX, type Decision, type DecisionOrder, type MoveList, type Neighbors } from '../models/idea.js'
 import { Member } from '../models/member.js'
@@ -55,7 +56,15 @@ ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
   const at = now()
   Occurrence.requireOpen((await occurrenceGate(viewer.id, occurrenceId)).occurrence.date, at)
   const body = await readJson(c)
-  const created = await mutate(async (ctx) => {
+  const clientToken = parseClientToken(body.clientToken)
+  // An idea already added from this draft is given back, and nothing more is made.
+  const earlier = async () => {
+    if (!clientToken) return null
+    const found = await Idea.byToken(viewer.id, clientToken)
+    if (found && found.occurrenceId !== occurrenceId) throw badRequest('Something went wrong. Try again.')
+    return found
+  }
+  const { made, repeated } = await once(earlier, () => mutate(async (ctx) => {
     const { event, occurrence } = await occurrenceGate(viewer.id, occurrenceId, ctx.tx)
     Occurrence.requireOpen(occurrence.date, at)
     // One message for every way a recipient can be wrong, so it says nothing about who exists.
@@ -67,14 +76,14 @@ ideaRoutes.post('/occurrences/:id/ideas', async (c) => {
     const title = parseTitle(body.title)
 
     const recipientLabel = (await Person.labelsOn(event.id, ctx.tx))(recipient)
-    const idea = await Idea.create({ occurrenceId, recipient, recipientLabel, suggestedBy: viewer.id, title }, at, ctx.tx)
+    const idea = await Idea.create({ occurrenceId, recipient, recipientLabel, suggestedBy: viewer.id, title, clientToken }, at, ctx.tx)
     await Subscription.autoSubscribe(ctx, idea.id, viewer.id)
     await ctx.log({ eventId: event.id, ideaId: idea.id, actorId: viewer.id, kind: 'idea_added', details: { title } })
     const facts = await Member.ideaFacts(event.id, idea, ctx.tx)
     ctx.signal({ kind: 'idea_added', eventId: event.id, ideaId: idea.id, actorId: viewer.id, idea: facts })
     return idea
-  }, { now: at })
-  return c.json({ id: created.id }, 201)
+  }, { now: at }))
+  return c.json({ id: made.id }, repeated ? 200 : 201)
 })
 
 ideaRoutes.patch('/ideas/:id', async (c) => {

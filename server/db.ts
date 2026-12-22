@@ -19,5 +19,8 @@ export function withTx<T>(fn: (tx: TransactionSql) => Promise<T>): Promise<T> {
   return sql.begin((tx) => fn(tx)) as Promise<T>
 }
 
+// Postgres's code for a row that would break a unique index.
+export const UNIQUE_VIOLATION = '23505'
+
 // Models take a plain connection or a transaction.
 export type Db = Sql | TransactionSql

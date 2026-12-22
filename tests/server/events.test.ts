@@ -117,6 +117,51 @@ describe('creating an event', () => {
     })
   })
 
+  describe('sending the same draft again', () => {
+    const draft = (ben: Actor, clientToken: unknown) => ({
+      kind: 'one_time', title: 'Picnic', date: '2082-06-01', clientToken,
+      people: [{ name: 'Ben', email: ben.email, participates: true }],
+    })
+    const picnicsBy = async (who: Actor) =>
+      sql`select id from events where creator_id = ${who.id} and title = 'Picnic'`
+
+    it('gives back the first event, with no second invitation or count against the limit', async () => {
+      const alex = await actor('Alex')
+      const ben = await actor('Ben')
+      const clientToken = randomUUID()
+      const first = await call(alex, 'POST', '/events', draft(ben, clientToken))
+      expect(first.status).toBe(201)
+      const [count] = await sql`select count from rate_limits where key = ${`invite:${alex.id}`}`
+      const again = await call(alex, 'POST', '/events', draft(ben, clientToken))
+      expect(again.status).toBe(200)
+      expect(again.json).toEqual(first.json)
+      expect(await picnicsBy(alex)).toHaveLength(1)
+      expect(await sql`select 1 from email_outbox where kind = 'invitation' and person_id = ${ben.id}`).toHaveLength(1)
+      expect((await sql`select count from rate_limits where key = ${`invite:${alex.id}`}`)[0].count).toBe(count.count)
+    })
+
+    it('keeps tokens per person, ignores a missing one, refuses a malformed one, and survives two at once', async () => {
+      const alex = await actor('Alex')
+      const sam = await actor('Sam')
+      const ben = await actor('Ben')
+      const clientToken = randomUUID()
+      const a = await call(alex, 'POST', '/events', draft(ben, clientToken))
+      const s = await call(sam, 'POST', '/events', draft(ben, clientToken))
+      expect([a.status, s.status]).toEqual([201, 201])
+      expect(a.json.id).not.toBe(s.json.id)
+      expect((await call(alex, 'POST', '/events', draft(ben, undefined))).status).toBe(201)
+      expect((await call(alex, 'POST', '/events', draft(ben, undefined))).status).toBe(201)
+      for (const bad of ['nope', 5, '']) expect((await call(alex, 'POST', '/events', draft(ben, bad))).status).toBe(400)
+
+      const carol = await actor('Carol')
+      const racing = randomUUID()
+      const both = await Promise.all([call(carol, 'POST', '/events', draft(ben, racing)), call(carol, 'POST', '/events', draft(ben, racing))])
+      expect(both.map((r) => r.status).sort()).toEqual([200, 201])
+      expect(both[0].json).toEqual(both[1].json)
+      expect(await picnicsBy(carol)).toHaveLength(1)
+    })
+  })
+
   it('adds the creator, makes the first occurrence and invites each other participant once', async () => {
     const { alex, ben, eventId, occurrenceId, zoeId } = await christmas()
 

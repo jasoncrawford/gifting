@@ -117,6 +117,14 @@ export class Idea {
     return row ? Idea.fromRow(row) : null
   }
 
+  // The idea this person already added from this draft, if any.
+  static async byToken(suggestedBy: string, clientToken: string, db: Db = sql): Promise<Idea | null> {
+    const [row] = await db<Row[]>`
+      select i.*, o.event_id from ideas i join occurrences o on o.id = i.occurrence_id
+      where i.suggested_by = ${suggestedBy} and i.client_token = ${clientToken}`
+    return row ? Idea.fromRow(row) : null
+  }
+
   // The ideas that still exist among `ids`, with their occurrence's date. For a digest, which
   // does its own policy checks on each; nothing here decides who may see what.
   static async existing(ids: string[], db: Db = sql): Promise<{ idea: Idea; occurrenceDate: string }[]> {
@@ -243,7 +251,8 @@ export class Idea {
   // Adds an idea at the end of the recipient's group list, and of their own list if it is theirs.
   static async create(
     // `recipientLabel` is what the event calls the recipient, for the email subject.
-    input: { occurrenceId: string; recipient: Person; recipientLabel: string; suggestedBy: string; title: string },
+    // `clientToken` is the browser's, once per draft, so a draft sent twice makes one idea.
+    input: { occurrenceId: string; recipient: Person; recipientLabel: string; suggestedBy: string; title: string; clientToken?: string },
     at: Date,
     tx: Db,
   ): Promise<Idea> {
@@ -262,9 +271,9 @@ export class Idea {
     }
     const [row] = await tx<Row[]>`
       insert into ideas (occurrence_id, recipient_id, suggested_by, title, email_subject,
-                         group_position, recipient_position, created_at, updated_at)
+                         group_position, recipient_position, client_token, created_at, updated_at)
       values (${occurrenceId}, ${recipient.id}, ${suggestedBy}, ${title}, ${Idea.subjectFor(recipientLabel, title)},
-              ${last + 1}, ${recipientPosition}, ${at}, ${at})
+              ${last + 1}, ${recipientPosition}, ${input.clientToken ?? null}, ${at}, ${at})
       returning *, (select event_id from occurrences where id = ${occurrenceId}) as event_id`
     return Idea.fromRow(row)
   }

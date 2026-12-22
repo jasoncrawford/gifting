@@ -40,14 +40,21 @@ export class Event {
   }
 
   static async create(
-    input: { creatorId: string; title: string; kind: string; recurrence: Recurrence },
+    // `clientToken` is the browser's, once per draft, so a draft sent twice makes one event.
+    input: { creatorId: string; title: string; kind: string; recurrence: Recurrence; clientToken?: string },
     tx: Db = sql,
   ): Promise<Event> {
     const [row] = await tx<Row[]>`
-      insert into events (creator_id, title, kind, recurrence)
-      values (${input.creatorId}, ${input.title}, ${input.kind}, ${tx.json(input.recurrence as postgres.JSONValue)})
+      insert into events (creator_id, title, kind, recurrence, client_token)
+      values (${input.creatorId}, ${input.title}, ${input.kind}, ${tx.json(input.recurrence as postgres.JSONValue)}, ${input.clientToken ?? null})
       returning *`
     return Event.fromRow(row)
+  }
+
+  // The event this person already made from this draft, if any, deleted or not.
+  static async byToken(creatorId: string, clientToken: string, tx: Db = sql): Promise<Event | null> {
+    const [row] = await tx<Row[]>`select * from events where creator_id = ${creatorId} and client_token = ${clientToken}`
+    return row ? Event.fromRow(row) : null
   }
 
   async update(fields: { title?: string; recurrence?: Recurrence }, at: Date, tx: Db = sql): Promise<void> {

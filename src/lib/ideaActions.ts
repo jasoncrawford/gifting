@@ -8,7 +8,8 @@ import { ideaKey } from './idea'
 
 export type MoveTo = { afterId?: string; beforeId?: string }
 export type Actions = {
-  add: (recipientId: string, title: string) => Promise<void>
+  // `clientToken` is one per draft: sending it again after a lost answer gives back the first idea.
+  add: (recipientId: string, title: string, clientToken: string) => Promise<void>
   decide: (idea: GroupIdea, next: Decision) => void
   move: (list: 'wish' | { recipientId: string }, id: string, to: MoveTo, order: string[]) => void
   setWithdrawn: (id: string, withdrawn: boolean) => void
@@ -36,8 +37,8 @@ export function useIdeaActions(eventId: string, occurrenceId: string, fail: (mes
     return {
       refresh,
 
-      async add(recipientId, title) {
-        await api(`/api/occurrences/${occurrenceId}/ideas`, { method: 'POST', json: { recipientId, title } })
+      async add(recipientId, title, clientToken) {
+        await api(`/api/occurrences/${occurrenceId}/ideas`, { method: 'POST', json: { recipientId, title, clientToken } })
         fail(null)
         // Refetch before answering, so the row is there when the input clears.
         await refresh()

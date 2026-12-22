@@ -513,6 +513,56 @@ describe('adding ideas', () => {
     expect(longSubject.startsWith('Gift idea for Priya: xxx')).toBe(true)
     expect(longSubject.endsWith('…')).toBe(true)
   })
+  it('treats a repeated clientToken as the same add: 200 and the same idea, with no second row or log', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const clientToken = randomUUID()
+    const body = { recipientId: f.people.ruth.id, title: 'Slippers', clientToken }
+    const first = await call(t.sam, 'POST', `/occurrences/${f.occurrenceId}/ideas`, body)
+    expect(first.status).toBe(201)
+    const again = await call(t.sam, 'POST', `/occurrences/${f.occurrenceId}/ideas`, body)
+    expect(again.status).toBe(200)
+    expect(again.json.id).toBe(first.json.id)
+    expect(await sql`select 1 from ideas where occurrence_id = ${f.occurrenceId} and title = 'Slippers'`).toHaveLength(1)
+    expect(await sql`select 1 from activity_log where kind = 'idea_added' and idea_id = ${first.json.id}`).toHaveLength(1)
+  })
+
+  it('keeps add tokens per person, ignores a missing one, refuses a malformed one, and survives two at once', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const path = `/occurrences/${f.occurrenceId}/ideas`
+    const clientToken = randomUUID()
+    const a = await call(t.sam, 'POST', path, { recipientId: f.people.ruth.id, title: 'a', clientToken })
+    const b = await call(t.alex, 'POST', path, { recipientId: f.people.ruth.id, title: 'b', clientToken })
+    expect([a.status, b.status]).toEqual([201, 201])
+    expect(a.json.id).not.toBe(b.json.id)
+    expect((await addIdea(f, t.sam, f.people.ruth.id, 'x')).status).toBe(201)
+    expect((await addIdea(f, t.sam, f.people.ruth.id, 'x')).status).toBe(201)
+    for (const bad of ['nope', 5, '']) {
+      expect((await call(t.sam, 'POST', path, { recipientId: f.people.ruth.id, title: 'x', clientToken: bad })).status).toBe(400)
+    }
+
+    const racing = randomUUID()
+    const both = await Promise.all([
+      call(t.sam, 'POST', path, { recipientId: f.people.ruth.id, title: 'r', clientToken: racing }),
+      call(t.sam, 'POST', path, { recipientId: f.people.ruth.id, title: 'r', clientToken: racing }),
+    ])
+    expect(both.map((r) => r.status).sort()).toEqual([200, 201])
+    expect(both[0].json.id).toBe(both[1].json.id)
+    expect(await sql`select 1 from ideas where client_token = ${racing}`).toHaveLength(1)
+  })
+
+  it('does not hand back an idea from another occasion for a reused token', async () => {
+    const f = await christmasFixture()
+    const t = await tokens(f)
+    const [later] = await sql`insert into occurrences (event_id, date) values (${f.eventId}, '2099-12-25') returning id`
+    const clientToken = randomUUID()
+    const here = await call(t.alex, 'POST', `/occurrences/${f.occurrenceId}/ideas`, { recipientId: f.people.ruth.id, title: 'here', clientToken })
+    expect(here.status).toBe(201)
+    const there = await call(t.alex, 'POST', `/occurrences/${later.id}/ideas`, { recipientId: f.people.ruth.id, title: 'there', clientToken })
+    expect(there.status).toBe(400)
+    expect(await sql`select 1 from ideas where title = 'there'`).toHaveLength(0)
+  })
 })
 
 describe('renaming', () => {

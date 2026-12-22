@@ -60,7 +60,7 @@ export function RecipientCard({ recipient, nameOf, actions, readOnly }: Props) {
             )}
           />
         )}
-        {!readOnly && <InlineAdd ref={input} id={inputId} label={`Add an idea for ${name}`} onAdd={(title) => actions.add(person.id, title)} />}
+        {!readOnly && <InlineAdd ref={input} id={inputId} label={`Add an idea for ${name}`} onAdd={(title, token) => actions.add(person.id, title, token)} />}
       </div>
     </article>
   )
