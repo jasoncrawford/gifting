@@ -3,9 +3,10 @@ import { Hono } from 'hono'
 import { afterResponse, atLeast } from '../background.js'
 import { requireViewer } from '../auth/session.js'
 import { now } from '../clock.js'
-import { HttpError, badRequest as bad, hiddenError as hidden, isUuid, notFound, readJson } from '../http.js'
+import { HttpError, badRequest as bad, hiddenError as hidden, notFound, parseClientToken, readJson } from '../http.js'
 import { mutate } from '../mutate.js'
-import { Comment, IMAGE_BUCKET, IMAGE_EXTENSIONS, UNIQUE_VIOLATION, cleanBody } from '../models/comment.js'
+import { once } from '../once.js'
+import { Comment, IMAGE_BUCKET, IMAGE_EXTENSIONS, cleanBody } from '../models/comment.js'
 import { Idea } from '../models/idea.js'
 import { Occurrence } from '../models/occurrence.js'
 import { RateLimit } from '../models/rate-limit.js'
@@ -45,8 +46,7 @@ commentRoutes.post('/ideas/:id/comments', async (c) => {
   const text = cleanBody(body.body)
   const imagePaths = idList(body.imagePaths, 'Photos')
   const taggedIds = idList(body.taggedIds, 'Tags')
-  const clientToken = body.clientToken
-  if (clientToken !== undefined && (typeof clientToken !== 'string' || !isUuid(clientToken))) throw bad('Something went wrong. Try again.')
+  const clientToken = parseClientToken(body.clientToken)
   // A draft already posted answers with its comment, and sends nothing more.
   const earlier = async () => {
     if (!clientToken) return null
@@ -54,24 +54,15 @@ commentRoutes.post('/ideas/:id/comments', async (c) => {
     if (found && found.ideaId !== id) throw bad('Something went wrong. Try again.')
     return found
   }
-  const run = async () => {
-    const repeat = await earlier()
-    if (repeat) return { made: repeat, repeated: true }
-    // Storage is asked before the transaction opens; post re-checks the author's access inside it.
-    const images = await Comment.verifyImages(id, viewer.id, imagePaths)
-    try {
-      const made = await mutate(
+  const run = () =>
+    once(earlier, async () => {
+      // Storage is asked before the transaction opens; post re-checks the author's access inside it.
+      const images = await Comment.verifyImages(id, viewer.id, imagePaths)
+      return mutate(
         (ctx) => Comment.post(ctx, { idea: first.idea, author: viewer, body: text, images, taggedIds, source: 'web', clientToken }),
         { now: at },
       )
-      return { made, repeated: false }
-    } catch (err) {
-      // Two posts of one draft at the same moment: the loser gets the winner's comment.
-      const raced = (err as { code?: string }).code === UNIQUE_VIOLATION && (await earlier())
-      if (raced) return { made: raced, repeated: true }
-      throw err
-    }
-  }
+    })
   const { made, repeated } = await (first.access === 'own' ? atLeast(OWN_ACTION_FLOOR_MS, run) : run())
   return c.json({ id: made.id }, repeated ? 200 : 201)
 })

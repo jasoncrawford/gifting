@@ -221,6 +221,74 @@ test.describe('a save cut off on its way comes back as a draft', { tag: '@leave-
   })
 })
 
+// The request reaches the server and is answered there, but the answer never reaches the page: it
+// is lost to a reload, the app being closed, or the network.
+async function loseAnswer(page: Page, url: string): Promise<{ made: Promise<void> }> {
+  let made!: () => void
+  const done = new Promise<void>((resolve) => (made = resolve))
+  await page.route(url, async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    await route.fetch()
+    made()
+  })
+  return { made: done }
+}
+
+test.describe('a draft whose save was made but never answered', { tag: '@leave-page' }, () => {
+  test('a new event, sent again, gives back the first event with no second invitation', async ({ page }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.sam)
+    const title = `Office swap ${crypto.randomUUID().slice(0, 8)}`
+    const nora = `nora-${crypto.randomUUID().slice(0, 8)}@example.test`
+    await open(page, f.people.sam, '/events/new')
+    await page.getByLabel('Occasion').selectOption({ label: 'One-time event' })
+    await page.getByLabel('Event name').fill(title)
+    await page.getByLabel('Date').fill('2099-06-01')
+    await page.getByLabel('Name', { exact: true }).fill('Nora')
+    await page.getByLabel('Email').fill(nora)
+    await page.getByRole('button', { name: 'Add person' }).click()
+
+    const create = await loseAnswer(page, '**/api/events')
+    await page.getByRole('button', { name: 'Create event' }).click()
+    await create.made
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await reload(page)
+    await expect(page.getByLabel('Event name')).toHaveValue(title)
+
+    await page.getByRole('button', { name: 'Create event' }).click()
+    await expect(page.getByRole('heading', { level: 1, name: title })).toBeVisible()
+    const made = await sql`select id from events where creator_id = ${f.people.sam.id} and title = ${title}`
+    expect(made).toHaveLength(1)
+    await expect(page).toHaveURL(new RegExp(`/events/${made[0].id}`))
+    const invited = await sql`
+      select 1 from email_outbox o join people p on p.id = o.person_id where p.email = ${nora} and o.kind = 'invitation'`
+    expect(invited).toHaveLength(1)
+  })
+
+  test('an idea, sent again, gives back the first idea', async ({ page }) => {
+    const f = await seed('christmas')
+    await quiet(f.people.sam)
+    await open(page, f.people.sam, `/events/${f.eventId}`)
+    const add = box(page, 'Add an idea for Ruth')
+    const adding = await loseAnswer(page, '**/api/occurrences/*/ideas')
+    await add.fill('Slippers')
+    await add.press('Enter')
+    await adding.made
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
+    await reload(page)
+    await expect(box(page, 'Add an idea for Ruth')).toHaveValue('Slippers')
+
+    const answered = page.waitForResponse((r) => r.url().endsWith('/ideas') && r.request().method() === 'POST')
+    await box(page, 'Add an idea for Ruth').press('Enter')
+    expect((await answered).ok()).toBe(true)
+    await expect(box(page, 'Add an idea for Ruth')).toHaveValue('')
+    await expect(page.getByText('Slippers', { exact: true })).toHaveCount(1)
+    const made = await sql`
+      select 1 from ideas i join occurrences o on o.id = i.occurrence_id where o.event_id = ${f.eventId} and i.title = 'Slippers'`
+    expect(made).toHaveLength(1)
+  })
+})
+
 test.describe('a session that runs out', { tag: '@leave-page' }, () => {
   test('keeps the draft for the same person to come back to, and never shows it to anyone else', async ({ page }) => {
     const f = await seed('christmas')

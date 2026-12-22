@@ -27,7 +27,15 @@ const KINDS = [...OCCASIONS.map((o) => ({ kind: o.kind, label: o.title })), ...O
 // The half-made event, kept on the device until it is made. The person half-entered under "Add
 // someone" is kept with its own key.
 const DRAFT = 'new-event'
-type Kept = { kind: string; title: string; titleTouched: boolean; date: string; yourGifts: boolean; entries: PersonEntry[] }
+type Kept = {
+  kind: string
+  title: string
+  titleTouched: boolean
+  date: string
+  yourGifts: boolean
+  entries: PersonEntry[]
+  token?: string
+}
 
 // Step 1 to 4 on one page: the occasion, its date, the people, then create.
 export function CreateEvent() {
@@ -40,6 +48,8 @@ export function CreateEvent() {
 
   const initial = KINDS.some((k) => k.kind === params.get('kind')) ? params.get('kind')! : ''
   const kept = useKeptDraft<Kept>(DRAFT)
+  // One per draft: sending it again after a lost answer gives back the first event, not a second.
+  const token = useRef(kept?.token ?? crypto.randomUUID())
   const [kind, setKind] = useState(kept?.kind ?? initial)
   const [title, setTitle] = useState(kept?.title ?? occasionFor(initial)?.title ?? '')
   const [titleTouched, setTitleTouched] = useState(kept?.titleTouched ?? false)
@@ -54,7 +64,7 @@ export function CreateEvent() {
   // Nothing is saved until the event is made. Once it is on its way, the save stands for it.
   useDraft(!busy && !createdId && started)
   // Kept on the device until the event is made, so one cut off on its way comes back.
-  useKeepDraft(DRAFT, !createdId && started ? { kind, title, titleTouched, date, yourGifts, entries } : null)
+  useKeepDraft(DRAFT, !createdId && started ? { kind, title, titleTouched, date, yourGifts, entries, token: token.current } : null)
 
   const holiday = occasionFor(kind)
   const dated = kind !== '' && !holiday
@@ -84,7 +94,7 @@ export function CreateEvent() {
       const everyone = [{ personId: person.id, getsGifts: yourGifts, participates: true }, ...listed.map(entryBody)]
       const { id } = await api<{ id: string }>('/api/events', {
         method: 'POST',
-        json: { kind, title: title.trim(), ...(dated ? { date } : {}), people: everyone },
+        json: { kind, title: title.trim(), ...(dated ? { date } : {}), people: everyone, clientToken: token.current },
       })
       await queryClient.invalidateQueries({ queryKey: ['events'] })
       await queryClient.invalidateQueries({ queryKey: ['suggestions'] })

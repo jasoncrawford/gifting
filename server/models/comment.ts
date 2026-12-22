@@ -1,5 +1,5 @@
 import { withoutTokens } from '../auth/token-links.js'
-import { sql, type Db } from '../db.js'
+import { sql, UNIQUE_VIOLATION, type Db } from '../db.js'
 import { UUID_PATTERN, badRequest as bad, hiddenError as hidden, isUuid } from '../http.js'
 import type { MutationCtx } from '../mutate.js'
 import { canComment, canSeeComment, canTag, type IdeaFacts } from '../policy/visibility.js'
@@ -22,7 +22,6 @@ export const IMAGE_EXTENSIONS: Record<string, string> = {
   'image/gif': 'gif',
 }
 export const TAGS_MAX = 50
-export const UNIQUE_VIOLATION = '23505'
 // A path the upload route handed out for this idea and author, and nothing else.
 const imagePath = (ideaId: string, authorId: string) =>
   new RegExp(`^${ideaId}/${authorId}/${UUID_PATTERN}\\.(${Object.values(IMAGE_EXTENSIONS).join('|')})$`)

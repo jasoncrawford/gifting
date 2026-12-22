@@ -4,8 +4,9 @@ import { requireViewer } from '../auth/session.js'
 import { isDate, occursOn, parseDate, parseRecurrence, today, type Recurrence } from '../../shared/calendar/dates.js'
 import { OCCASIONS, occasionFor, upcomingDate } from '../../shared/calendar/occasions.js'
 import { now } from '../clock.js'
-import { HttpError, badRequest, hiddenError, isUuid, parseEmail, readJson } from '../http.js'
+import { HttpError, badRequest, hiddenError, isUuid, parseClientToken, parseEmail, readJson } from '../http.js'
 import { mutate, type MutationCtx } from '../mutate.js'
+import { once } from '../once.js'
 import { Event } from '../models/event.js'
 import { Member } from '../models/member.js'
 import { Occurrence } from '../models/occurrence.js'
@@ -306,34 +307,48 @@ eventRoutes.post('/', async (c) => {
   const raw = body.people ?? []
   if (!Array.isArray(raw) || raw.length > MAX_PEOPLE) throw badRequest(`Add up to ${MAX_PEOPLE} people.`)
   const entries = oneEntryPerContact(raw.map(parseEntry))
-  const confirmed = entries.some(mayCharge) ? await emailConfirmed(viewer) : false
+  const clientToken = parseClientToken(body.clientToken)
+  // An event already made from this draft is given back, with no second event or invitation.
+  const earlier = async () => {
+    const found = clientToken ? await Event.byToken(viewer.id, clientToken) : null
+    if (!found) return null
+    // Every event is made with an occurrence.
+    const occurrence = Occurrence.current(await Occurrence.forEvent(found.id), today(at))!
+    return { id: found.id, occurrenceId: occurrence.id }
+  }
+  const make = async () => {
+    const confirmed = entries.some(mayCharge) ? await emailConfirmed(viewer) : false
+    return mutate(async (ctx) => {
+      const event = await Event.create(
+        { creatorId: viewer.id, title: spec.title, kind: spec.kind, recurrence: spec.recurrence, clientToken },
+        ctx.tx,
+      )
+      const occurrence = await Occurrence.create(event.id, spec.date, ctx.tx)
+      const limit = limiter(viewer, ctx, confirmed)
 
-  const created = await mutate(async (ctx) => {
-    const event = await Event.create({ creatorId: viewer.id, title: spec.title, kind: spec.kind, recurrence: spec.recurrence }, ctx.tx)
-    const occurrence = await Occurrence.create(event.id, spec.date, ctx.tx)
-    const limit = limiter(viewer, ctx, confirmed)
-
-    // One row for each person, however many times they were listed. The creator always participates.
-    const wanted = new Map<string, { person: Person } & Toggles>([
-      [viewer.id, { person: viewer, getsGifts: false, participates: true }],
-    ])
-    for (const entry of entries) {
-      const r = await resolve(entry, viewer, ctx.tx, ctx.now)
-      if (r.submittedAddress) await limit.charge(r.person)
-      const have = wanted.get(r.person.id)
-      wanted.set(r.person.id, have
-        ? { person: have.person, getsGifts: have.getsGifts || r.getsGifts, participates: have.participates || r.participates }
-        : r)
-    }
-    for (const { person, getsGifts, participates } of wanted.values()) {
-      await Member.join(event.id, person.id, { getsGifts, participates }, ctx.now, ctx.tx)
-      if (participates) await limit.invite(event.id, person)
-    }
-    await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'event_created', details: { kind: spec.kind } })
-    ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
-    return { id: event.id, occurrenceId: occurrence.id }
-  }, { now: at })
-  return c.json(created, 201)
+      // One row for each person, however many times they were listed. The creator always participates.
+      const wanted = new Map<string, { person: Person } & Toggles>([
+        [viewer.id, { person: viewer, getsGifts: false, participates: true }],
+      ])
+      for (const entry of entries) {
+        const r = await resolve(entry, viewer, ctx.tx, ctx.now)
+        if (r.submittedAddress) await limit.charge(r.person)
+        const have = wanted.get(r.person.id)
+        wanted.set(r.person.id, have
+          ? { person: have.person, getsGifts: have.getsGifts || r.getsGifts, participates: have.participates || r.participates }
+          : r)
+      }
+      for (const { person, getsGifts, participates } of wanted.values()) {
+        await Member.join(event.id, person.id, { getsGifts, participates }, ctx.now, ctx.tx)
+        if (participates) await limit.invite(event.id, person)
+      }
+      await ctx.log({ eventId: event.id, actorId: viewer.id, kind: 'event_created', details: { kind: spec.kind } })
+      ctx.signal({ kind: 'members_changed', eventId: event.id, actorId: viewer.id, idea: null })
+      return { id: event.id, occurrenceId: occurrence.id }
+    }, { now: at })
+  }
+  const { made, repeated } = await once(earlier, make)
+  return c.json(made, repeated ? 200 : 201)
 })
 
 eventRoutes.get('/:id', async (c) => {

@@ -56,7 +56,7 @@ export function WishList({ ideas, person, actions, readOnly }: Props) {
               )}
             />
           )}
-          {!readOnly && <InlineAdd ref={input} id="add-for-yourself" label="Add an idea for yourself" onAdd={(title) => actions.add(person.id, title)} />}
+          {!readOnly && <InlineAdd ref={input} id="add-for-yourself" label="Add an idea for yourself" onAdd={(title, token) => actions.add(person.id, title, token)} />}
         </div>
         <Paper pattern="confetti" className="wrapped">
           <div className="wrapped-inner">
