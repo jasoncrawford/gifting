@@ -117,9 +117,10 @@ export class Comment {
     return (await db`select 1 from comments where author_id = ${authorId} and email_message_id = ${messageId}`).length > 0
   }
 
-  // The comment this author already made from this draft, if any.
+  // The comment this author already made from this draft, if any, deleted or not: the unique index
+  // counts deleted comments, so a deleted one still owns its token and is what the draft made.
   static async byToken(authorId: string, clientToken: string, db: Db = sql): Promise<Comment | null> {
-    const [row] = await db<Row[]>`select * from comments where author_id = ${authorId} and client_token = ${clientToken} and deleted_at is null`
+    const [row] = await db<Row[]>`select * from comments where author_id = ${authorId} and client_token = ${clientToken}`
     return row ? Comment.fromRow(row) : null
   }
 
