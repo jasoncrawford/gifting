@@ -87,10 +87,11 @@ A checkout on code older than the per-checkout prefixes drops every `test_N` sch
 npm run typecheck
 ```
 
-Three things trip tests up:
+Four things trip tests up:
 
 - **Mail goes out after the response.** The server sends mail in the background once a request has answered, so a test that checks mail, or anything that depends on it having been sent (an invitation's place in the daily limit, say), must first `await backgroundSettled()` from `server/background.ts`. Without it the test races the send and fails only sometimes.
 - **Unsaved input makes the page ask before leaving.** With a draft open or a change still unanswered, `page.reload()` or `page.goto()` meets the browser's "leave site?" warning. Playwright dismisses it, so the page stays and the call hangs. Wait for the save to be answered first (for example, the editor closing), or answer the question with `answerLeaving` from `tests/e2e/helpers.ts`. To reload as iOS Safari does, with no question, drop `beforeunload` listeners in an init script, as `tests/e2e/restore-drafts.spec.ts` does.
+- **Lifting a route lets go of what it holds.** `page.unrouteAll()` (or `unroute`) releases a request its handler is still holding back: the request goes to the server and its answer reaches the page. A test that holds a save back to reload over it must lift its routes after the reload, once the browser has cancelled the held request, not before. Otherwise the save sometimes goes through first.
 - **A machine short of memory stalls everything.** With many runs at once, every process (the tests and their servers alike) can stop for many seconds, and browser tests fail that otherwise pass. Before chasing such a failure, look at its trace: if nothing happened for longer than the wait that failed, and failures in other tests fall in the same seconds, it was the machine. On a Mac, `sysctl vm.swapusage` shows how much is swapped out.
 
 ## Deploy
