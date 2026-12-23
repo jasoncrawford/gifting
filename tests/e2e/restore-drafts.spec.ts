@@ -48,6 +48,10 @@ const stored = (page: Page) =>
 
 // Reloads the way a page goes when nothing asks. A draft is stored within moments of being typed, so
 // first the test waits for what it typed last to be stored, as a person's next tap would.
+//
+// Where a test holds a request back, it lifts its routes only after the reload. Lifted before, the held
+// request is let go: it goes to the server and its answer reaches the page before the reload, which is
+// not the lost save being tested.
 async function reload(page: Page, ...typed: string[]) {
   for (const text of typed) await expect.poll(() => stored(page)).toContain(text)
   await page.reload()
@@ -195,8 +199,8 @@ test.describe('a save cut off on its way comes back as a draft', { tag: '@leave-
     await page.getByRole('button', { name: 'Post comment' }).click()
     await upload.arrived
 
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await reload(page)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await expect(notice(page)).toBeVisible()
     await expect(box(page, 'Add a comment')).toHaveValue('The green one')
     await page.getByRole('button', { name: 'Post comment' }).click()
@@ -215,8 +219,8 @@ test.describe('a save cut off on its way comes back as a draft', { tag: '@leave-
     await add.press('Enter')
     await expect(add).toHaveValue('')
 
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await reload(page)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await expect(box(page, 'Add an idea for Ruth')).toHaveValue('Slippers')
   })
 })
@@ -251,8 +255,8 @@ test.describe('a draft whose save was made but never answered', { tag: '@leave-p
     const create = await loseAnswer(page, '**/api/events')
     await page.getByRole('button', { name: 'Create event' }).click()
     await create.made
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await reload(page)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await expect(page.getByLabel('Event name')).toHaveValue(title)
 
     await page.getByRole('button', { name: 'Create event' }).click()
@@ -274,8 +278,8 @@ test.describe('a draft whose save was made but never answered', { tag: '@leave-p
     await add.fill('Slippers')
     await add.press('Enter')
     await adding.made
-    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await reload(page)
+    await page.unrouteAll({ behavior: 'ignoreErrors' })
     await expect(box(page, 'Add an idea for Ruth')).toHaveValue('Slippers')
 
     const answered = page.waitForResponse((r) => r.url().endsWith('/ideas') && r.request().method() === 'POST')
