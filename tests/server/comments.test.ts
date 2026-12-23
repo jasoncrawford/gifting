@@ -883,6 +883,22 @@ describe('review fixes', () => {
     expect((await sql`select count(*)::int as n from comments where client_token = ${racing}`)[0].n).toBe(1)
   })
 
+  it('gives back a deleted comment when its draft is posted again, without bringing it back', async () => {
+    const f: Any = await christmasFixture()
+    const t = await tokens(f)
+    const idea = f.ideas.scarfForPriya
+    const clientToken = randomUUID()
+    const first = await post(t.alex, idea.id, { body: 'Gone', clientToken })
+    expect(first.status).toBe(201)
+    expect((await del(t.alex, first.json.id)).status).toBe(200)
+
+    const again = await post(t.alex, idea.id, { body: 'Gone', clientToken })
+    expect(again.status).toBe(200)
+    expect(again.json.id).toBe(first.json.id)
+    expect((await sql`select count(*)::int as n from comments where client_token = ${clientToken}`)[0].n).toBe(1)
+    expect((await list(t.alex, idea.id)).json.comments.some((c: any) => c.id === first.json.id)).toBe(false)
+  })
+
   it('does not hand back a comment from another idea for a reused token', async () => {
     const f: Any = await christmasFixture()
     const t = await tokens(f)
