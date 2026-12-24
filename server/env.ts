@@ -22,6 +22,13 @@ function poolMax(source: Source): number {
   return max
 }
 
+// A preview's links go to the preview itself: its branch address, which stays put as new commits deploy.
+// Otherwise a link emailed from a preview would open production. VERCEL_BRANCH_URL is set in production too, hence the VERCEL_ENV check.
+function appUrl(source: Source): string {
+  if (source.VERCEL_ENV === 'preview' && source.VERCEL_BRANCH_URL) return `https://${source.VERCEL_BRANCH_URL}`
+  return required(source, 'APP_URL')
+}
+
 export function loadEnv(source: Source) {
   const driver = mailDriver(source)
   // Without these the app would start and then fail every send, or refuse every webhook.
@@ -33,7 +40,7 @@ export function loadEnv(source: Source) {
     SUPABASE_URL: required(source, 'SUPABASE_URL'),
     SUPABASE_ANON_KEY: required(source, 'SUPABASE_ANON_KEY'),
     SUPABASE_SERVICE_KEY: required(source, 'SUPABASE_SERVICE_KEY'),
-    APP_URL: required(source, 'APP_URL'),
+    APP_URL: appUrl(source),
     MAIL_DOMAIN: required(source, 'MAIL_DOMAIN'),
     MAIL_DRIVER: driver,
     MAIL_FILE_DIR: source.MAIL_FILE_DIR ?? '',
