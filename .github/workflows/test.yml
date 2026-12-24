@@ -38,11 +38,19 @@ jobs:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
       # About 140 MB from the Ubuntu apt mirror, which can't be cached. It usually takes seconds, but now and then
-      # the mirror crawls for ten minutes. Each attempt gets 90 seconds (apt resumes a partial download), so a
-      # slow mirror fails here, saying so, rather than eating the e2e tests' time.
+      # the mirror crawls for ten minutes. So the download alone is time-limited and retried (apt picks up a
+      # partial download where it stopped), and a slow mirror fails here, saying so, rather than eating the e2e
+      # tests' time. Download-only, because stopping apt partway through installing could leave dpkg broken.
+      # As root, so apt-get runs in retry.ts's process group (not in a session of sudo's) and a timeout stops it.
+      - name: Download Playwright's system packages
+        timeout-minutes: 5
+        run: |
+          echo 'APT::Get::Download-Only "true";' | sudo tee /etc/apt/apt.conf.d/99download-only
+          sudo env "PATH=$PATH" node_modules/.bin/tsx scripts/retry.ts --attempts 3 --seconds 80 --what "downloading Playwright's system packages from the Ubuntu mirror" -- node_modules/.bin/playwright install-deps chromium webkit
+          sudo rm /etc/apt/apt.conf.d/99download-only
       - name: Install Playwright's system packages
         timeout-minutes: 5
-        run: npx tsx scripts/retry.ts --attempts 3 --seconds 90 --what "Playwright's system packages from the Ubuntu mirror" -- npx playwright install-deps chromium webkit
+        run: npx playwright install-deps chromium webkit
       - name: Install the Playwright browsers
         timeout-minutes: 5
         run: npx playwright install chromium webkit

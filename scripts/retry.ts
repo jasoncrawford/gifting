@@ -23,26 +23,38 @@ function attempt(command: string[], seconds: number): Promise<boolean> {
   return new Promise((resolve) => {
     // Its own process group, so a timeout reaches the children too (npx, sudo, apt-get).
     const child = spawn(command[0], command.slice(1), { stdio: 'inherit', detached: true })
-    const stop = (signal: NodeJS.Signals) => {
+    // Returns false once no process in the group is left.
+    const signal = (sig: NodeJS.Signals | 0) => {
       try {
-        process.kill(-child.pid!, signal)
+        process.kill(-child.pid!, sig)
+        return true
       } catch {
-        // Already gone.
+        return false
       }
     }
-    let kill: NodeJS.Timeout | undefined
-    const timer = setTimeout(() => {
+    let timedOut = false
+    const timer = setTimeout(async () => {
+      timedOut = true
       console.log(`\n${seconds}s is up: stopping it.`)
-      stop('SIGTERM')
-      kill = setTimeout(() => stop('SIGKILL'), 10_000)
+      signal('SIGTERM')
+      // Wait for every process it started to exit, not just the command itself, so the next attempt
+      // can't collide with a leftover (apt-get holding its lock, say). Force it after 10 seconds.
+      const deadline = Date.now() + 10_000
+      while (signal(0)) {
+        if (Date.now() > deadline) signal('SIGKILL')
+        await new Promise((r) => setTimeout(r, 100))
+      }
+      resolve(false)
     }, seconds * 1000)
-    const done = (ok: boolean) => {
+    child.on('error', () => {
       clearTimeout(timer)
-      clearTimeout(kill)
-      resolve(ok)
-    }
-    child.on('error', () => done(false))
-    child.on('exit', (code) => done(code === 0))
+      resolve(false)
+    })
+    child.on('exit', (code) => {
+      if (timedOut) return
+      clearTimeout(timer)
+      resolve(code === 0)
+    })
   })
 }
 

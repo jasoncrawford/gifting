@@ -6,11 +6,13 @@ import { promisify } from 'node:util'
 import { describe, expect, it } from 'vitest'
 
 const script = new URL('../../scripts/retry.ts', import.meta.url).pathname
+// tsx itself, not through npx, which can take seconds just to start.
+const tsx = new URL('../../node_modules/.bin/tsx', import.meta.url).pathname
 
 // Runs scripts/retry.ts the way CI does, and never throws: it hands back the exit code and output instead.
 async function retry(args: string[]) {
   try {
-    const { stdout, stderr } = await promisify(execFile)('npx', ['tsx', script, ...args])
+    const { stdout, stderr } = await promisify(execFile)(tsx, [script, ...args])
     return { code: 0, out: stdout + stderr }
   } catch (e) {
     const err = e as { code: number; stdout: string; stderr: string }
@@ -18,7 +20,8 @@ async function retry(args: string[]) {
   }
 }
 
-describe('scripts/retry.ts', () => {
+// Each run starts tsx and some wait out a time limit, so they take a few seconds.
+describe('scripts/retry.ts', { timeout: 20_000 }, () => {
   it('runs the command once when it works', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'retry-'))
     const log = join(dir, 'log')
@@ -49,6 +52,16 @@ describe('scripts/retry.ts', () => {
     expect(code).not.toBe(0)
     expect(await readFile(log, 'utf8')).toBe('ran\nran\n')
     expect(out).toMatch(/::error::.*the slow thing.*2 attempts/)
+  })
+
+  it("waits for everything a stopped attempt started to exit before trying again, so they can't collide", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'retry-'))
+    const log = join(dir, 'log')
+    // The command itself dies at once, but a process it started takes a second to wind down (as apt-get might).
+    const cmd = `(trap "sleep 1; echo stopped >> ${log}; exit" TERM; while :; do sleep 0.1; done) & echo start >> ${log}; wait`
+    const { code } = await retry(['--attempts', '2', '--seconds', '1', '--', 'sh', '-c', cmd])
+    expect(code).not.toBe(0)
+    expect(await readFile(log, 'utf8')).toBe('start\nstopped\nstart\nstopped\n')
   })
 
   it('gives up after the last failed attempt', async () => {
