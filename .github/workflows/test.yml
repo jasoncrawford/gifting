@@ -29,7 +29,23 @@ jobs:
         run: supabase start -x studio,edge-runtime,logflare,vector,postgres-meta,imgproxy,mailpit,supavisor
       - run: npm run test:integration
       # WebKit runs only the tests of leaving a page (tagged @leave-page), the nearest we can get to iOS Safari.
-      - run: npx playwright install --with-deps chromium webkit
+      - name: Find the Playwright version
+        id: playwright
+        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache the Playwright browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright.outputs.version }}
+      # About 140 MB from the Ubuntu apt mirror, which can't be cached. It usually takes seconds, but now and then
+      # the mirror crawls for ten minutes. Each attempt gets 90 seconds (apt resumes a partial download), so a
+      # slow mirror fails here, saying so, rather than eating the e2e tests' time.
+      - name: Install Playwright's system packages
+        timeout-minutes: 5
+        run: npx tsx scripts/retry.ts --attempts 3 --seconds 90 --what "Playwright's system packages from the Ubuntu mirror" -- npx playwright install-deps chromium webkit
+      - name: Install the Playwright browsers
+        timeout-minutes: 5
+        run: npx playwright install chromium webkit
       - run: npm run test:e2e
       - name: Upload test output
         if: failure()

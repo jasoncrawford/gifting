@@ -65,6 +65,18 @@ describe('CI', () => {
     expect(ci).toMatch(/run: .*npm run build/)
     expect(ci).toMatch(/timeout-minutes: 20\b/)
   })
+
+  it("installs Playwright's system packages with a time limit and retries, so a slow mirror can't eat the e2e time", async () => {
+    const ci = await read('.github/workflows/test.yml')
+    expect(ci).not.toMatch(/playwright install --with-deps/)
+    expect(ci).toMatch(/timeout-minutes: [1-5]\n\s+run: npx tsx scripts\/retry\.ts .*-- npx playwright install-deps chromium webkit/)
+  })
+
+  it('caches the Playwright browsers, keyed on the version installed', async () => {
+    const ci = await read('.github/workflows/test.yml')
+    expect(ci).toMatch(/path: ~\/\.cache\/ms-playwright/)
+    expect(ci).toMatch(/key: .*playwright.*steps\.playwright\.outputs\.version/)
+  })
 })
 
 describe('the production bundle', () => {
