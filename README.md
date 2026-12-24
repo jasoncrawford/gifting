@@ -99,7 +99,7 @@ Four things trip tests up:
 Two integrations deploy every merge to `main`, with nothing in this repo holding a credential:
 
 - **Supabase's GitHub integration** applies any new files in `supabase/migrations` to the production database (Supabase project → Integrations → GitHub, with "Deploy to production" on and `main` as the production branch). It applies migrations only: `config.toml` has no `[remotes]` section, so its settings (auth URLs, SMTP and the rest) never reach production, and seeding stays off. Production's auth settings live in the Supabase dashboard. Don't add a `[remotes]` section without meaning to change production's configuration.
-- **Vercel's Git integration** builds and deploys the app to production, and builds a preview for each pull request.
+- **Vercel's Git integration** builds and deploys the app to production, and builds a preview for each pull request. A preview's links (in sign-in and other emails) go to the preview's own branch address, `https://$VERCEL_BRANCH_URL`, instead of `APP_URL`; that address follows the branch's latest deploy. Previews still use the production database, and their mail really goes out.
 
 The two run side by side, so for a minute after a merge the new code can be live before its migration has run, or the reverse. Write migrations the old code can live with (add columns and tables; drop or rename only in a later change, once no deployed code uses them). When new code needs a new column or table, the migration has to reach production before the code does. Never leave two pull requests open against `main` where one has to merge first: nothing enforces the order. Instead, pick one of these:
 
