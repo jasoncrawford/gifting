@@ -65,6 +65,24 @@ describe('CI', () => {
     expect(ci).toMatch(/run: .*npm run build/)
     expect(ci).toMatch(/timeout-minutes: 20\b/)
   })
+
+  it("downloads Playwright's system packages with a time limit and retries, so a slow mirror can't eat the e2e time", async () => {
+    const ci = await read('.github/workflows/test.yml')
+    expect(ci).not.toMatch(/playwright install --with-deps/)
+    // Download-only, as root (so a timeout reaches apt-get), and only then the install, which isn't cut short.
+    const download = ci.match(/- name: Download Playwright's system packages\n\s+timeout-minutes: [1-5]\n\s+run: \|\n([\s\S]*?)\n\s+- name: Install Playwright's system packages\n\s+timeout-minutes: \d+\n\s+run: npx playwright install-deps chromium webkit\n/)
+    expect(download).not.toBeNull()
+    const lines = download![1].split('\n').map((l) => l.trim())
+    expect(lines[0]).toMatch(/APT::Get::Download-Only "true".*sudo tee \/etc\/apt\/apt\.conf\.d\/(\S+)/)
+    expect(lines[1]).toMatch(/^sudo env "PATH=\$PATH" node_modules\/\.bin\/tsx scripts\/retry\.ts .*-- node_modules\/\.bin\/playwright install-deps chromium webkit$/)
+    expect(lines[2]).toMatch(/^sudo rm \/etc\/apt\/apt\.conf\.d\//)
+  })
+
+  it('caches the Playwright browsers, keyed on the version installed', async () => {
+    const ci = await read('.github/workflows/test.yml')
+    expect(ci).toMatch(/path: ~\/\.cache\/ms-playwright/)
+    expect(ci).toMatch(/key: .*playwright.*steps\.playwright\.outputs\.version/)
+  })
 })
 
 describe('the production bundle', () => {
